@@ -1,0 +1,238 @@
+{
+  "source_commit": "f6d78885bbba6cf1fe27dfaa9ffa72fa8c79dd98",
+  "catboost": "1.2.10",
+  "archive_period": "2026-06 through 2026-11 UTC",
+  "test_months": [
+    "2026-10",
+    "2026-11"
+  ],
+  "label": "positive net_r including spread and fixed 0.02R extra cost",
+  "cutoffs": {
+    "0.0": "All eligible setups, one trade at a time",
+    "0.55": "Predicted probability of positive net_r at least 0.55"
+  },
+  "markets": [
+    {
+      "symbol": "XAUUSDm",
+      "ticks": 42179888,
+      "excluded": 0,
+      "first": "2026-06-04",
+      "last": "2026-11-30",
+      "current_split": "2026-10-16",
+      "baseline": {
+        "Range breakout": {
+          "trained": 321,
+          "holdout": {
+            "trades": 0,
+            "target_hits": 0,
+            "target_rate": null,
+            "target_interval": null,
+            "wins": 0,
+            "losses": 0,
+            "flat": 0,
+            "win_rate": null,
+            "net_r": 0,
+            "expectancy_r": null,
+            "max_drawdown_r": 0,
+            "profit_factor": null
+          }
+        },
+        "Liquidity sweep": {
+          "trained": 180,
+          "holdout": {
+            "trades": 0,
+            "target_hits": 0,
+            "target_rate": null,
+            "target_interval": null,
+            "wins": 0,
+            "losses": 0,
+            "flat": 0,
+            "win_rate": null,
+            "net_r": 0,
+            "expectancy_r": null,
+            "max_drawdown_r": 0,
+            "profit_factor": null
+          }
+        },
+        "Breakout retest": {
+          "trained": 36,
+          "holdout": {
+            "trades": 0,
+            "target_hits": 0,
+            "target_rate": null,
+            "target_interval": null,
+            "wins": 0,
+            "losses": 0,
+            "flat": 0,
+            "win_rate": null,
+            "net_r": 0,
+            "expectancy_r": null,
+            "max_drawdown_r": 0,
+            "profit_factor": null
+          }
+        }
+      },
+      "results": {
+        "0.0": {
+          "folds": [
+            {
+              "month": "2026-10",
+              "training_labels": 334,
+              "n": 60,
+              "wins": 19,
+              "net_r": -5.465243479896463,
+              "drawdown_r": 12.982934783209524
+            },
+            {
+              "month": "2026-11",
+              "training_labels": 424,
+              "n": 61,
+              "wins": 28,
+              "net_r": 17.751971264702515,
+              "drawdown_r": 7.139999999999999
+            }
+          ],
+          "n": 121,
+          "wins": 47,
+          "net_r": 12.286727784806049,
+          "drawdown_r": 12.982934783209524
+        },
+        "0.55": {
+          "folds": [
+            {
+              "month": "2026-10",
+              "training_labels": 334,
+              "n": 0,
+              "wins": 0,
+              "net_r": 0.0,
+              "drawdown_r": 0.0
+            },
+            {
+              "month": "2026-11",
+              "training_labels": 424,
+              "n": 0,
+              "wins": 0,
+              "net_r": 0.0,
+              "drawdown_r": 0.0
+            }
+          ],
+          "n": 0,
+          "wins": 0,
+          "net_r": 0.0,
+          "drawdown_r": 0.0
+        }
+      }
+    },
+    {
+      "symbol": "BTCUSDm",
+      "ticks": 22672235,
+      "excluded": 0,
+      "first": "2026-06-04",
+      "last": "2026-11-30",
+      "current_split": "2026-10-17",
+      "baseline": {
+        "Range breakout": {
+          "trained": 252,
+          "holdout": {
+            "trades": 0,
+            "target_hits": 0,
+            "target_rate": null,
+            "target_interval": null,
+            "wins": 0,
+            "losses": 0,
+            "flat": 0,
+            "win_rate": null,
+            "net_r": 0,
+            "expectancy_r": null,
+            "max_drawdown_r": 0,
+            "profit_factor": null
+          }
+        },
+        "Liquidity sweep": {
+          "trained": 244,
+          "holdout": {
+            "trades": 0,
+            "target_hits": 0,
+            "target_rate": null,
+            "target_interval": null,
+            "wins": 0,
+            "losses": 0,
+            "flat": 0,
+            "win_rate": null,
+            "net_r": 0,
+            "expectancy_r": null,
+            "max_drawdown_r": 0,
+            "profit_factor": null
+          }
+        },
+        "Breakout retest": {
+          "trained": 31,
+          "holdout": {
+            "trades": 0,
+            "target_hits": 0,
+            "target_rate": null,
+            "target_interval": null,
+            "wins": 0,
+            "losses": 0,
+            "flat": 0,
+            "win_rate": null,
+            "net_r": 0,
+            "expectancy_r": null,
+            "max_drawdown_r": 0,
+            "profit_factor": null
+          }
+        }
+      },
+      "results": {
+        "0.0": {
+          "folds": [
+            {
+              "month": "2026-10",
+              "training_labels": 348,
+              "n": 49,
+              "wins": 16,
+              "net_r": -1.9203266125496223,
+              "drawdown_r": 11.854290610673527
+            },
+            {
+              "month": "2026-11",
+              "training_labels": 422,
+              "n": 65,
+              "wins": 18,
+              "net_r": -15.313133040742946,
+              "drawdown_r": 17.50201762220712
+            }
+          ],
+          "n": 114,
+          "wins": 34,
+          "net_r": -17.233459653292563,
+          "drawdown_r": 21.381628421943574
+        },
+        "0.55": {
+          "folds": [
+            {
+              "month": "2026-10",
+              "training_labels": 348,
+              "n": 0,
+              "wins": 0,
+              "net_r": 0.0,
+              "drawdown_r": 0.0
+            },
+            {
+              "month": "2026-11",
+              "training_labels": 422,
+              "n": 0,
+              "wins": 0,
+              "net_r": 0.0,
+              "drawdown_r": 0.0
+            }
+          ],
+          "n": 0,
+          "wins": 0,
+          "net_r": 0.0,
+          "drawdown_r": 0.0
+        }
+      }
+    }
+  ]
+}
