@@ -571,7 +571,7 @@ async function refresh(){
   if(!liveRequest&&!liveTimer)pollLive();
   try { sessionStorage.setItem(sessionKey,token); } catch {}
   const r=data.runtime,s=data.settings,m=r.model||{};
-  if(!$('appearanceChoice').disabled)applyAppearance(s.appearance);
+  if(!appearancePending&&!$('appearanceChoice').disabled)applyAppearance(s.appearance);
   expectedAccount=r.account?{account:r.account.account,server:r.account.server}:null;
   setText('connection',r.connection);
   $('connection').dataset.connected=String(r.connection==='connected');
@@ -745,22 +745,31 @@ async function runCodeUpdate(pull){
 $('check').onclick=()=>runCodeUpdate(false);
 $('update').onclick=()=>runCodeUpdate(true);
 const appearancePanel=document.createElement('article');
-appearancePanel.innerHTML='<h2>Appearance</h2><label>Dashboard design<select id="appearanceChoice"><option value="ambient">Ambient</option><option value="classic">Classic</option></select></label><small>Saved for this bot on desktop and mobile.</small>';
+let appearancePending=false;
+appearancePanel.innerHTML='<h2>Appearance</h2><label>Dashboard design<select id="appearanceChoice"><option value="ambient">Ambient</option><option value="classic">Classic</option></select></label><button class="primary" id="saveAppearance" disabled>Save appearance</button><p id="appearanceStatus" role="status"></p>';
 function applyAppearance(value){
   const theme=value==='classic'?'classic':'ambient';
   document.documentElement.dataset.theme=theme;
   $('appearanceChoice').value=theme;
 }
-appearancePanel.querySelector('select').onchange=async event=>{
-  const select=event.currentTarget;
+appearancePanel.querySelector('select').onchange=event=>{
+  appearancePending=event.target.value!==document.documentElement.dataset.theme;
+  $('saveAppearance').disabled=!appearancePending;
+  setText('appearanceStatus',appearancePending?'Unsaved change.':'');
+};
+appearancePanel.querySelector('button').onclick=async()=>{
+  const select=$('appearanceChoice');
   select.disabled=true;
+  $('saveAppearance').disabled=true;
+  setText('appearanceStatus','Saving…');
   try {
     const result=await api('settings',{appearance:select.value});
     applyAppearance(result.settings.appearance);
+    appearancePending=false;
+    setText('appearanceStatus',select.selectedOptions[0].text+' saved for desktop and mobile.');
   } catch(err){
-    applyAppearance(document.documentElement.dataset.theme);
-    notice(err.message);
-  } finally {select.disabled=false;}
+    setText('appearanceStatus','Could not confirm the save. '+err.message);
+  } finally {select.disabled=false;$('saveAppearance').disabled=!appearancePending;}
 };
 const appViews=[
   {key:'trading',title:'Bot control',description:'Status, execution controls and decision log',
