@@ -44,6 +44,7 @@ def signal(history, bar, strategy):
     stop = (min(bar.low, bar.close-atr) if side > 0 else max(bar.high, bar.close+atr))
     risk = abs(bar.close-stop)
     return {'side': 'BUY' if side > 0 else 'SELL', 'why': why, 'direction': side,
+            'time':bar.time,'atr':atr,
             'zone': [bar.close-.15*atr, bar.close+.15*atr], 'stop': stop,
             'target': bar.close+side*2*risk}
 

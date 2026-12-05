@@ -112,8 +112,9 @@
       </div>
       <div class="grid">
         <article id="tradeControlCard"><h2>Bot controls</h2><p id="lastDecision"></p>
+          <p id="engineSummary"></p>
           <div class="actions"><button id="arm" class="primary">Start bot</button><button id="stop" class="danger">Disarm bot</button></div>
-          <label class="check"><input id="live" type="checkbox">Allow live MT5 orders when armed</label>
+          <label class="check"><input id="live" type="checkbox">Send orders to the connected MT5 account</label>
           <p id="tradeStatus"></p><p class="training-note">Orders use the account shown above.</p>
           <p id="botPositionSummary">Waiting for MT5 positions.</p><a href="#accountTrades">View account trades</a>
         </article>
@@ -126,7 +127,7 @@
       </div>
       <div class="grid">
         <article id="learning"><h2>Learning status</h2><div id="learningScores"></div>
-          <p class="training-note">The automatic H1 strategy requires 150 matured labels and a model score better than its baseline. Analyzer models are evaluated below.</p>
+          <p class="training-note">Execution follows the active strategy in Settings. Pattern models require their outcome and historical-match checks to pass.</p>
         </article>
         <article id="updates"><h2>Code updates</h2><p id="version"></p>
           <div class="actions"><button id="check">Check update setup</button><button id="update">Pull new code</button></div>

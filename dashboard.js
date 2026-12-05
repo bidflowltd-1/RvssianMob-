@@ -235,8 +235,14 @@ strategyPanel.innerHTML = `
   <details><summary>Try a new version</summary>
     <form id="strategyForm">
       <label>Version name<input name="name" required maxlength="60"></label>
+      <label>Execution engine<select name="engine"><option value="patterns">M15 patterns with H1/H4 confirmation</option><option value="h1">Previous H1 structure strategy</option></select></label>
+      <label id="patternMarketField">Markets<select name="markets"><option value="XAUUSDm,BTCUSDm">Gold and Bitcoin</option><option value="XAUUSDm">Gold only</option><option value="BTCUSDm">Bitcoin only</option></select></label>
+      <div id="legacyRuleFields">
       <label>Entry events<select name="event_mode"><option>BOS and CHoCH</option><option>BOS only</option></select></label>
-      ${strategyFields.map(([key,label,min,max]) => `<label>${label}<input name="${key}" type="number" min="${min}" max="${max}" step="any" required></label>`).join('')}
+      ${strategyFields.slice(0,3).map(([key,label,min,max]) => `<label>${label}<input name="${key}" type="number" min="${min}" max="${max}" step="any" required></label>`).join('')}
+      </div>
+      <label>Maximum spread (% of ATR)<input name="max_spread_atr" type="number" min="2" max="30" step="any" required></label>
+      <p id="patternRuleSummary">Pattern execution uses the qualified signal's zone, stop and target. The outcome model, H1/H4 alignment and historical-pattern filter must pass. Timed exits run after 24 completed M15 candles while the bot is armed with MT5 orders enabled.</p>
       <button class="primary">Save and select version</button>
     </form>
   </details>
@@ -382,6 +388,7 @@ function renderStrategies(data) {
   const active = data.revisions.find(version => version.id === data.active_id);
   const describe = version => {
     const r = version.rules;
+    if(r.engine==='patterns')return `${version.name} · v${version.id} · ${(r.symbols||['XAUUSDm','BTCUSDm']).join(' + ')} · M15 patterns / H1 & H4 · setup stop and target · max spread ${(r.max_spread_atr*100).toFixed(2)}% ATR`;
     return `${version.name} · v${version.id} · ${r.event_mode} · ${(r.min_confidence*100).toFixed(2)}% confidence · stop ${r.stop_atr}× ATR · target ${r.target_r}× risk · max spread ${(r.max_spread_atr*100).toFixed(2)}% ATR`;
   };
   setText('activeStrategy', 'Active: ' + describe(active));
@@ -389,6 +396,9 @@ function renderStrategies(data) {
   const form = $('strategyForm').elements;
   form.namedItem('name').value = active.name;
   form.namedItem('event_mode').value = active.rules.event_mode;
+  form.namedItem('engine').value=active.rules.engine||'h1';
+  form.namedItem('markets').value=['XAUUSDm','BTCUSDm'].filter(symbol=>(active.rules.symbols||['XAUUSDm','BTCUSDm']).includes(symbol)).join(',');
+  showEngineFields();
   for (const [key,,, ,scale] of strategyFields)
     form.namedItem(key).value = Number((active.rules[key]*scale).toFixed(10));
   $('strategyHistory').replaceChildren(...data.revisions.slice().reverse().map(version => {
@@ -404,6 +414,13 @@ function renderStrategies(data) {
     return row;
   }));
 }
+function showEngineFields(){
+  const patterns=$('strategyForm').elements.namedItem('engine').value==='patterns';
+  $('legacyRuleFields').hidden=patterns;
+  $('patternMarketField').hidden=!patterns;
+  $('patternRuleSummary').hidden=!patterns;
+}
+$('strategyForm').elements.namedItem('engine').onchange=showEngineFields;
 async function changeStrategy(path, body) {
   if (strategyBusy) return;
   strategyBusy = true;
@@ -421,7 +438,7 @@ $('rollbackStrategy').onclick = () => changeStrategy('strategies/rollback', {});
 $('strategyForm').onsubmit = event => {
   event.preventDefault();
   const fields = new FormData(event.currentTarget);
-  const rules = {event_mode: fields.get('event_mode')};
+  const rules = {event_mode: fields.get('event_mode'),engine:fields.get('engine'),symbols:fields.get('markets').split(',')};
   for (const [key,,,,scale] of strategyFields) rules[key] = Number(fields.get(key))/scale;
   changeStrategy('strategies', {name: fields.get('name'), rules});
 };
@@ -442,6 +459,9 @@ async function refresh(){
   setText('mode',!s.armed?'Disarmed':s.live?'Live':'Paper');
   $('mode').dataset.mode=!s.armed?'Disarmed':s.live?'Live':'Paper';
   setText('bar',r.symbol+' · '+(r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · '+priceText(r.symbol,r.last_close):'Waiting for closed candles'));
+  const patterns=r.execution_engine==='patterns';
+  setText('engineSummary',patterns?'Executing M15 patterns with H1/H4 confirmation · '+(r.execution_symbols||[]).join(' + '):'Executing the previous H1 structure strategy');
+  if(patterns)setText('bar',r.execution_bar?'Latest evaluated M15 candle · '+stamp(r.execution_bar):'Waiting for current M15 analysis');
   setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
   $('live').checked=s.live;
   const ready=r.connection==='connected' && r.account?.connected && r.bars>0;
@@ -456,7 +476,7 @@ async function refresh(){
   if(document.activeElement!==$('risk'))$('risk').value=s.risk_percent;
   if(document.activeElement!==$('daily'))$('daily').value=s.daily_limit;
   if(document.activeElement!==$('lots'))$('lots').value=s.max_lots;
-  setText('learningScores',(m.resolved||0)+' labels learned · '+(m.scored||0)+' walk-forward forecasts scored · model Brier '+(m.brier?.toFixed(3)||'—')+' · baseline '+(m.baseline_brier?.toFixed(3)||'—'));
+  setText('learningScores',(patterns?'H1 directional benchmark · ':'')+(m.resolved||0)+' labels learned · '+(m.scored||0)+' walk-forward forecasts scored · model Brier '+(m.brier?.toFixed(3)||'—')+' · baseline '+(m.baseline_brier?.toFixed(3)||'—'));
   const comparison=m.research;
   if(comparison){
     const p=document.createElement('p');
@@ -494,6 +514,29 @@ function renderEvents(events){
     const title=document.createElement('strong'),detail=document.createElement('div'),time=document.createElement('small');
     const d=e.detail;
     title.textContent=e.kind;time.textContent=stamp(e.time);div.append(title,detail,time);
+    if(d?.engine==='patterns'){
+      const signal=d.signal;
+      const action=e.kind==='exit'?'Timed exit':e.kind==='order_intent'?'Order intent':
+        d.mode==='paper'?'Paper plan':d.deal?'MT5 fill':d.mode==='live'?'MT5 accepted':d.blocked?'Blocked':'Waiting';
+      title.textContent=d.symbol+' · '+action;
+      detail.textContent=d.reason;
+      const more=document.createElement('details'),summary=document.createElement('summary');
+      more.dataset.key=JSON.stringify([e.kind,e.time,d.symbol,d.bar]);
+      more.open=expanded.has(more.dataset.key);
+      summary.textContent='Pattern decision breakdown';more.append(summary);
+      const add=text=>{const p=document.createElement('p');p.textContent=text;more.append(p);};
+      add(`${d.strategy_name||'Pattern execution'} · M15 ${stamp(d.bar)} · revision ${d.strategy_id??'—'}`);
+      if(signal){
+        add(`${signal.side} · entry zone ${signal.zone.map(value=>priceText(d.symbol,value)).join('–')} · stop ${priceText(d.symbol,signal.stop)} · target ${priceText(d.symbol,signal.target)}`);
+        add(`H1 direction ${d.context?.H1} · H4 direction ${d.context?.H4} · target probability ${(100*signal.assessment.probability).toFixed(1)}%`);
+        const pattern=signal.assessment.pattern;
+        add(`${pattern.matches} independent historical matches · ${(100*pattern.target_rate).toFixed(1)}% targets · model ${d.model_version||'—'}`);
+        for(const example of pattern.examples||[])add(`Matched ${stamp(example.time)} · ${example.outcome} · ${example.net_r.toFixed(2)} R`);
+      }
+      if(d.request)add(`Requested ${d.request.volume} lots at ${priceText(d.symbol,d.request.price)} · SL ${priceText(d.symbol,d.request.sl)} · TP ${priceText(d.symbol,d.request.tp)}`);
+      if(d.order||d.deal)add(`MT5 order ${d.order||'—'} · deal ${d.deal||'—'} · status ${d.retcode} · fill ${priceText(d.symbol,d.fill_price)}`);
+      div.append(more);return div;
+    }
     if(!d?.symbol || !d.reason){
       detail.textContent=typeof d==='string'?d:JSON.stringify(d);
       return div;

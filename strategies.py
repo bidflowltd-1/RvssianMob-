@@ -46,8 +46,15 @@ class StrategyBook:
     def create(self, name, rules):
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
             raise ValueError('Give the strategy a name of 1 to 60 characters.')
-        if not isinstance(rules, dict) or set(rules) != set(DEFAULT_RULES):
+        if (not isinstance(rules, dict) or not set(DEFAULT_RULES)<=set(rules)
+                or set(rules)-set(DEFAULT_RULES)-{'engine','symbols'}):
             raise ValueError('Supply every supported strategy rule.')
+        if rules.get('engine','h1') not in ('h1','patterns'):
+            raise ValueError('Choose H1 or pattern execution.')
+        if 'symbols' in rules and (not isinstance(rules['symbols'],list) or not rules['symbols']
+                or any(s not in ('XAUUSDm','BTCUSDm') for s in rules['symbols'])
+                or len(set(rules['symbols']))!=len(rules['symbols'])):
+            raise ValueError('Select gold, Bitcoin, or both.')
         if rules['event_mode'] not in ('BOS and CHoCH', 'BOS only'):
             raise ValueError('Choose a supported structure event mode.')
         for key, minimum, maximum in (('min_confidence', .55, .8), ('stop_atr', 1, 4),

@@ -17,8 +17,9 @@ from code_updates import update_code
 from training import train_hourly,closed_rates
 from account_trades import trade_snapshot
 from live_feed import LiveFeed
+from execution import run_pattern
 
-VERSION='0.11.0'
+VERSION='0.12.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -37,6 +38,7 @@ account_trades={'error':'Waiting for MT5 account trades.'}
 update_lock=threading.Lock()
 restart_required=False
 training_status={'status':'queued','message':'Expanded training will start when MT5 connects.','results':{}}
+pattern_logs={}
 TOKEN=os.environ.get('AURUM_ADMIN_TOKEN','')
 if not TOKEN and (DATA/'admin_token.txt').exists():
     TOKEN=(DATA/'admin_token.txt').read_text().strip()
@@ -151,16 +153,29 @@ def run_training(mt5):
 
 def worker(symbol):
     global broker
+    cached_key=None
+    bars=[]
+    model={}
+    readings=[]
+    account_poll=0
     while True:
         try:
             if broker is None:broker=MT5Broker(symbol)
             status=broker.status()
             if not status['connected']:
                 raise RuntimeError('MT5 terminal is disconnected.')
-            refresh_account_trades(broker.mt5)
+            if time.monotonic()-account_poll>10:
+                refresh_account_trades(broker.mt5)
+                account_poll=time.monotonic()
             run_training(broker.mt5)
-            bars=broker.bars()
-            readings,model=inspect(bars)
+            status=broker.status()
+            if not status['connected']:raise RuntimeError('MT5 disconnected during training.')
+            recent=broker.mt5.copy_rates_from_pos(symbol,broker.mt5.TIMEFRAME_H1,1,1)
+            key=(status['account'],status['server'],int(recent[0]['time']) if recent is not None and len(recent) else None)
+            if key!=cached_key:
+                bars=broker.bars()
+                readings,model=inspect(bars)
+                cached_key=key
             latest=readings[-1] if readings else None
             with lock:
                 strategy=strategy_book.active()
@@ -173,7 +188,10 @@ def worker(symbol):
                 snapshot.update(connection='connected',last_error=None,account=status,
                                 bars=len(bars),last_close=bars[-1].close if bars else None,
                                 last_bar=bars[-1].time if bars else None,model=model,
-                                reading=vars(current) if current else None,decision=decision)
+                                reading=vars(current) if current else None,decision=decision,
+                                execution_engine=strategy['rules'].get('engine','h1'),
+                                execution_symbols=(strategy['rules'].get('symbols',list(SUPPORTED_SYMBOLS))
+                                    if strategy['rules'].get('engine')=='patterns' else [symbol]))
                 if state['live'] and not status['trade_allowed']:
                     state['armed']=False
                     state['live']=False
@@ -187,7 +205,7 @@ def worker(symbol):
                     state['last_bar']=bars[-1].time if bars else None
                     write_state()
                     log('account','Account detected or changed. Bot disarmed.')
-                elif bars and state['last_bar']!=bars[-1].time:
+                elif strategy['rules'].get('engine','h1')=='h1' and bars and state['last_bar']!=bars[-1].time:
                     # Commit the evaluated bar before any broker action to avoid duplicate orders after a crash.
                     state['last_bar']=bars[-1].time
                     write_state()
@@ -201,8 +219,42 @@ def worker(symbol):
                             log('blocked',{**decision,'broker_reason':str(exc)})
                     else:
                         log('decision',{**decision,'armed':state['armed']})
-            refresh_account_trades(broker.mt5)
             refresh_market_reports(broker.mt5)
+            with lock:
+                strategy=strategy_book.active()
+                account=(status['account'],status['server'])
+                if state['armed'] and state['live']:
+                    for market in SUPPORTED_SYMBOLS:
+                        try:
+                            for result in broker.for_symbol(market).close_expired_patterns(state['magic'],account):
+                                log('exit',{'symbol':market,'engine':'patterns',**result})
+                        except Exception as exc:
+                            if pattern_logs.get('exit-'+market)!=str(exc):
+                                log('blocked',{'symbol':market,'reason':str(exc),'engine':'patterns'})
+                                pattern_logs['exit-'+market]=str(exc)
+                if strategy['rules'].get('engine','h1')=='patterns':
+                    current_status=broker.status()
+                    if (current_status['account'],current_status['server'])!=account or not current_status['connected']:
+                        raise RuntimeError('MT5 account changed during signal analysis.')
+                    decisions=[]
+                    for market in strategy['rules'].get('symbols',list(SUPPORTED_SYMBOLS)):
+                        try:
+                            adapter=broker.for_symbol(market)
+                            result=run_pattern(adapter,market_reports.get(market),account,strategy['rules'],
+                                               state,write_state,
+                                               lambda kind,detail:log(kind,{'strategy_id':strategy['id'],**detail}))
+                            result['strategy_id']=strategy['id']
+                            decisions.append(result)
+                        except Exception as exc:
+                            decisions.append({'symbol':market,'reason':str(exc),'blocked':True})
+                    snapshot['pattern_decisions']=decisions
+                    snapshot['execution_bar']=max((d.get('bar') or 0 for d in decisions),default=0)
+                    snapshot['decision']={'reason':' · '.join(d['symbol']+': '+d['reason'] for d in decisions)}
+                    for decision in decisions:
+                        signature=(decision.get('bar'),decision['reason'],state['armed'],strategy['id'])
+                        if pattern_logs.get(decision['symbol'])!=signature:
+                            log('pattern_decision',decision)
+                            pattern_logs[decision['symbol']]=signature
         except Exception as exc:
             with lock:
                 if state['armed'] or state['live']:
@@ -213,13 +265,14 @@ def worker(symbol):
                 if training_status['status']=='running':
                     training_status.update(status='failed',message=str(exc))
                 market_reports.clear()
+                cached_key=None
                 account_trades.clear()
                 account_trades['error']='MT5 is disconnected. Waiting for fresh account trades.'
             if broker is not None:
                 try:broker.close()
                 except Exception:pass
                 broker=None
-        time.sleep(15)
+        time.sleep(1)
 
 def refresh_account_trades(mt5):
     global account_trades
@@ -324,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
                             if body[key] and key in ('armed','live'):
                                 account=snapshot.get('account') or {}
                                 if snapshot['connection']!='connected' or not account.get('connected') or not snapshot.get('bars'):
-                                    raise ValueError('Connect an MT5 account and load gold history before starting paper mode.')
+                                    raise ValueError('Connect an MT5 account and load market history before arming.')
                                 if (key=='live' or changes.get('live',state['live'])) and not account.get('trade_allowed'):
                                     raise ValueError('Enable Algo Trading in MT5 and use a trade-enabled account before allowing live orders.')
                             changes[key]=body[key]
@@ -375,6 +428,12 @@ def load_market(symbol):
     state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
     state.update(armed=False,live=False)
     strategy_book=StrategyBook(market_dir/'strategies.json',name=f'{symbol} structure')
+    if not state.get('pattern_execution_migrated'):
+        if strategy_book.active()['rules'].get('engine')!='patterns':
+            rules={**strategy_book.active()['rules'],'engine':'patterns','symbols':list(SUPPORTED_SYMBOLS)}
+            strategy_book.create('M15 patterns · H1/H4 confirmation',rules)
+        state['pattern_execution_migrated']=True
+        write_state()
     snapshot['symbol']=symbol
 
 def main():

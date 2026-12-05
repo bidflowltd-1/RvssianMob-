@@ -1,24 +1,36 @@
 # Aurum Bot
 
-A Windows MT5 gold trading bot controlled through a phone browser. The Windows MT5 terminal must be installed, signed in and left running. The bot uses the MetaTrader5 Python package to read completed XAU/USD H1 candles, train a directional model, detect confirmed structure breaks, and submit orders through that terminal. The model is retrained as more closed candles arrive. The admin dashboard shows connection, model scores, decisions, orders, risk controls and update controls.
+A Windows MT5 bot for Exness gold and Bitcoin, controlled through a phone app. The Windows MT5 terminal must be installed, signed in and left running. The active strategy reads broker candles, qualifies setups, and submits orders through that terminal. The dashboard shows connection, training results, decisions, account trades, risk controls and updates.
 
 ## First run
 
-Aurum supports two exact Exness symbols: `XAUUSDm` (gold) and `BTCUSDm` (Bitcoin). Run one market at a time. Launch normally for gold. To use Bitcoin, stop the running bot and run `start-windows.bat --symbol BTCUSDm` from Command Prompt in the project folder.
+Aurum supports `XAUUSDm` (gold) and `BTCUSDm` (Bitcoin). Run one Aurum instance. Pattern execution watches both by default; select gold only, Bitcoin only, or both in the strategy version form. The startup `--symbol` option selects the primary H1 benchmark and the market traded when using the previous H1 strategy.
 
 Each market loads its own H1 candles, scores its own model, and stores its own versions, risk settings and decision log. Gold keeps the existing files in `private/`. Bitcoin stores its files in `private/BTCUSDm/`. The daily realized loss calculation uses account deals across both markets.
 
-1. Install 64-bit Python 3.12 alongside any newer Python version (the MetaTrader5 package currently publishes Windows wheels for Python 3.10 through 3.14), Windows MT5 and sign in to your account. Open your broker's gold symbol in Market Watch. Use a demo account while checking behavior.
+1. Install 64-bit Python 3.12 alongside any newer Python version (the MetaTrader5 package currently publishes Windows wheels for Python 3.10 through 3.14), Windows MT5 and sign in to the Exness account you intend to trade. Open the supported symbols in Market Watch and review the account displayed in Aurum.
 2. Extract all project files to a folder on the Windows PC. Double-click **start-windows.bat**. The script creates a `.venv-mt5` virtual environment, installs the MT5 Python package, generates a random admin token at `private/admin_token.txt`, and opens the dashboard.
 3. Enter the admin token in the dashboard. The bot starts disarmed and in paper mode on every restart. Review the broker account shown there. Exness can use gold symbol suffixes that vary by account. This personal setup uses `XAUUSDm` as the default Exness gold symbol. Double-clicking the batch file selects it. Check that MT5 is signed in and the chosen symbol is available.
 4. For Android, follow the **Android app** steps below. The `enable-android.bat` helper creates a private HTTPS link through Tailscale while Aurum listens on its default local address.
-5. When gold history is loaded, start paper mode to log decisions and hypothetical orders as new H1 candles close. Paper mode uses broker quotes and contract calculations without submitting or broker-checking orders, so MT5 Algo Trading can remain off. Live orders additionally require a trade-enabled account, MT5 Algo Trading on, and the **Allow live MT5 orders** switch. Those orders use the signed-in account, so check the account shown before enabling live mode.
+5. After training completes, review the active strategy and risk settings. Enable **Send orders to the connected MT5 account** and arm the bot to submit qualifying orders. MT5 Algo Trading and external Python API trading permissions must allow orders. With that switch off, paper mode records plans using broker quotes and contract calculations.
 
 Python 3.15 currently has no MetaTrader5 wheel. If you have only Python 3.15, install 64-bit Python 3.12 alongside it. The Python install manager may accept `py install 3.12`. Run `py -0p` in Command Prompt to confirm 3.12 appears. The launcher searches for installed 64-bit Python 3.10 through 3.14 and creates `.venv-mt5`, so an older `.venv` made with Python 3.15 does not interfere. If a compatible environment already exists in `.venv-mt5`, it is reused. If pip still reports no matching distribution with a supported 64-bit Python, check access to the official Python package index.
 
 After installing an update, stop the old command window and restart the bot. The dashboard's **Code updates** pull button requires a Git clone; when running files extracted from a ZIP, replace them from the latest ZIP and restart. Check the dashboard's version display to confirm the new process loaded.\n\nThe dashboard blocks arming until a trade-enabled MT5 account and gold history are connected. If that connection fails later, the bot disarms. Restarting always disarms it.
 
-The bot does not trade retroactively when first started. It waits for a new completed H1 candle. It trades at most once for that candle. When the MT5 account changes, it disarms automatically. The bot starts disarmed after each restart.
+Pattern execution can evaluate the most recent closed M15 setup while its candle and executable entry zone remain valid. It records at most one submission intent per market per M15 candle. The previous H1 strategy waits for a new H1 candle. The bot disarms on account changes and starts disarmed after every restart.
+
+## Pattern order execution
+
+Version 0.12.0 connects the H4/H1/M15 pattern signals to MT5 orders. Existing installations get a new saved pattern strategy revision, with the previous revision available for rollback. Confirm the connected MT5 account, enable **Send orders to the connected MT5 account**, then arm the bot. Real accounts and demo accounts use the same broker submission path. For real-money orders, sign MT5 into your Exness real account first.
+
+Each entry requires current account-matched analysis, H1/H4 direction confirmation, all outcome-model and pattern checks, a fresh broker quote inside the setup zone, valid broker stop distances, available risk budget, and no existing position or pending order on that symbol. An existing manual position also blocks an entry. Same-direction setups compete by their already-computed probability. Disagreeing setups are skipped.
+
+Orders use the setup's stop and target, rounded to contract increments. Position size is calculated from the broker's loss-to-stop calculation with a 10-point adverse-entry allowance. Each market can have a position. Risk limits apply per order, and the realized daily loss budget is shared across the account.
+
+A submission intent is persisted before `order_send`. Rejected or ambiguous submissions after that point are not retried on the same M15 candle. The log records the model, matched examples, setup levels, revision, requested volume, order/deal identifiers and broker response.
+
+While armed with MT5 orders enabled, Aurum attempts to close its own pattern positions after 24 completed M15 candles. Pending exits are checked before another close attempt. Disarming stops this timed management. The broker still holds any accepted stop-loss and take-profit orders. Windows, MT5 and Aurum must remain running for timed exits. Actual fills and slippage depend on the broker.
 
 ## Android app
 
@@ -45,7 +57,7 @@ Filter by symbol and by Aurum versus other/manual trades. Aurum attribution uses
 
 The mobile layout uses stacked cards and scrollable execution tables. Workspace navigation links directly to trading controls, account trades, learning, the analyzer, strategies and updates.
 
-## Model and trade rules
+## H1 benchmark and risk rules
 
 Version 0.6.0 requests up to 43,848 closed H1 candles for the automatic trader, replacing the previous 5,000-candle limit. On startup it trains both symbols and rebuilds their M15 analysis using H1/H4 context. In Learning status, **Retrain both markets** repeats this process and disarms the bot. The report shows actual dates, sample counts, scores and the previous H1 run. MT5 and the broker may supply fewer candles than requested.
 
@@ -67,7 +79,7 @@ Each market and setup has a separate memory of up to 4,096 resolved patterns. A 
 
 Entry filters reject shallow breakouts, weak directional candle bodies and large rejection wicks. Sweeps require a meaningful reclaim and a close in the favorable half of the candle. These rules reduce exposure to some failed breaks but can also reject profitable trades. They require testing on your Exness history.
 
-The admin dashboard compares M15 range breakouts and liquidity sweeps for both `BTCUSDm` and `XAUUSDm`, even when the trading bot is set to just one market. Confirmed H4 and H1 structure must agree with the M15 setup. Version 0.7.0 trains a separate target-before-stop model for each market and setup. The label is whether a 2R target is hit before the stop within 24 M15 candles. Timeouts count as no target. A fresh quote must be inside the entry zone for a BUY or SELL indication. These analyzer signals are separate from the trading bot's H1 execution strategy.
+The admin dashboard compares M15 range breakouts and liquidity sweeps for both `BTCUSDm` and `XAUUSDm`. Confirmed H4 and H1 structure must agree with the M15 setup. A separate target-before-stop model is trained for each market and setup. The label is whether a 2R target is hit before the stop within 24 M15 candles. Timeouts count as no target. A fresh quote must be inside the entry zone for a BUY or SELL indication. The pattern execution engine consumes these qualified signals. The previous H1 engine is available through saved strategy versions.
 
 Each outcome model learns only when a simulated trade's exit candle has closed. It needs 100 resolved setups and 40 scored forecasts. Its most recent 200 scored outcomes must beat the setup's running target-hit baseline and have a positive average net result before the model can qualify a signal with at least 45% estimated target-hit probability. Input features include directional candle body, close location, momentum, spread and stop distance. These estimates require verification against new data.
 
