@@ -7,14 +7,29 @@ class MT5Broker:
     def __init__(self,symbol='XAUUSD'):
         import MetaTrader5 as mt5
         self.mt5=mt5
-        self.symbol=symbol
         if not mt5.initialize():
             raise RuntimeError(f'MT5 terminal connection failed: {mt5.last_error()}')
         info=mt5.symbol_info(symbol)
-        if info is None or not mt5.symbol_select(symbol,True):
-            raise RuntimeError(f'Gold symbol {symbol} is unavailable in the signed-in terminal.')
+        if info is None and symbol.upper()=='XAUUSD':
+            symbols=mt5.symbols_get()
+            if symbols is None:
+                raise RuntimeError(f'Cannot list broker symbols: {mt5.last_error()}')
+            matches=[item for item in symbols if item.currency_profit=='USD' and
+                     (item.currency_base=='XAU' or 'XAUUSD' in item.name.upper() or
+                      'GOLD' in item.name.upper())]
+            if len(matches)==1:
+                symbol=matches[0].name
+                info=matches[0]
+            elif matches:
+                names=', '.join(item.name for item in matches[:12])
+                raise RuntimeError(f'Multiple USD gold symbols found: {names}. Restart with --symbol and the exact MT5 Market Watch name.')
+        if info is None:
+            raise RuntimeError(f'Gold symbol {symbol} was not found. Check its exact name in MT5 Market Watch and restart with --symbol NAME.')
         if info.currency_profit!='USD' or ('XAU' not in symbol.upper() and 'GOLD' not in symbol.upper()):
             raise RuntimeError('Choose your broker’s USD-quoted gold instrument.')
+        if not mt5.symbol_select(symbol,True):
+            raise RuntimeError(f'Cannot select gold symbol {symbol} in MT5 Market Watch.')
+        self.symbol=symbol
     def close(self):self.mt5.shutdown()
     def bars(self,count=5000):
         rates=self.mt5.copy_rates_from_pos(self.symbol,self.mt5.TIMEFRAME_H1,1,count)
