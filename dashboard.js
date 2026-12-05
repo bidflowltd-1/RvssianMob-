@@ -267,7 +267,22 @@ $('arm').onclick=async()=>{try{await api('settings',{armed:true});notice('Bot ar
 $('stop').onclick=async()=>{try{await api('settings',{armed:false});notice('Bot disarmed.');await refresh()}catch(err){notice(err.message)}};
 $('live').onchange=async e=>{try{await api('settings',{live:e.target.checked});notice(e.target.checked?'Live orders enabled.':'Paper mode enabled.');await refresh()}catch(err){notice(err.message);await refresh()}};
 $('save').onclick=async()=>{try{await api('settings',{risk_percent:+$('risk').value,daily_limit:+$('daily').value,max_lots:+$('lots').value});notice('Limits saved.');await refresh()}catch(err){notice(err.message)}};
-$('check').onclick=async()=>{try{const r=await api('updates');notice(r.configured?'Git origin is configured. Disarm before pulling updates.':'No Git origin configured yet.')}catch(err){notice(err.message)}};
-$('update').onclick=async()=>{try{const r=await api('updates',{});notice(r.message)}catch(err){notice(err.message)}};
+const updateNotice=document.createElement('p');
+updateNotice.setAttribute('role','status');
+$('update').after(updateNotice);
+async function runCodeUpdate(pull){
+  $('check').disabled=$('update').disabled=true;
+  updateNotice.textContent=pull?'Pulling update from GitHub…':'Checking GitHub for updates…';
+  try{
+    const result=await api('updates',pull?{}:undefined);
+    updateNotice.textContent=result.message;
+  }catch(err){
+    updateNotice.textContent=err.message;
+  }finally{
+    $('check').disabled=$('update').disabled=false;
+  }
+}
+$('check').onclick=()=>runCodeUpdate(false);
+$('update').onclick=()=>runCodeUpdate(true);
 setInterval(()=>{if(token&&!document.hidden)refresh()},15000);
 if(token)refresh();

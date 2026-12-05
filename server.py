@@ -4,7 +4,6 @@ import argparse
 import hmac
 import json
 import os
-import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -14,8 +13,9 @@ from core import inspect,trade_candidate
 from broker import MT5Broker,SUPPORTED_SYMBOLS
 from strategies import StrategyBook
 from analyzer import Candle, analyze
+from code_updates import update_code
 
-VERSION='0.5.0'
+VERSION='0.5.1'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -29,6 +29,8 @@ strategy_book=None
 snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{},'reading':None,'last_action':None}
 broker=None
 market_reports={}
+update_lock=threading.Lock()
+restart_required=False
 TOKEN=os.environ.get('AURUM_ADMIN_TOKEN','')
 if not TOKEN and (DATA/'admin_token.txt').exists():
     TOKEN=(DATA/'admin_token.txt').read_text().strip()
@@ -42,6 +44,25 @@ def log(kind,detail):
     record={'time':int(time.time()),'kind':kind,'detail':detail}
     with LOG_FILE.open('a',encoding='utf8') as f:f.write(json.dumps(record,default=str)+'\n')
     snapshot['last_action']=record
+
+def run_update(pull=False):
+    global restart_required
+    if not update_lock.acquire(blocking=False):
+        raise ValueError('A GitHub check or pull is already in progress.')
+    try:
+        with lock:
+            if restart_required:
+                return {'message':'Code was updated. Restart Aurum to load it.'}
+            if pull and state['armed']:
+                raise ValueError('Disarm the bot before pulling code.')
+        result=update_code(ROOT,pull)
+        if 'to' in result:
+            with lock:
+                restart_required=True
+                log('update',{'from':result['from'],'to':result['to']})
+        return result
+    finally:
+        update_lock.release()
 
 def refresh_market_reports(mt5):
     terminal = mt5.terminal_info()
@@ -175,6 +196,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
             self.end_headers();self.wfile.write(body);return
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
+        if path=='/api/updates':
+            try:self.reply(200,run_update())
+            except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
+            return
         with lock:
             if path=='/api/status':self.reply(200,{'runtime':snapshot,'settings':state});return
             if path=='/api/analyzer':self.reply(200,market_reports);return
@@ -186,13 +211,6 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(200,[json.loads(line) for line in reversed(lines)])
                 else:self.reply(200,[])
                 return
-            if path=='/api/updates':
-                try:
-                    remote=subprocess.run(['git','remote','get-url','origin'],cwd=ROOT,capture_output=True,text=True,timeout=5)
-                    self.reply(200,{'version':VERSION,'configured':remote.returncode==0})
-                except (FileNotFoundError,subprocess.TimeoutExpired):
-                    self.reply(200,{'version':VERSION,'configured':False})
-                return
         self.reply(404,{'error':'Unknown route.'})
     def do_POST(self):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
@@ -202,6 +220,8 @@ class Handler(BaseHTTPRequestHandler):
                 if set(body)-{'armed','live','risk_percent','daily_limit','max_lots'}:raise ValueError('Unknown setting.')
                 with lock:
                     changes={}
+                    if body.get('armed') and (update_lock.locked() or restart_required):
+                        raise ValueError('Wait for the GitHub operation to finish. Restart Aurum if code was updated.')
                     for key in ('risk_percent','daily_limit','max_lots'):
                         if key in body:
                             value=float(body[key])
@@ -250,22 +270,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(200,strategy_book.snapshot())
                 return
             if self.path=='/api/updates':
-                with lock:
-                    if state['armed']:raise ValueError('Disarm before updating.')
-                remote=subprocess.run(['git','remote','get-url','origin'],cwd=ROOT,capture_output=True,text=True,timeout=5)
-                if remote.returncode:raise ValueError('Add a Git origin to this source directory first.')
-                subprocess.run(['git','fetch','origin'],cwd=ROOT,check=True,timeout=90)
-                old=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
-                branch=subprocess.check_output(['git','branch','--show-current'],cwd=ROOT,text=True).strip()
-                if not branch:raise ValueError('Check out a branch before updating.')
-                target=subprocess.check_output(['git','rev-parse','origin/'+branch],cwd=ROOT,text=True).strip()
-                if old==target:self.reply(200,{'message':'Already current.','version':VERSION});return
-                # Only a clean fast-forward is accepted. Private state lives outside tracked source.
-                dirty=subprocess.check_output(['git','status','--porcelain','--untracked-files=no'],cwd=ROOT,text=True).strip()
-                if dirty:raise ValueError('Source has local edits. Review them before updating.')
-                subprocess.run(['git','merge','--ff-only',target],cwd=ROOT,check=True,timeout=30)
-                log('update',{'from':old,'to':target})
-                self.reply(200,{'message':'Update downloaded. Restart the bot to load the new code.','from':old,'to':target})
+                self.reply(200,run_update(pull=True))
                 return
             self.reply(404,{'error':'Unknown route.'})
         except Exception as exc:self.reply(400,{'error':str(exc)})
