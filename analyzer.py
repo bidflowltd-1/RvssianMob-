@@ -36,11 +36,11 @@ def signal(history, bar, strategy):
         rejection=(bar.high-bar.close if side>0 else bar.close-bar.low)/width
         if (side*(bar.close-boundary)<.1*atr or side*(bar.close-bar.open)<.35*width
                 or rejection>.3):
-            return {'side':'WAIT','why':'Breakout rejected: shallow break, weak candle body or long rejection wick.'}
+            return {'side':'WAIT','rejection':'entry_filter','why':'Breakout rejected: shallow break, weak candle body or long rejection wick.'}
     else:
         boundary=low if side>0 else high
         if side*(bar.close-boundary)<.15*atr or side*(bar.close-(bar.high+bar.low)/2)<=0:
-            return {'side':'WAIT','why':'Sweep rejected: insufficient reclaim or weak closing location.'}
+            return {'side':'WAIT','rejection':'entry_filter','why':'Sweep rejected: insufficient reclaim or weak closing location.'}
     stop = (min(bar.low, bar.close-atr) if side > 0 else max(bar.high, bar.close+atr))
     risk = abs(bar.close-stop)
     return {'side': 'BUY' if side > 0 else 'SELL', 'why': why, 'direction': side,
@@ -96,6 +96,39 @@ def structure_context(candles, period, decision_times):
     return context
 
 
+def rejection_report(candles, candidates, setups, forecasts, start):
+    """Exclusive first-block counts and hypothetical overlapping candidate outcomes."""
+    groups={}
+    failures={}
+    for index in range(max(LOOKBACK,start),len(candles)):
+        j=index-LOOKBACK
+        candidate=candidates[j]
+        if 'direction' not in candidate and not candidate.get('rejection'):
+            continue
+        if candidate.get('rejection'):
+            reason='entry_filter'
+        elif 'direction' not in setups[j]:
+            reason='context'
+        else:
+            reason=forecasts[j].get('blocked_by') or 'qualified'
+            for key,passed in forecasts[j].get('checks',{}).items():
+                if not passed:
+                    failures[key]=failures.get(key,0)+1
+        group=groups.setdefault(reason,dict(setups=0,resolved=0,net_r=0.,target_hits=0))
+        group['setups']+=1
+        outcome=trade_outcome(candles,index,candidate,len(candles))
+        if outcome:
+            group['resolved']+=1
+            group['net_r']+=outcome['net_r']
+            group['target_hits']+=outcome['target_first']
+    for group in groups.values():
+        n=group['resolved']
+        group['average_r']=group['net_r']/n if n else None
+        group['target_rate']=group['target_hits']/n if n else None
+    return dict(groups=groups,independent_failures=failures,
+                candidates=sum(group['setups'] for group in groups.values()))
+
+
 def analyze(candles, hourly, four_hourly):
     if len(hourly) < 20 or len(four_hourly) < 20:
         raise ValueError('Waiting for at least 20 closed candles on both H1 and H4.')
@@ -112,8 +145,10 @@ def analyze(candles, hourly, four_hourly):
     strategies = []
     for name in SETUPS:
         setups = []
+        candidates=[]
         for j, i in enumerate(range(LOOKBACK, len(candles))):
             setup = signal(candles[i-LOOKBACK:i], candles[i], name)
+            candidates.append(setup)
             direction = setup.get('direction')
             if direction and (h1[j] != direction or h4[j] != direction):
                 setup = {'side':'WAIT', 'why':'H1 and H4 structure do not both confirm the M15 setup.'}
@@ -137,6 +172,7 @@ def analyze(candles, hourly, four_hourly):
             latest = {'side': 'WAIT', 'why': 'The last closed M15 candle is stale or the market is closed.',
                       'assessment':latest.get('assessment'), 'confidence':latest.get('confidence')}
         strategies.append(dict(name=name, signal=latest,
+                               diagnostics=rejection_report(candles,candidates,setups,forecasts,split),
                                outcome_model=outcome_model,
                                raw_holdout=replay(candles, setups, split, len(candles)),
                                cost_sensitivity=[dict(extra_cost_r=cost,

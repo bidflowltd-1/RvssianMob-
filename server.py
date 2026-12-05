@@ -15,8 +15,9 @@ from strategies import StrategyBook
 from analyzer import Candle, analyze
 from code_updates import update_code
 from training import train_hourly,closed_rates
+from account_trades import trade_snapshot
 
-VERSION='0.8.0'
+VERSION='0.9.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -30,6 +31,7 @@ strategy_book=None
 snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{},'reading':None,'last_action':None}
 broker=None
 market_reports={}
+account_trades={'error':'Waiting for MT5 account trades.'}
 update_lock=threading.Lock()
 restart_required=False
 training_status={'status':'queued','message':'Expanded training will start when MT5 connects.','results':{}}
@@ -148,6 +150,7 @@ def worker(symbol):
             status=broker.status()
             if not status['connected']:
                 raise RuntimeError('MT5 terminal is disconnected.')
+            refresh_account_trades(broker.mt5)
             run_training(broker.mt5)
             bars=broker.bars()
             readings,model=inspect(bars)
@@ -191,6 +194,7 @@ def worker(symbol):
                             log('blocked',{**decision,'broker_reason':str(exc)})
                     else:
                         log('decision',{**decision,'armed':state['armed']})
+            refresh_account_trades(broker.mt5)
             refresh_market_reports(broker.mt5)
         except Exception as exc:
             with lock:
@@ -202,11 +206,22 @@ def worker(symbol):
                 if training_status['status']=='running':
                     training_status.update(status='failed',message=str(exc))
                 market_reports.clear()
+                account_trades.clear()
+                account_trades['error']='MT5 is disconnected. Waiting for fresh account trades.'
             if broker is not None:
                 try:broker.close()
                 except Exception:pass
                 broker=None
         time.sleep(15)
+
+def refresh_account_trades(mt5):
+    global account_trades
+    try:
+        report=trade_snapshot(mt5,state['magic'])
+    except Exception as exc:
+        report={'error':str(exc)}
+    with lock:
+        account_trades=report
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self,status,payload):
@@ -242,6 +257,7 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             if path=='/api/status':self.reply(200,{'runtime':snapshot,'settings':state});return
             if path=='/api/training':self.reply(200,training_status);return
+            if path=='/api/trades':self.reply(200,account_trades);return
             if path=='/api/analyzer':self.reply(200,market_reports);return
             if path=='/api/strategies':
                 self.reply(200,strategy_book.snapshot());return

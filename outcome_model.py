@@ -96,6 +96,11 @@ def learn_setups(candles, setups, lookback):
         odds = log(baseline/(1-baseline))+sum(contributions)
         probability = 1/(1+exp(-max(-20, min(20, odds))))
         stats = score_rows(scored[-200:])
+        checks = dict(history=resolved>=100 and stats['scored']>=40,
+                      model_quality=stats['brier'] is not None and stats['brier']<stats['baseline_brier'],
+                      costs=stats['expectancy_r'] is not None and stats['expectancy_r']>0,
+                      probability=probability>=.45,patterns=pattern['qualified'])
+        blocked_by=next((key for key,passed in checks.items() if not passed),None)
         reason = 'Target-before-stop model qualifies this setup.'
         if resolved < 100 or stats['scored'] < 40:
             reason = 'Target-before-stop training needs 100 resolved setups and 40 scored forecasts.'
@@ -111,6 +116,7 @@ def learn_setups(candles, setups, lookback):
                               qualified=reason=='Target-before-stop model qualifies this setup.',
                               reason=reason, recent=stats,
                               pattern=pattern,
+                              checks=checks,blocked_by=blocked_by,
                               factors=list(zip(FEATURE_NAMES, contributions))))
         # This future outcome only enters training once its exit candle is closed.
         outcome = trade_outcome(candles, index, setup, len(candles))

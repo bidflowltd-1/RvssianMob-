@@ -20,6 +20,14 @@ After installing an update, stop the old command window and restart the bot. The
 
 The bot does not trade retroactively when first started. It waits for a new completed H1 candle. It trades at most once for that candle. When the MT5 account changes, it disarms automatically. The bot starts disarmed after each restart.
 
+## Account trades
+
+Version 0.9.0 adds open positions, pending orders and 90 days of execution history for both supported symbols. The dashboard displays the most recent 500 executions, including entries, exits, partial fills, recorded commission, swap and fees. Each execution's net amount is shown in the account currency. These records come from the signed-in Windows MT5 terminal. Floating P/L includes each open position's profit and swap.
+
+Filter by symbol and by Aurum versus other/manual trades. Aurum attribution uses the configured magic number. Each snapshot identifies the account and refresh time. Failed reads display an error, and snapshots older than 60 seconds are marked stale. Long history training can delay updates.
+
+The mobile layout uses stacked cards and scrollable execution tables. Workspace navigation links directly to trading controls, account trades, learning, the analyzer, strategies and updates.
+
 ## Model and trade rules
 
 Version 0.6.0 requests up to 43,848 closed H1 candles for the automatic trader, replacing the previous 5,000-candle limit. On startup it trains both symbols and rebuilds their M15 analysis using H1/H4 context. In Learning status, **Retrain both markets** repeats this process and disarms the bot. The report shows actual dates, sample counts, scores and the previous H1 run. MT5 and the broker may supply fewer candles than requested.
@@ -33,6 +41,8 @@ Online logistic regression predicts whether the close eight completed H1 bars la
 Position size uses the broker's order profit calculation from entry to the two-ATR stop, rounded down to the broker's lot increment. Default maximum risk is 0.25% of equity per trade, with a 1% realized daily loss budget and a one-lot cap. The target is 1.5 times the stop distance. The bot skips entries if spread exceeds 10% of ATR, the minimum lot exceeds the budget, broker stops are too close, or any gold order or position already exists. The daily budget counts buy and sell deals since midnight UTC, including swap, commission and fees on those deals. Intraday floating loss affects equity-based sizing. Gaps, slippage and fees can increase realized losses.
 
 ## Market analyzer
+
+The **Why setups were rejected** section counts the first blocking check for each candidate in the latest quarter, with separate independent failure counts for model checks after H1/H4 alignment. It compares hypothetical resolved outcomes for those groups where a replay entry and exit exist. These candidate outcomes can overlap, so their averages describe the rejected samples rather than portfolio performance. Entry-candle filter rejections have no planned trade and no hypothetical return.
 
 Version 0.8.0 adds eight-candle pattern matching. It normalizes the open, high, low and close geometry by local candle range and setup direction, allowing similar shapes at different price levels to be compared. The dashboard draws the current shape alongside up to three historical examples with dates, distances and outcomes.
 

@@ -1,0 +1,56 @@
+"""Read positions, pending orders and execution history from the signed-in MT5 account."""
+from datetime import datetime, timedelta, timezone
+from time import time
+
+SYMBOLS = ('XAUUSDm','BTCUSDm')
+ORDER_TYPES = {0:'Buy',1:'Sell',2:'Buy limit',3:'Sell limit',4:'Buy stop',
+               5:'Sell stop',6:'Buy stop limit',7:'Sell stop limit'}
+ENTRIES = {0:'Entry',1:'Exit',2:'Reversal',3:'Close by'}
+
+
+def trade_snapshot(mt5, magic):
+    before = mt5.account_info()
+    terminal = mt5.terminal_info()
+    if not before or not terminal or not terminal.connected:
+        raise RuntimeError('Waiting for a connected MT5 account.')
+    now = datetime.now(timezone.utc)
+    start = now-timedelta(days=90)
+    positions = mt5.positions_get()
+    orders = mt5.orders_get()
+    deals = mt5.history_deals_get(start,now)
+    if positions is None or orders is None or deals is None:
+        raise RuntimeError('MT5 could not load positions, orders or history. Try again after the terminal syncs.')
+    after = mt5.account_info()
+    if not after or (before.login,before.server)!=(after.login,after.server):
+        raise RuntimeError('MT5 account changed while loading trades. Waiting for a fresh snapshot.')
+
+    def origin(row):
+        return 'Aurum' if row.magic==magic else 'Other / manual'
+
+    open_positions = [
+        dict(ticket=int(p.ticket),symbol=p.symbol,side=ORDER_TYPES.get(p.type,str(p.type)),
+             volume=float(p.volume),opened=int(p.time),entry=float(p.price_open),
+             current=float(p.price_current),stop=float(p.sl),target=float(p.tp),
+             profit=float(p.profit),swap=float(p.swap),source=origin(p))
+        for p in positions if p.symbol in SYMBOLS
+    ]
+    pending_orders = [
+        dict(ticket=int(o.ticket),symbol=o.symbol,side=ORDER_TYPES.get(o.type,str(o.type)),
+             volume=float(o.volume_current),created=int(o.time_setup),entry=float(o.price_open),
+             stop=float(o.sl),target=float(o.tp),source=origin(o))
+        for o in orders if o.symbol in SYMBOLS
+    ]
+    executions = sorted([d for d in deals if d.symbol in SYMBOLS and d.type in (0,1)],
+                        key=lambda d:(d.time_msc,d.ticket),reverse=True)
+    history = [
+        dict(ticket=int(d.ticket),position_id=int(d.position_id),symbol=d.symbol,
+             side=ORDER_TYPES[d.type],event=ENTRIES.get(d.entry,str(d.entry)),
+             time=int(d.time),volume=float(d.volume),price=float(d.price),
+             profit=float(d.profit),commission=float(d.commission),swap=float(d.swap),
+             fee=float(d.fee),net=float(d.profit+d.commission+d.swap+d.fee),source=origin(d))
+        for d in executions[:500]
+    ]
+    return dict(updated_at=time(),account=int(after.login),server=after.server,currency=after.currency,
+                positions=open_positions,orders=pending_orders,deals=history,
+                history_from=int(start.timestamp()),history_total=len(executions),
+                floating=sum(p['profit']+p['swap'] for p in open_positions))

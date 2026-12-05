@@ -1,0 +1,79 @@
+import unittest
+from types import SimpleNamespace as Row
+from account_trades import trade_snapshot
+from analyzer import Candle,rejection_report
+
+
+class TradeTests(unittest.TestCase):
+    def terminal(self):
+        account=Row(login=123,server='Exness-Demo',currency='GBP')
+        def deal(ticket,symbol,entry,magic,profit=0):
+            return Row(ticket=ticket,symbol=symbol,entry=entry,magic=magic,type=1,
+                       position_id=80,time=100,time_msc=100000+ticket,volume=.1,price=2000,
+                       profit=profit,commission=-.5,swap=-.2,fee=-.1)
+        return Row(account_info=lambda:account,terminal_info=lambda:Row(connected=True),
+            positions_get=lambda:[Row(ticket=80,symbol='XAUUSDm',type=0,magic=526041,
+                                     volume=.1,time=10,price_open=2000,price_current=2005,
+                                     sl=1990,tp=2020,profit=5,swap=-.2)],
+            orders_get=lambda:[Row(ticket=90,symbol='BTCUSDm',type=3,magic=0,volume_current=.02,
+                                  time_setup=10,price_open=50000,sl=51000,tp=48000)],
+            history_deals_get=lambda *args:[deal(1,'XAUUSDm',0,526041),
+                deal(2,'XAUUSDm',1,526041,10),deal(3,'BTCUSDm',1,0,8),
+                deal(4,'EURUSDm',1,0,1)])
+
+    def test_real_records_mapping_costs_and_sources(self):
+        report=trade_snapshot(self.terminal(),526041)
+        self.assertEqual(report['currency'],'GBP')
+        self.assertAlmostEqual(report['floating'],4.8)
+        self.assertEqual(report['history_total'],3)
+        self.assertEqual(report['deals'][0]['source'],'Other / manual')
+        self.assertEqual(report['deals'][1]['event'],'Exit')
+        self.assertAlmostEqual(report['deals'][1]['net'],9.2)
+        self.assertEqual(report['orders'][0]['side'],'Sell limit')
+        self.assertEqual(report['positions'][0]['source'],'Aurum')
+
+    def test_failure_is_not_reported_as_empty_history(self):
+        terminal=self.terminal()
+        terminal.history_deals_get=lambda *args:None
+        with self.assertRaises(RuntimeError):
+            trade_snapshot(terminal,526041)
+
+    def test_changed_account_is_rejected(self):
+        terminal=self.terminal()
+        accounts=iter([Row(login=1,server='a'),Row(login=2,server='a')])
+        terminal.account_info=lambda:next(accounts)
+        with self.assertRaisesRegex(RuntimeError,'account changed'):
+            trade_snapshot(terminal,526041)
+
+    def test_empty_account_is_valid(self):
+        terminal=self.terminal()
+        terminal.positions_get=lambda:[]
+        terminal.orders_get=lambda:[]
+        terminal.history_deals_get=lambda *args:[]
+        report=trade_snapshot(terminal,526041)
+        self.assertEqual(report['history_total'],0)
+        self.assertEqual(report['floating'],0)
+
+    def test_exclusive_rejections_and_independent_failures(self):
+        candles=[Candle(i*900,100,100.5,99.5,100,0) for i in range(80)]
+        setup=dict(direction=1,zone=[99.8,100.2],stop=99,target=102)
+        candidates=[dict(side='WAIT',why='none') for _ in range(60)]
+        aligned=candidates.copy()
+        forecasts=[{} for _ in range(60)]
+        candidates[0]=setup
+        aligned[0]=dict(side='WAIT',why='context')
+        candidates[1]=aligned[1]=setup
+        forecasts[1]=dict(blocked_by='model_quality',checks={'model_quality':False,'patterns':False})
+        candidates[2]=dict(side='WAIT',rejection='entry_filter',why='weak')
+        aligned[2]=candidates[2]
+        report=rejection_report(candles,candidates,aligned,forecasts,20)
+        self.assertEqual(report['candidates'],3)
+        self.assertEqual(sum(g['setups'] for g in report['groups'].values()),3)
+        self.assertEqual(report['groups']['model_quality']['resolved'],1)
+        self.assertAlmostEqual(report['groups']['model_quality']['average_r'],-.02)
+        self.assertEqual(report['independent_failures']['patterns'],1)
+        self.assertEqual(report['groups']['entry_filter']['resolved'],0)
+
+
+if __name__=='__main__':
+    unittest.main()

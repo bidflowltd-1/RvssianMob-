@@ -1,3 +1,104 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aurum Bot · Admin</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f2f3ed;color:#19342b;font:15px/1.5 system-ui,sans-serif}header{background:#143329;color:#fff;padding:18px 5vw;display:flex;justify-content:space-between;align-items:center}h1{font:31px Georgia,serif;margin:0}header small{color:#ddd}main{max-width:1100px;margin:24px auto;padding:0 16px}.top,.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}article{background:#fffef8;border:1px solid #d6dace;border-radius:12px;padding:20px;margin:0 0 14px;min-width:0}h2{font:24px Georgia,serif;margin:0 0 14px}.eyebrow{font:12px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.12em;color:#65746c}.value{font:35px Georgia,serif;margin:4px 0 12px}.row{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #e0e4d9;padding:10px 0;overflow-wrap:anywhere}.row span{color:#5a695f}button,input{font:inherit;border-radius:6px;padding:9px 12px;border:1px solid #bac7b9}button{cursor:pointer;background:#edf2e9;color:#193b2a}button.primary{background:#245d43;color:#fff}button.danger{background:#934b3c;color:#fff}button:disabled{opacity:.5;cursor:wait}label{display:grid;gap:5px;margin:10px 0}input{width:100%;max-width:250px;background:#fff}p{color:#526357}#notice:not(:empty){background:#e2ebd9;border-radius:6px;padding:12px}#events{max-height:350px;overflow:auto}.event{padding:11px 0;border-bottom:1px solid #e5e8df}.event small{color:#69766e}code{font-family:ui-monospace,monospace;overflow-wrap:anywhere}@media(max-width:700px){.top,.grid{grid-template-columns:1fr}header{padding:14px 16px}}
-</style></head><body><header><h1>Aurum Bot</h1><small>Personal MT5 admin</small></header><main><article id="login"><h2>Connect to your bot</h2><p>Enter the admin token set on your Windows computer.</p><label>Admin token<input id="token" type="password" autocomplete="off"></label><button class="primary" id="connect">Connect</button></article><div id="workspace" hidden><div class="top"><article><div class="eyebrow">MT5 connection</div><div id="connection" class="value">—</div><div id="account"></div></article><article><div class="eyebrow">Bot state</div><div id="mode" class="value">—</div><div id="bar"></div></article></div><div class="grid"><article><h2>Trade controls</h2><p id="lastDecision"></p><button id="arm" class="primary">Start bot</button> <button id="stop" class="danger">Disarm bot</button><label style="display:flex;align-items:center;gap:9px"><input id="live" type="checkbox" style="width:auto"> Allow live MT5 orders when armed</label><p id="tradeStatus"></p><p>Review paper decisions before enabling live orders.</p></article><article><h2>Risk limits</h2><label>Risk per trade (% of equity)<input id="risk" type="number" min=".01" max="1" step=".01"></label><label>Daily realized loss limit (%)<input id="daily" type="number" min=".01" max="1" step=".01"></label><label>Maximum lots<input id="lots" type="number" min=".01" max="100" step=".01"></label><button id="save" class="primary">Save limits</button></article></div><div class="grid"><article><h2>Learning status</h2><div id="learning"></div><p>The bot trains on completed candles for the selected market. It requires at least 150 matured labels and a model score better than its baseline before trading.</p></article><article><h2>Code updates</h2><p id="version"></p><button id="check">Check update setup</button> <button id="update">Pull new code</button><p>Updates need a configured Git repository. Disarm first. Restart the Windows bot after a pull.</p></article></div><article><h2>Decision and order log</h2><div id="events"></div></article></div><p id="notice" role="status"></p></main><script src="/dashboard.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aurum · Trading workspace</title>
+  <style>
+    :root{color-scheme:light;--ink:#183b31;--muted:#64736d;--line:#dde4de;--paper:#fff;--bg:#f4f6f2;--green:#235d48;--red:#a4493d}
+    *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}
+    body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+    [hidden]{display:none!important}button,input,select{font:inherit}
+    button{border:1px solid #cbd7ce;background:#f3f6f1;color:var(--ink);border-radius:8px;padding:10px 16px;cursor:pointer;min-height:44px}
+    button:hover{background:#e7eee6}button:disabled{opacity:.5;cursor:default}
+    button.primary{background:var(--green);border-color:var(--green);color:white}button.danger{background:#fff3ef;border-color:#ead0c7;color:#8a3b30}
+    button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #87b6a0;outline-offset:3px}
+    input,select{display:block;width:100%;border:1px solid #cbd7ce;background:white;color:var(--ink);border-radius:7px;padding:10px 12px;margin-top:6px;min-height:44px}
+    input[type=checkbox]{display:inline;width:auto;min-height:20px;margin:0;accent-color:var(--green)}
+    label{display:block;color:var(--muted);font-size:13px;margin:14px 0}label.check{display:flex;gap:10px;align-items:center;font-size:14px}
+    h1,h2,h3,h4,p{margin:0}h1{font:34px/1.15 Georgia,serif;letter-spacing:-1px}
+    h2{font:25px/1.25 Georgia,serif;margin-bottom:18px}h3{font-size:18px;margin:18px 0 10px}h4{font-size:15px;margin:22px 0 8px}
+    p{margin:10px 0;color:var(--muted);overflow-wrap:anywhere}small{font-size:12px;color:var(--muted)}
+    .sidebar{position:fixed;inset:0 auto 0 0;width:208px;background:#12382c;color:#f2f5ed;padding:32px 22px}
+    .brand{font:34px Georgia,serif;letter-spacing:-1px}.sidebar small{color:#b6ccbd}
+    nav{display:flex;flex-direction:column;gap:8px;margin-top:38px}nav a{color:#d5e3d8;text-decoration:none;padding:10px 12px;border-radius:7px}nav a:hover{background:#254c3d;color:white}
+    main{margin-left:208px;padding:36px clamp(18px,3vw,48px);max-width:1660px}
+    .page-head{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:28px}.page-head p{margin:6px 0 0}
+    #workspace>article,#workspace>.grid,#workspace>.top{margin-bottom:22px}
+    article{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:clamp(18px,2.3vw,28px);min-width:0}
+    #login{max-width:480px}.top,.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;align-items:start}
+    .eyebrow{text-transform:uppercase;letter-spacing:1.4px;font-size:11px;color:var(--muted);margin-bottom:7px}.value{font:34px/1.25 Georgia,serif;margin-bottom:12px}
+    #account,#bar{font-size:13px;color:var(--muted)}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+    details{border-top:1px solid var(--line);padding-top:14px;margin-top:16px}summary{cursor:pointer;min-height:32px;font-weight:600}
+    .event{padding:18px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.event:last-child{border-bottom:0}
+    #events{max-height:640px;overflow:auto}#events .event>strong{font-size:14px}#events .event>small{display:block;margin-top:7px}
+    #marketReports>section{min-width:0}#marketReports>section+section{border-left:1px solid var(--line);padding-left:22px}
+    .section-toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-bottom:16px}.section-toolbar label{margin:0;min-width:150px}
+    .table-scroll{overflow:auto;margin-top:16px;border:1px solid var(--line);border-radius:8px}
+    table{border-collapse:collapse;width:100%;text-align:left;font-size:13px;white-space:nowrap}caption{text-align:left;padding:12px 14px;font-weight:600}
+    th,td{padding:11px 14px;border-top:1px solid var(--line)}th{color:var(--muted);background:#f7f9f6;font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+    .trade-card{background:#f7f9f6;border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0}
+    .trade-card h4{margin:0 0 6px}.trade-card p{font-size:13px;margin:6px 0}.positive{color:var(--green)}.negative{color:var(--red)}
+    #notice:empty{display:none}#notice{padding:14px;background:#fff8e6;border:1px solid #e9ddbb;border-radius:8px}
+    #trainingResults>div{border-top:1px solid var(--line);margin-top:16px;padding-top:10px;font-size:13px}
+    #trainingStatus{font-size:13px}.training-note{font-size:13px}#tradeStatus{font-size:13px}
+    @media(max-width:1000px){.sidebar{width:176px;padding:26px 16px}main{margin-left:176px;padding:26px 20px}.grid,.top{gap:16px}article{padding:20px}}
+    @media(max-width:760px){html{scroll-padding-top:120px}.sidebar{position:sticky;top:0;width:auto;padding:12px 16px;z-index:2}.brand{font-size:25px}.sidebar small{display:none}
+      nav{flex-direction:row;margin-top:8px;gap:2px;overflow:auto;white-space:nowrap}nav a{font-size:12px;padding:7px 10px}
+      main{margin:0;padding:22px 14px}.page-head{align-items:start;margin-bottom:20px}h1{font-size:29px}.page-head p{font-size:13px}.page-head small{display:none}
+      .top,.grid{grid-template-columns:1fr}article{padding:20px;border-radius:11px}.value{font-size:29px}h2{font-size:23px}
+      #marketReports>section+section{border-left:0;border-top:1px solid var(--line);padding:18px 0 0}.actions button{flex:1}
+    }
+    @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">Aurum</div><small>Personal trading workspace</small>
+    <nav aria-label="Workspace navigation">
+      <a href="#trading">Trading</a><a href="#accountTrades">Account trades</a>
+      <a href="#learning">Learning</a><a href="#analyzer">Market analyzer</a>
+      <a href="#strategies">Strategies</a><a href="#updates">Updates</a>
+    </nav>
+  </aside>
+  <main>
+    <div class="page-head"><div><h1>Trading workspace</h1><p>Exness · XAUUSDm &amp; BTCUSDm</p></div><small>MT5 admin</small></div>
+    <article id="login">
+      <h2>Connect to your bot</h2><p>Use the admin token from your Windows project folder.</p>
+      <label>Admin token<input id="token" type="password" autocomplete="off"></label>
+      <button class="primary" id="connect">Connect</button>
+    </article>
+    <div id="workspace" hidden>
+      <div class="top" id="trading">
+        <article><div class="eyebrow">MT5 connection</div><div id="connection" class="value">—</div><div id="account"></div></article>
+        <article><div class="eyebrow">Bot state</div><div id="mode" class="value">—</div><div id="bar"></div></article>
+      </div>
+      <div class="grid">
+        <article><h2>Trade controls</h2><p id="lastDecision"></p>
+          <div class="actions"><button id="arm" class="primary">Start bot</button><button id="stop" class="danger">Disarm bot</button></div>
+          <label class="check"><input id="live" type="checkbox">Allow live MT5 orders when armed</label>
+          <p id="tradeStatus"></p><p class="training-note">Orders use the account shown above.</p>
+        </article>
+        <article><h2>Risk limits</h2>
+          <label>Risk per trade (% of equity)<input id="risk" type="number" min=".01" max="1" step=".01"></label>
+          <label>Daily realized loss limit (%)<input id="daily" type="number" min=".01" max="1" step=".01"></label>
+          <label>Maximum lots<input id="lots" type="number" min=".01" max="100" step=".01"></label>
+          <button id="save" class="primary">Save limits</button>
+        </article>
+      </div>
+      <div class="grid">
+        <article id="learning"><h2>Learning status</h2><div id="learningScores"></div>
+          <p class="training-note">The automatic H1 strategy requires 150 matured labels and a model score better than its baseline. Analyzer models are evaluated below.</p>
+        </article>
+        <article id="updates"><h2>Code updates</h2><p id="version"></p>
+          <div class="actions"><button id="check">Check update setup</button><button id="update">Pull new code</button></div>
+          <p>Disarm before pulling code. Restart the Windows bot after an update.</p>
+        </article>
+      </div>
+      <article id="decisions"><h2>Decision and order log</h2><div id="events"></div></article>
+    </div>
+    <p id="notice" role="status"></p>
+  </main>
+  <script src="/dashboard.js"></script>
+</body>
+</html>

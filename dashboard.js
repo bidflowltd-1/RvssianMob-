@@ -11,9 +11,80 @@ async function api(path,body){
 const stamp=t=>t?new Date(t*1000).toLocaleString():'—';
 function notice(text){$('notice').textContent=text}
 function setText(id,text){$(id).textContent=text}
+const tradePanel=document.createElement('article');
+tradePanel.id='accountTrades';
+tradePanel.innerHTML=`
+  <h2>Account trades</h2>
+  <p id="tradeAccountStatus" role="status">Waiting for MT5 account trades.</p>
+  <div class="section-toolbar">
+    <label>Market<select id="tradeMarket"><option value="">Both markets</option><option>XAUUSDm</option><option>BTCUSDm</option></select></label>
+    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum</option><option>Other / manual</option></select></label>
+  </div>
+  <div id="runningTrades"></div><div id="pendingTrades"></div>
+  <details><summary>Trade history</summary><p id="tradeHistoryCoverage"></p><div id="executedTrades"></div></details>
+  <p class="training-note">Account records come from MT5. History lists executions, including partial fills and exits. Aurum identifies its orders by their magic number.</p>`;
+$('learning').parentElement.before(tradePanel);
+let lastTrades=null;
+$('tradeMarket').onchange=$('tradeSource').onchange=()=>{if(lastTrades)renderTrades(lastTrades);};
+function tradeTable(parent,caption,headings,rows){
+  const wrapper=document.createElement('div');
+  wrapper.className='table-scroll';
+  const table=document.createElement('table'), title=document.createElement('caption');
+  title.textContent=caption;table.append(title);
+  const header=document.createElement('thead'), headerRow=document.createElement('tr');
+  for(const label of headings){const cell=document.createElement('th');cell.scope='col';cell.textContent=label;headerRow.append(cell);}
+  header.append(headerRow);table.append(header);
+  const body=document.createElement('tbody');
+  for(const values of rows){
+    const row=document.createElement('tr');
+    for(const value of values){const cell=document.createElement('td');cell.textContent=value;row.append(cell);}
+    body.append(row);
+  }
+  table.append(body);wrapper.append(table);parent.append(wrapper);
+}
+function renderTrades(data){
+  lastTrades=data;
+  for(const id of ['runningTrades','pendingTrades','executedTrades'])$(id).replaceChildren();
+  if(data.error){
+    setText('tradeAccountStatus',data.error);setText('tradeHistoryCoverage','');
+    return;
+  }
+  const stale=Date.now()/1000-data.updated_at>60;
+  setText('tradeAccountStatus',`${data.server} · account ${data.account} · updated ${stamp(data.updated_at)}${stale?' · stale while MT5 is busy or disconnected':''}`);
+  const market=$('tradeMarket').value,source=$('tradeSource').value;
+  const include=row=>(!market||row.symbol===market)&&(!source||row.source===source);
+  const number=value=>new Intl.NumberFormat(undefined,{maximumFractionDigits:8}).format(value);
+  const money=value=>new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}).format(value)+' '+data.currency;
+  const price=value=>value?number(value):'—';
+  const positions=data.positions.filter(include),orders=data.orders.filter(include),deals=data.deals.filter(include);
+  const add=(parent,tag,text)=>{const item=document.createElement(tag);item.textContent=text;parent.append(item);return item;};
+  add($('runningTrades'),'h3',`Open positions · ${positions.length}`);
+  if(!positions.length)add($('runningTrades'),'p','No open positions for this selection.');
+  else{
+    add($('runningTrades'),'p','Floating P/L including swap · '+money(positions.reduce((total,p)=>total+p.profit+p.swap,0)));
+    for(const p of positions){
+      const card=add($('runningTrades'),'div','');card.className='trade-card';
+      add(card,'h4',`${p.symbol} · ${p.side} · ${number(p.volume)} lots`);
+      const profit=add(card,'strong',money(p.profit+p.swap));
+      profit.className=p.profit+p.swap>=0?'positive':'negative';
+      add(card,'p',`Entry ${price(p.entry)} · current ${price(p.current)} · stop ${price(p.stop)} · target ${price(p.target)}`);
+      add(card,'p',`Ticket ${p.ticket} · opened ${stamp(p.opened)} · ${p.source} · swap ${money(p.swap)}`);
+    }
+  }
+  add($('pendingTrades'),'h3',`Pending orders · ${orders.length}`);
+  if(!orders.length)add($('pendingTrades'),'p','No pending orders for this selection.');
+  else tradeTable($('pendingTrades'),'Pending orders',['Ticket','Market','Order','Lots','Entry','SL','TP','Source'],
+    orders.map(o=>[o.ticket,o.symbol,o.side,number(o.volume),price(o.entry),price(o.stop),price(o.target),o.source]));
+  setText('tradeHistoryCoverage',`Last 90 days from ${stamp(data.history_from)} · showing ${deals.length} filtered executions from the latest ${data.deals.length} of ${data.history_total} records for both markets. Net includes recorded profit, commission, swap and fee on each execution.`);
+  if(!deals.length)add($('executedTrades'),'p','No executions found for this selection.');
+  else tradeTable($('executedTrades'),'MT5 execution history',
+    ['Time','Market','Execution','Lots','Fill','Net','Commission','Swap','Fee','Deal','Position','Source'],
+    deals.map(d=>[stamp(d.time),d.symbol,d.side+' · '+d.event,number(d.volume),price(d.price),
+      money(d.net),money(d.commission),money(d.swap),money(d.fee),d.ticket,d.position_id,d.source]));
+}
 const trainingPanel=document.createElement('div');
-trainingPanel.innerHTML='<button id="trainMore">Retrain both markets</button><p id="trainingStatus" role="status"></p><div id="trainingResults"></div>';
-$('learning').after(trainingPanel);
+trainingPanel.innerHTML='<button id="trainMore">Retrain both markets</button><p id="trainingStatus" role="status"></p><details><summary>Training reports by market</summary><div id="trainingResults"></div></details>';
+$('learningScores').after(trainingPanel);
 $('trainMore').onclick=async()=>{
   $('trainMore').disabled=true;
   try{renderTraining(await api('training',{}));await refresh();}
@@ -50,6 +121,7 @@ const strategyFields = [
   ['max_spread_atr', 'Maximum spread (% of ATR)', 2, 30, 100],
 ];
 const strategyPanel = document.createElement('article');
+strategyPanel.id='strategies';
 strategyPanel.innerHTML = `
   <h2>Strategy</h2>
   <p id="activeStrategy"></p>
@@ -67,6 +139,7 @@ strategyPanel.innerHTML = `
   <p>Switching versions disarms the bot and selects paper mode.</p>`;
 $('events').parentElement.before(strategyPanel);
 const analyzerPanel = document.createElement('article');
+analyzerPanel.id='analyzer';
 analyzerPanel.innerHTML = `
   <h2>Market analyzer</h2>
   <p>H4 trend · H1 structure · M15 entry. Signals use closed candles and live Exness quotes.</p>
@@ -154,6 +227,22 @@ function renderMarketReports(reports) {
       for(const scenario of strategy.cost_sensitivity||[]){
         add('p', `Recent test with ${scenario.extra_cost_r.toFixed(2)} R extra costs per trade · ${num(scenario.net_r)} R · average ${num(scenario.expectancy_r)} R`, details);
       }
+      if(strategy.diagnostics){
+        const diagnosis=add('details','');
+        add('summary','Why setups were rejected',diagnosis);
+        add('p','Latest quarter. Each candidate is counted at its first blocking check. A candidate may fail several independent checks.',diagnosis);
+        const names={entry_filter:'Entry candle filter',context:'H1 / H4 alignment',history:'Insufficient training',
+          model_quality:'Model below baseline',costs:'Non-positive return after costs',
+          probability:'Probability below 45%',patterns:'Pattern matching / 70% filter',qualified:'Qualified'};
+        for(const [key,group] of Object.entries(strategy.diagnostics.groups)){
+          add('strong',`${names[key]||key} · ${group.setups} setups`,diagnosis);
+          add('p',group.resolved?`Hypothetical outcomes · ${group.resolved} resolved · ${pct(group.target_rate)} targets · average ${num(group.average_r)} R`:'No resolved replay outcomes available for this group.',diagnosis);
+        }
+        add('p','Hypothetical outcomes can overlap. These group averages are diagnostics, not a portfolio return. Unfilled entries and unresolved exits have no recorded outcome.',diagnosis);
+        for(const [key,count] of Object.entries(strategy.diagnostics.independent_failures)){
+          add('p',`${names[key]||key} · ${count} failures independently`,diagnosis);
+        }
+      }
     }
     return card;
   });
@@ -240,6 +329,7 @@ async function refresh(){
   const data=await api('status');
   if(token!==requestedToken)return;
   $('login').hidden=true;$('workspace').hidden=false;
+  signOut.hidden=false;
   try { sessionStorage.setItem(sessionKey,token); } catch {}
   const r=data.runtime,s=data.settings,m=r.model||{};
   setText('connection',r.connection);
@@ -260,12 +350,12 @@ async function refresh(){
   if(document.activeElement!==$('risk'))$('risk').value=s.risk_percent;
   if(document.activeElement!==$('daily'))$('daily').value=s.daily_limit;
   if(document.activeElement!==$('lots'))$('lots').value=s.max_lots;
-  setText('learning',(m.resolved||0)+' labels learned · '+(m.scored||0)+' walk-forward forecasts scored · model Brier '+(m.brier?.toFixed(3)||'—')+' · baseline '+(m.baseline_brier?.toFixed(3)||'—'));
+  setText('learningScores',(m.resolved||0)+' labels learned · '+(m.scored||0)+' walk-forward forecasts scored · model Brier '+(m.brier?.toFixed(3)||'—')+' · baseline '+(m.baseline_brier?.toFixed(3)||'—'));
   const comparison=m.research;
   if(comparison){
     const p=document.createElement('p');
     p.textContent=`Recent 25% · ${comparison.scored} scored forecasts · active ${comparison.active.toFixed(3)} · candidate ${comparison.candidate.toFixed(3)} · baseline ${comparison.baseline.toFixed(3)}. Lower is better. Candidate is for evaluation.`;
-    $('learning').append(p);
+    $('learningScores').append(p);
   }
   setText('version','Running version '+r.version);
   const panels=await Promise.allSettled([
@@ -273,11 +363,13 @@ async function refresh(){
     api('analyzer').then(renderMarketReports),
     api('events').then(renderEvents),
     api('training').then(renderTraining),
+    api('trades').then(renderTrades),
   ]);
   if(panels[0].status==='rejected')setText('strategyNotice','Strategy history is temporarily unavailable.');
   if(panels[1].status==='rejected')setText('marketReports','Market analysis is temporarily unavailable.');
   if(panels[2].status==='rejected')setText('events','The decision log is temporarily unavailable.');
   if(panels[3].status==='rejected')setText('trainingStatus','Training status is unavailable. Restart Aurum after updating.');
+  if(panels[4].status==='rejected')setText('tradeAccountStatus','Account trades are unavailable. Restart Aurum after updating.');
  }catch(err){
    if(token!==requestedToken)return;
    if(err.status===401)clearSession();
@@ -332,11 +424,13 @@ function clearSession(){
   try { sessionStorage.removeItem(sessionKey); } catch {}
   $('workspace').hidden=true;
   $('login').hidden=false;
+  signOut.hidden=true;
 }
 const signOut=document.createElement('button');
+signOut.hidden=true;
 signOut.textContent='Sign out';
 signOut.onclick=()=>{clearSession();notice('Signed out.');};
-$('workspace').prepend(signOut);
+document.querySelector('.page-head').append(signOut);
 $('connect').onclick=async()=>{
   token=$('token').value.trim();
   $('token').value='';
@@ -351,7 +445,7 @@ $('live').onchange=async e=>{try{await api('settings',{live:e.target.checked});n
 $('save').onclick=async()=>{try{await api('settings',{risk_percent:+$('risk').value,daily_limit:+$('daily').value,max_lots:+$('lots').value});notice('Limits saved.');await refresh()}catch(err){notice(err.message)}};
 const updateNotice=document.createElement('p');
 updateNotice.setAttribute('role','status');
-$('update').after(updateNotice);
+$('update').parentElement.after(updateNotice);
 async function runCodeUpdate(pull){
   $('check').disabled=$('update').disabled=true;
   updateNotice.textContent=pull?'Pulling update from GitHub…':'Checking GitHub for updates…';
