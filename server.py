@@ -19,8 +19,10 @@ from account_trades import trade_snapshot
 from live_feed import LiveFeed
 from execution import run_pattern
 from market_clock import read_candle_clock
+from trade_feedback import entry_feedback,sync_feedback
+from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.15.0'
+VERSION='0.16.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -187,11 +189,19 @@ def worker(symbol):
             with lock:
                 strategy=strategy_book.active()
                 allowed,reason=trade_candidate(latest,bars,strategy['rules'])
+                confidence_floor=strategy['rules']['min_confidence']
+                if allowed:
+                    evidence=entry_feedback(snapshot.get('feedback'),(status['account'],status['server']),
+                        strategy['id'],symbol,latest.event,int(latest.direction==-1))
+                    confidence_floor+=evidence.get('penalty',0.)
+                    confidence=latest.probability if latest.direction==1 else 1-latest.probability
+                    if confidence+1e-12<confidence_floor:
+                        allowed,reason=False,f'Closed-trade results raised the required directional confidence to {confidence_floor:.1%}.'
                 current=latest if latest and bars and latest.time==bars[-1].time else None
                 decision=dict(symbol=symbol,bar=bars[-1].time if bars else None,
                               strategy_id=strategy['id'],strategy_name=strategy['name'],
                               reason=reason,allowed=allowed,setup=vars(current) if current else None,
-                              threshold=strategy['rules']['min_confidence'])
+                              threshold=confidence_floor,account=status['account'],server=status['server'])
                 snapshot.update(connection='connected',last_error=None,account=status,
                                 bars=len(bars),last_close=bars[-1].close if bars else None,
                                 last_bar=bars[-1].time if bars else None,model=model,
@@ -220,7 +230,7 @@ def worker(symbol):
                         try:
                             result=broker.execute(latest.direction,latest.atr,state['risk_percent'],
                                state['daily_limit'],state['max_lots'],state['magic'],dry_run=not state['live'],
-                               rules=strategy['rules'])
+                               rules=strategy['rules'],expected_account=(status['account'],status['server']))
                             log('order',{**decision,**result})
                         except Exception as exc:
                             log('blocked',{**decision,'broker_reason':str(exc)})
@@ -249,7 +259,8 @@ def worker(symbol):
                             adapter=broker.for_symbol(market)
                             result=run_pattern(adapter,market_reports.get(market),account,strategy['rules'],
                                                state,write_state,
-                                               lambda kind,detail:log(kind,{'strategy_id':strategy['id'],**detail}))
+                                               lambda kind,detail:log(kind,{'strategy_id':strategy['id'],**detail}),
+                                               feedback=snapshot.get('feedback'),revision=strategy['id'])
                             result['strategy_id']=strategy['id']
                             decisions.append(result)
                         except Exception as exc:
@@ -269,6 +280,7 @@ def worker(symbol):
                     state['live']=False
                     write_state()
                 snapshot.update(connection='error',last_error=str(exc),account=None,decision=None,reading=None)
+                snapshot.pop('feedback',None)
                 if training_status['status']=='running':
                     training_status.update(status='failed',message=str(exc))
                 market_reports.clear()
@@ -287,6 +299,16 @@ def refresh_account_trades(mt5):
         report=trade_snapshot(mt5,state['magic'])
     except Exception as exc:
         report={'error':str(exc)}
+    if 'account' in report:
+        try:
+            feedback=sync_feedback(mt5,LOG_FILE,report['account'],report['server'],report['currency'],int(time.time()))
+        except Exception as exc:
+            previous=snapshot.get('feedback') or {}
+            same=(previous.get('account'),previous.get('server'))==(report['account'],report['server'])
+            feedback={**(previous if same else {}),'account':report['account'],'server':report['server'],
+                      'groups':previous.get('groups',[]) if same else [],'error':str(exc)}
+        with lock:
+            snapshot['feedback']=feedback
     with lock:
         account_trades=report
 
@@ -339,7 +361,18 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/status':self.reply(200,{'runtime':snapshot,'settings':state});return
             if path=='/api/training':self.reply(200,training_status);return
             if path=='/api/trades':self.reply(200,account_trades);return
-            if path=='/api/analyzer':self.reply(200,market_reports);return
+            if path=='/api/analyzer':
+                reports={}
+                active=strategy_book.active() if strategy_book else {}
+                for symbol,report in market_reports.items():
+                    strategies=[]
+                    for setup in report.get('strategies',[]):
+                        side=int(setup['signal'].get('direction')==-1)
+                        group=entry_feedback(snapshot.get('feedback'),(report.get('account'),report.get('server')),
+                                             active.get('id'),symbol,setup['name'],side)
+                        strategies.append(dict(setup,entry_floor=MIN_TARGET_PROBABILITY+group.get('penalty',0.)))
+                    reports[symbol]=dict(report,strategies=strategies)
+                self.reply(200,reports);return
             if path=='/api/strategies':
                 self.reply(200,strategy_book.snapshot());return
             if path=='/api/events':

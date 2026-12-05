@@ -4,6 +4,7 @@ from patterns import PatternMemory,candle_shape
 
 MAX_HOLD = 24
 EXTRA_COST_R = .02
+MIN_TARGET_PROBABILITY = .45
 FEATURE_NAMES = ('Intercept', 'Directional candle body', 'Directional close location',
                  'Directional momentum', 'Spread relative to risk', 'Stop relative to range')
 RETEST_FEATURES = ('Breakout distance in ATR', 'Time to retest', 'Touch relative to level in ATR',
@@ -106,7 +107,7 @@ def learn_setups(candles, setups, lookback, retest=False):
         checks = dict(history=resolved>=100 and stats['scored']>=40,
                       model_quality=stats['brier'] is not None and stats['brier']<stats['baseline_brier'],
                       costs=stats['expectancy_r'] is not None and stats['expectancy_r']>0,
-                      probability=probability>=.45,patterns=pattern['qualified'])
+                      probability=probability>=MIN_TARGET_PROBABILITY,patterns=pattern['qualified'])
         blocked_by=next((key for key,passed in checks.items() if not passed),None)
         reason = 'Target-before-stop model qualifies this setup.'
         if resolved < 100 or stats['scored'] < 40:
@@ -115,7 +116,7 @@ def learn_setups(candles, setups, lookback, retest=False):
             reason = 'Target-before-stop model has not beaten its recent baseline.'
         elif stats['expectancy_r'] <= 0:
             reason = 'Recent raw setups have non-positive average return after assumed costs.'
-        elif probability < .45:
+        elif probability < MIN_TARGET_PROBABILITY:
             reason = 'Target-before-stop probability is below 45%.'
         elif not pattern['qualified']:
             reason = pattern['reason']

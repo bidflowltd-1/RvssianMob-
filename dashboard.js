@@ -80,8 +80,10 @@ function updateLiveViews(){
       liveClock()-report.last>=900&&liveClock()-report.last<1800;
     const price=signal.side==='BUY'?quote?.ask:quote?.bid;
     const inside=fresh&&signal.zone&&price>=signal.zone[0]&&price<=signal.zone[1];
-    heading.textContent=strategy.name+' · '+(inside?signal.side:'WAIT');
+    const feedbackBlocked=signal.zone && signal.assessment?.probability<strategy.entry_floor;
+    heading.textContent=strategy.name+' · '+(inside&&!feedbackBlocked?signal.side:'WAIT');
     reason.textContent=report.timing&&!report.timing.ready?report.timing.reason:
+      feedbackBlocked?`Closed-trade feedback requires ${(strategy.entry_floor*100).toFixed(1)}% target probability.`:
       signal.why+(signal.zone&&!inside?(fresh?' Quote is outside the entry zone.':' Waiting for fresh prices and a current closed M15 candle.'):'');
     quoteLine.textContent=quote?'Bid '+priceText(symbol,quote.bid)+' · Ask '+priceText(symbol,quote.ask)+' · live tick '+stamp(quote.time_msc/1000):'Live quote unavailable';
   }
@@ -198,6 +200,43 @@ function renderTrades(data){
 const trainingPanel=document.createElement('div');
 trainingPanel.innerHTML='<button id="trainMore">Retrain both markets</button><p id="trainingStatus" role="status"></p><details><summary>Training reports by market</summary><div id="trainingResults"></div></details>';
 $('learningScores').after(trainingPanel);
+const feedbackPanel=document.createElement('section');
+trainingPanel.after(feedbackPanel);
+function renderFeedback(data){
+  const expanded=feedbackPanel.querySelector('details')?.open;
+  feedbackPanel.replaceChildren();
+  const add=(tag,text)=>{
+    const node=document.createElement(tag);
+    node.textContent=text;
+    feedbackPanel.append(node);
+  };
+  add('h3','Learning from closed trades');
+  if(data?.error)add('p','Feedback sync delayed. '+data.error);
+  if(!data?.counts){
+    if(!data?.error)add('p','Waiting for account trade history.');
+    return;
+  }
+  const counts=data.counts;
+  add('p',`${counts.closed||0} closed positions learned · ${counts.pending||0} awaiting reconciliation · ${counts.mixed||0} mixed positions excluded`);
+  for(const g of data.groups){
+    const change=g.penalty?'Entry threshold raised by '+(100*g.penalty).toFixed(1)+' percentage points':
+      g.count<8?'Collecting outcomes ('+g.count+'/8)':'Standard entry threshold';
+    add('p',`${g.symbol} · ${g.setup} · ${g.side?'Sell':'Buy'} · v${g.revision} · ${g.wins} wins / ${g.losses} losses / ${g.count-g.wins-g.losses} flat · ${change}`);
+  }
+  if(data.latest.length){
+    const details=document.createElement('details');
+    details.open=Boolean(expanded);
+    const summary=document.createElement('summary');
+    summary.textContent='Recent closed positions';
+    details.append(summary);
+    for(const t of data.latest){
+      const line=document.createElement('p');
+      line.textContent=`${stamp(t.closed)} · ${t.symbol} · ${t.setup} · #${t.position} · net ${t.net.toFixed(2)} ${data.currency}`;
+      details.append(line);
+    }
+    feedbackPanel.append(details);
+  }
+}
 $('trainMore').onclick=async()=>{
   $('trainMore').disabled=true;
   try{renderTraining(await api('training',{}));await refresh();}
@@ -533,6 +572,8 @@ async function refresh(){
   if(document.activeElement!==$('lots'))$('lots').value=s.max_lots;
   setText('learningScores',(patterns?'H1 directional benchmark · ':'')+(m.resolved||0)+' labels learned · '+(m.scored||0)+' walk-forward forecasts scored · model Brier '+(m.brier?.toFixed(3)||'—')+' · baseline '+(m.baseline_brier?.toFixed(3)||'—'));
   const comparison=m.research;
+  const feedback=r.feedback;
+  renderFeedback(feedback && feedback.account===r.account?.account && feedback.server===r.account?.server ? feedback:null);
   if(comparison){
     const p=document.createElement('p');
     p.textContent=`Recent 25% · ${comparison.scored} scored forecasts · active ${comparison.active.toFixed(3)} · candidate ${comparison.candidate.toFixed(3)} · baseline ${comparison.baseline.toFixed(3)}. Lower is better. Candidate is for evaluation.`;
@@ -586,6 +627,7 @@ function renderEvents(events){
         if(signal.retest)add(retestDescription(d.symbol,signal.retest));
         add(`${signal.side} · entry zone ${signal.zone.map(value=>priceText(d.symbol,value)).join('–')} · stop ${priceText(d.symbol,signal.stop)} · target ${priceText(d.symbol,signal.target)}`);
         add(`H1 direction ${d.context?.H1} · H4 direction ${d.context?.H4} · target probability ${(100*signal.assessment.probability).toFixed(1)}%`);
+        if(d.feedback_count)add(`${d.feedback_count} comparable closed trades · required target probability ${(100*d.required_probability).toFixed(1)}% · priority adjustment ${d.priority_adjustment.toFixed(3)}`);
         const pattern=signal.assessment.pattern;
         add(`${pattern.matches} independent historical matches · ${(100*pattern.target_rate).toFixed(1)}% targets · model ${d.model_version||'—'}`);
         for(const example of pattern.examples||[])add(`Matched ${stamp(example.time)} · ${example.outcome} · ${example.net_r.toFixed(2)} R`);
