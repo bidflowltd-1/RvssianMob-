@@ -15,7 +15,7 @@ from broker import MT5Broker,SUPPORTED_SYMBOLS
 from strategies import StrategyBook
 from analyzer import Candle, analyze
 
-VERSION='0.3.0'
+VERSION='0.4.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -44,28 +44,37 @@ def log(kind,detail):
     snapshot['last_action']=record
 
 def refresh_market_reports(mt5):
+    terminal = mt5.terminal_info()
+    max_bars = int(getattr(terminal, 'maxbars', 5000))
+
+    def load_candles(symbol, frame, requested, point):
+        count = min(requested, max(1, max_bars-1))
+        rates = mt5.copy_rates_from_pos(symbol, frame, 1, count)
+        if rates is None and count > 5000:
+            rates = mt5.copy_rates_from_pos(symbol, frame, 1, 5000)
+        if rates is None:
+            raise RuntimeError(f'MT5 history is unavailable for {symbol}.')
+        return [Candle(int(r['time']), float(r['open']), float(r['high']),
+                       float(r['low']), float(r['close']), float(r['spread'])*point)
+                for r in sorted(rates, key=lambda row: row['time'])]
+
     for symbol in SUPPORTED_SYMBOLS:
         try:
             info = mt5.symbol_info(symbol)
             if not info or not info.point or not mt5.symbol_select(symbol, True):
                 raise RuntimeError(f'{symbol} is unavailable on this account.')
-            recent = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_H1, 1, 1)
+            recent = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M15, 1, 1)
             if recent is None or not len(recent):
-                raise RuntimeError(f'Waiting for {symbol} H1 history from MT5.')
+                raise RuntimeError(f'Waiting for {symbol} M15 history from MT5.')
             last = int(recent[0]['time'])
             previous = market_reports.get(symbol, {})
-            if previous.get('last') == last and time.time()-previous['built_at'] < 3600:
+            if previous.get('last') == last and time.time()-previous['built_at'] < 900:
                 report = previous.copy()
             else:
-                rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_H1, 1, 43848)
-                if rates is None or len(rates) < 100:
-                    rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_H1, 1, 5000)
-                if rates is None:
-                    raise RuntimeError(f'MT5 history is unavailable for {symbol}.')
-                candles = [Candle(int(r['time']), float(r['open']), float(r['high']),
-                                  float(r['low']), float(r['close']), float(r['spread'])*info.point)
-                           for r in sorted(rates, key=lambda row: row['time'])]
-                report = analyze(candles)
+                candles = load_candles(symbol, mt5.TIMEFRAME_M15, 175392, info.point)
+                hourly = load_candles(symbol, mt5.TIMEFRAME_H1, 43848, info.point)
+                four_hourly = load_candles(symbol, mt5.TIMEFRAME_H4, 11040, info.point)
+                report = analyze(candles, hourly, four_hourly)
                 report['built_at'] = time.time()
             tick = mt5.symbol_info_tick(symbol)
             report['quote'] = dict(time=int(tick.time), bid=float(tick.bid), ask=float(tick.ask)) if tick else None

@@ -1,12 +1,15 @@
-"""Compare fixed H1 setups using completed MT5 candles."""
+"""Compare setups on closed M15 candles with H1 and H4 context."""
+from bisect import bisect_right
 from collections import namedtuple
 from math import isfinite
 from time import time
+from core import inspect, validated
 
 Candle = namedtuple('Candle', 'time open high low close spread')
 SETUPS = ('Range breakout', 'Liquidity sweep')
 LOOKBACK = 20
 MAX_HOLD = 24
+M15 = 900
 
 
 def signal(history, bar, strategy):
@@ -18,14 +21,14 @@ def signal(history, bar, strategy):
         return {'side': 'WAIT', 'why': 'Price range is too small.'}
     if strategy == SETUPS[0]:
         side = 1 if bar.close > high else -1 if bar.close < low else 0
-        why = 'H1 closed beyond the previous 20-bar range.'
+        why = 'M15 closed beyond the previous 20-bar range.'
     else:
         bullish = bar.low < low < bar.close
         bearish = bar.high > high > bar.close
         side = int(bullish)-int(bearish)
-        why = 'H1 swept a range boundary and closed back through it.'
+        why = 'M15 swept a range boundary and closed back through it.'
     if not side:
-        return {'side': 'WAIT', 'why': 'No qualifying setup at the last H1 close.'}
+        return {'side': 'WAIT', 'why': 'No qualifying setup at the last M15 close.'}
     stop = (min(bar.low, bar.close-atr) if side > 0 else max(bar.high, bar.close+atr))
     risk = abs(bar.close-stop)
     return {'side': 'BUY' if side > 0 else 'SELL', 'why': why, 'direction': side,
@@ -41,7 +44,7 @@ def replay(candles, signals, start, end):
         if i < next_signal or 'direction' not in setup:
             continue
         first = candles[i+1]
-        if first.time-candles[i].time != 3600:
+        if first.time-candles[i].time != M15:
             continue
         side, stop, target = (setup[k] for k in ('direction', 'stop', 'target'))
         entry = first.open + (first.spread if side > 0 else 0)
@@ -86,19 +89,71 @@ def replay(candles, signals, start, end):
                 profit_factor=sum(wins)/-sum(losses) if losses else None)
 
 
-def analyze(candles):
+def structure_context(candles, period, decision_times):
+    """Align each decision to the last fully closed higher timeframe bar."""
+    ends = [bar.time+period for bar in candles]
+    readings, _ = inspect(candles)
+    breaks = [event for event in readings if event.event in ('BOS', 'CHoCH')]
+    confirmed = [event.time+period for event in breaks]
+    context = []
+    for at in decision_times:
+        count = bisect_right(ends, at)
+        index = bisect_right(confirmed, at)-1
+        if count < 20 or at-ends[count-1] >= period:
+            context.append(None)
+        elif index < 0:
+            context.append(0)
+        else:
+            context.append(breaks[index].direction)
+    return context
+
+
+def analyze(candles, hourly, four_hourly):
+    if len(hourly) < 20 or len(four_hourly) < 20:
+        raise ValueError('Waiting for at least 20 closed candles on both H1 and H4.')
+    common_start = max(hourly[19].time+3600, four_hourly[19].time+14400)
+    candles = [bar for bar in candles if bar.time+M15 >= common_start]
     if len(candles) < 100 or any(c.spread < 0 or not all(map(isfinite, c[1:])) for c in candles):
-        raise ValueError('At least 100 valid closed MT5 H1 candles are required.')
+        raise ValueError('At least 100 valid closed M15 candles with H1 and H4 coverage are required.')
+    validated(candles)
+    decisions = [bar.time+M15 for bar in candles[LOOKBACK:]]
+    h1 = structure_context(hourly, 3600, decisions)
+    h4 = structure_context(four_hourly, 14400, decisions)
+    readings, model = inspect(candles)
+    forecasts = {r.time: r for r in readings}
     split = len(candles)*3//4
     strategies = []
     for name in SETUPS:
-        signals = [signal(candles[i-LOOKBACK:i], candles[i], name)
-                   for i in range(LOOKBACK, len(candles))]
+        signals = []
+        for j, i in enumerate(range(LOOKBACK, len(candles))):
+            bar = candles[i]
+            setup = signal(candles[i-LOOKBACK:i], bar, name)
+            direction = setup.get('direction')
+            forecast = forecasts.get(bar.time)
+            confidence = None
+            if forecast and forecast.probability is not None:
+                confidence = forecast.probability if direction == 1 else 1-forecast.probability
+            if direction is not None:
+                reason = None
+                if h1[j] != direction or h4[j] != direction:
+                    reason = 'H1 and H4 structure do not both confirm the M15 setup.'
+                elif (not forecast or confidence is None or forecast.sample_count < 150
+                      or forecast.brier is None or forecast.brier >= forecast.baseline_brier):
+                    reason = 'M15 model has not cleared its historical baseline.'
+                elif confidence < .58:
+                    reason = 'M15 model confidence for this direction is below 58%.'
+                if reason:
+                    setup = {'side': 'WAIT', 'why': setup['why']+' '+reason}
+            setup['confidence'] = confidence if direction is not None else None
+            signals.append(setup)
         latest = signals[-1]
-        if not 3600 <= time()-candles[-1].time < 7200:
-            latest = {'side': 'WAIT', 'why': 'The latest closed H1 candle is stale or the market is closed.'}
+        if not M15 <= time()-candles[-1].time < 2*M15:
+            latest = {'side': 'WAIT', 'why': 'The last closed M15 candle is stale or the market is closed.'}
         strategies.append(dict(name=name, signal=latest,
                                history=replay(candles, signals, LOOKBACK, split),
                                holdout=replay(candles, signals, split, len(candles))))
     return dict(first=candles[0].time, last=candles[-1].time, split=candles[split].time,
-                candles=len(candles), strategies=strategies)
+                candles=len(candles), strategies=strategies, model=model,
+                context={'H4': h4[-1], 'H1': h1[-1]},
+                coverage={name: {'count': len(bars), 'first': bars[0].time if bars else None}
+                          for name, bars in [('H4', four_hourly), ('H1', hourly), ('M15', candles)]})

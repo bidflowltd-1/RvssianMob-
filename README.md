@@ -30,9 +30,9 @@ Position size uses the broker's order profit calculation from entry to the two-A
 
 ## Market analyzer
 
-The admin dashboard compares H1 range breakouts and liquidity sweeps for both `BTCUSDm` and `XAUUSDm`, even when the trading bot is set to just one market. A signal explains the setup and shows an entry zone, stop and target. A current quote must be inside the zone for a BUY or SELL indication. The analyzer does not place orders.
+The admin dashboard compares M15 range breakouts and liquidity sweeps for both `BTCUSDm` and `XAUUSDm`, even when the trading bot is set to just one market. Confirmed H4 and H1 structure must agree with the M15 setup. A model trained separately on each market's closed M15 candles must beat its baseline and score the setup direction at least 58%. The forecast estimates direction eight M15 candles ahead. A fresh quote must be inside the entry zone for a BUY or SELL indication. These analyzer signals are separate from the trading bot's H1 execution strategy.
 
-The analysis requests up to 43,848 closed H1 candles per market from the signed-in MT5 terminal. The report shows actual dates so you can see how many years MT5 supplied. Increase **Max bars in chart** in MT5 and restart MT5 and Aurum if coverage is short. Results use recorded candle spreads and exclude commission, swap and slippage. The latest quarter of candles is evaluated separately. A candle backtest estimates performance and cannot establish actual broker fills.
+The analysis requests up to 175,392 M15, 43,848 H1 and 11,040 H4 candles per market, capped by the signed-in terminal's history limit. The report shows the actual test dates. Increase **Max bars in chart** in MT5 and restart MT5 and Aurum if coverage is short. The replay only uses higher timeframe bars after they close, and the model learns after its forecast targets mature. Results use recorded candle spreads and exclude commission, swap and slippage. The latest quarter is reported separately, with the model continuing to learn as labels mature.
 
 Use the same admin dashboard on Android through your private Tailscale URL. On Windows, Microsoft Edge can install the dashboard as a desktop window from its Apps menu.
 

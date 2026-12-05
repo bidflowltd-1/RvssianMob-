@@ -35,10 +35,10 @@ $('events').parentElement.before(strategyPanel);
 const analyzerPanel = document.createElement('article');
 analyzerPanel.innerHTML = `
   <h2>Market analyzer</h2>
-  <p>Exness MT5 quotes and closed H1 candles. Each setup exits at its stop, target, or after 24 candles.</p>
+  <p>H4 trend · H1 structure · M15 entry. Signals use closed candles and live Exness quotes.</p>
   <div id="marketReports" class="grid"></div>
   <details><summary>How to read the backtests</summary>
-    <p>Results use historical MT5 candles and their recorded spread. A trade enters at the next candle's open if the modeled fill is inside the entry zone. The stop takes priority if both exit levels are touched in one candle. R is the amount initially risked per trade. Commissions, swap and slippage are excluded. The latest 25% of candles are reported separately.</p>
+    <p>The replay requires H4 and H1 alignment and M15 model confirmation. It enters at the next M15 open inside the zone and exits at the stop, target, or after 24 M15 candles. The stop takes priority if both levels are touched in one candle. It uses recorded spread and excludes commissions, swap and slippage. R measures the initial risk. The latest 25% of candles are reported separately.</p>
   </details>`;
 strategyPanel.before(analyzerPanel);
 
@@ -61,9 +61,22 @@ function renderMarketReports(reports) {
       return card;
     }
     const q = report.quote;
-    const fresh = q && now-q.time < 120 && now-report.last < 7200;
+    const fresh = q && now-q.time >= 0 && now-q.time < 120 && now-report.last < 1800;
     add('p', q ? `Bid ${num(q.bid)} · Ask ${num(q.ask)} · ${stamp(q.time)}${fresh?'':' · stale'}` : 'Quote unavailable');
-    add('p', `${report.candles.toLocaleString()} candles · ${stamp(report.first)} to ${stamp(report.last)} · recent test starts ${stamp(report.split)}`);
+    const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
+    const context = add('div', '');
+    context.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px';
+    for (const [frame, value] of [
+      ['H4 trend', bias(report.context.H4)], ['H1 structure', bias(report.context.H1)],
+      ['M15 model', report.model.brier != null && report.model.brier < report.model.baseline_brier ? 'Beats baseline' : 'Below gate'],
+    ]) {
+      const tile = add('div', '', context);
+      tile.style.cssText = 'background:#edf1e9;border-radius:6px;padding:8px;overflow-wrap:anywhere';
+      add('small', frame, tile);
+      add('div', value, tile);
+    }
+    add('p', `${report.model.resolved.toLocaleString()} matured labels · Brier ${report.model.brier?.toFixed(3) ?? '—'} · baseline ${report.model.baseline_brier?.toFixed(3) ?? '—'}`);
+    add('p', `${report.candles.toLocaleString()} M15 candles · ${stamp(report.first)} to ${stamp(report.last)} · recent test starts ${stamp(report.split)}`);
     for (const strategy of report.strategies) {
       const signal = strategy.signal;
       const price = signal.side === 'BUY' ? q?.ask : q?.bid;
@@ -71,6 +84,7 @@ function renderMarketReports(reports) {
       const action = inside ? signal.side : 'WAIT';
       add('h4', `${strategy.name} · ${action}`);
       add('p', signal.why + (signal.zone && !inside ? (fresh ? ' Quote is outside the entry zone.' : ' Waiting for a fresh quote.') : ''));
+      if (signal.confidence != null) add('small', `M15 model confidence for setup direction · ${pct(signal.confidence)}`);
       if (signal.zone) add('p', `${signal.side} setup · zone ${signal.zone.map(num).join('–')} · stop ${num(signal.stop)} · target ${num(signal.target)}`);
       const details = add('details', '');
       add('summary', `Recent test · ${pct(strategy.holdout.win_rate)} wins · ${strategy.holdout.trades} trades`, details);
