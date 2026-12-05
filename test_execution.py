@@ -208,8 +208,12 @@ class ExecutionTests(unittest.TestCase):
                 self.assertFalse(server.state['armed'])
                 self.assertFalse(server.state['live'])
                 server.strategy_book.rollback()
+                server.state.update(armed=True,live=True)
+                server.write_state()
                 server.load_market('XAUUSDm')
                 self.assertEqual(server.strategy_book.active()['rules'].get('engine','h1'),'h1')
+                self.assertFalse(server.state['armed'])
+                self.assertFalse(server.state['live'])
 
     def test_worker_submits_qualified_plans_for_both_enabled_markets(self):
         import server

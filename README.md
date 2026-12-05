@@ -32,6 +32,19 @@ A submission intent is persisted before `order_send`. Rejected or ambiguous subm
 
 While armed with MT5 orders enabled, Aurum attempts to close its own pattern positions after 24 completed M15 candles. Pending exits are checked before another close attempt. Disarming stops this timed management. The broker still holds any accepted stop-loss and take-profit orders. Windows, MT5 and Aurum must remain running for timed exits. Actual fills and slippage depend on the broker.
 
+## Windows background startup
+
+Version 0.13.0 includes a windowless launcher and a startup control menu. Install the normal Python environment first using `start-windows.bat`.
+
+1. Pull the update and double-click `background-control.bat` in your GitHub Desktop project folder.
+2. Choose **Enable startup at Windows sign-in**. The helper adds a shortcut to your Windows user's Startup folder. It starts Aurum immediately if port 8765 is free.
+3. If Aurum is already running in a command window, disarm it, close that window with Ctrl+C, open the helper again and choose **Start in the background now**.
+4. Open the Android app, verify the account and strategy, and arm trading. Settings shows **Windows background mode is running**.
+
+On future Windows sign-ins, the shortcut runs `pythonw.exe run_background.pyw` without a command window. Trading starts disarmed after every restart. Logs go to `private/background.log`. The helper can show status or remove the startup shortcut. Disabling startup leaves the current run active. Disable startup before moving the project folder, then enable it from the new folder.
+
+The Windows computer must stay powered on, awake and signed in, with MT5 signed into the intended account. The bot can continue while the phone app or browser is closed and Windows is locked. Signing out, shutting down or sleeping Windows interrupts the bot. Existing broker-held stops and targets remain subject to broker execution. A Windows VPS is an option when the personal computer cannot remain on.
+
 ## Android app
 
 Version 0.11.0 adds **Market prices** cards on Bot and Signals. A separate read-only Windows process samples the Exness MT5 quotes and positions at a target interval of 500 milliseconds. The visible app requests the latest sample every 500 milliseconds, with one request in flight at a time. Training and backtests run independently. Actual update speed depends on MT5, Windows, Tailscale and the phone connection. Backgrounded Android apps pause polling and reconnect when opened.

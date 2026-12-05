@@ -19,7 +19,7 @@ from account_trades import trade_snapshot
 from live_feed import LiveFeed
 from execution import run_pattern
 
-VERSION='0.12.0'
+VERSION='0.13.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -30,7 +30,8 @@ DEFAULT={'armed':False,'live':False,'risk_percent':0.25,'daily_limit':1.0,
 lock=threading.RLock()
 state=DEFAULT.copy()
 strategy_book=None
-snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{},'reading':None,'last_action':None}
+snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{},'reading':None,'last_action':None,
+          'background':os.environ.get('AURUM_BACKGROUND')=='1'}
 broker=None
 live_feed=None
 market_reports={}

@@ -484,6 +484,7 @@ async function refresh(){
     $('learningScores').append(p);
   }
   setText('version','Running version '+r.version);
+  setText('backgroundStatus',r.background?'Windows background mode is running.':'Running from the foreground launcher.');
   const panels=await Promise.allSettled([
     api('strategies').then(renderStrategies),
     api('analyzer').then(renderMarketReports),
@@ -663,6 +664,13 @@ phoneHelp.innerHTML=`<summary>Use Aurum on Android</summary>
   <p>Open the HTTPS address printed by Tailscale in Android Chrome, then enter your admin token. In Chrome's menu choose Install app or Add to Home screen.</p>
   <p>The Windows computer must stay awake for the bot to trade. Tailscale must be connected on both devices.</p>`;
 $('updates').append(phoneHelp);
+const backgroundHelp=document.createElement('details');
+backgroundHelp.innerHTML=`<summary>Run without a command window</summary>
+  <p id="backgroundStatus"></p>
+  <p>On Windows, double-click <code>background-control.bat</code> and choose Enable. Aurum then starts in the background when you sign into Windows.</p>
+  <p>To switch from the current command window, disarm the bot, close that window with Ctrl+C, then choose Start in the background controls.</p>
+  <p>Windows must stay awake and signed in. Each restart leaves trading disarmed. Check the account and arm the bot from your phone.</p>`;
+$('updates').append(backgroundHelp);
 let installPrompt=null;
 const installButton=document.createElement('button');
 installButton.textContent='Install app';
