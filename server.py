@@ -16,7 +16,7 @@ from analyzer import Candle, analyze
 from code_updates import update_code
 from training import train_hourly,closed_rates
 
-VERSION='0.6.0'
+VERSION='0.7.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -93,6 +93,12 @@ def refresh_market_reports(mt5, force=False):
                 four_hourly = load_candles(symbol, mt5.TIMEFRAME_H4, 11040, info.point)
                 report = analyze(candles, hourly, four_hourly)
                 report['built_at'] = time.time()
+                folder=DATA/'training'
+                folder.mkdir(exist_ok=True)
+                saved=folder/(symbol+'-outcomes.json')
+                temporary=saved.with_suffix('.tmp')
+                temporary.write_text(json.dumps(report,indent=2),encoding='utf8')
+                os.replace(temporary,saved)
             tick = mt5.symbol_info_tick(symbol)
             report['quote'] = dict(time=int(tick.time), bid=float(tick.bid), ask=float(tick.ask)) if tick else None
         except Exception as exc:
@@ -124,6 +130,10 @@ def run_training(mt5):
             training_status['results'][symbol]['analyzer']={
                 key:report.get(key) for key in ('error','candles','first','last','model')
             }
+            training_status['results'][symbol]['analyzer']['outcomes']=[
+                {'name':s['name'], 'model':s['outcome_model'], 'holdout':s['holdout']}
+                for s in report.get('strategies',[])
+            ]
             if report.get('error') and symbol not in failures:
                 failures.append(symbol)
         training_status.update(status='partial' if failures else 'completed',finished_at=time.time(),

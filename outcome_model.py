@@ -1,0 +1,115 @@
+"""Learn target-before-stop probabilities only after trade outcomes mature."""
+from math import exp, log, sqrt
+
+MAX_HOLD = 24
+EXTRA_COST_R = .02
+FEATURE_NAMES = ('Intercept', 'Directional candle body', 'Directional close location',
+                 'Directional momentum', 'Spread relative to risk', 'Stop relative to range')
+
+
+def trade_outcome(candles, index, setup, end, extra_cost_r=EXTRA_COST_R):
+    if index+1 >= end or 'direction' not in setup:
+        return None
+    first = candles[index+1]
+    if first.time-candles[index].time != 900:
+        return None
+    side = setup['direction']
+    entry = first.open+(first.spread if side > 0 else 0)
+    risk = side*(entry-setup['stop'])
+    if not setup['zone'][0] <= entry <= setup['zone'][1] or risk <= 0 or side*(setup['target']-entry) <= 0:
+        return None
+    deadline = index+MAX_HOLD
+    for j in range(index+1, min(deadline+1, end)):
+        bar = candles[j]
+        offset = bar.spread if side < 0 else 0
+        opened = bar.open+offset
+        adverse = (bar.low if side > 0 else bar.high)+offset
+        favorable = (bar.high if side > 0 else bar.low)+offset
+        if side*(opened-setup['stop']) <= 0:
+            exit_price, reason = opened, 'stop'
+        elif side*(adverse-setup['stop']) <= 0:
+            exit_price, reason = setup['stop'], 'stop'
+        elif side*(favorable-setup['target']) >= 0:
+            exit_price, reason = setup['target'], 'target'
+        elif j == deadline:
+            exit_price, reason = bar.close+offset, 'timeout'
+        else:
+            continue
+        return dict(exit_index=j, target_first=int(reason=='target'), reason=reason,
+                    net_r=side*(exit_price-entry)/risk-extra_cost_r)
+    return None
+
+
+def features(candles, index, setup):
+    bar = candles[index]
+    side = setup['direction']
+    width = max(bar.high-bar.low, 1e-12)
+    risk = abs(bar.close-setup['stop'])
+    clip = lambda value: max(-3., min(3., value))
+    return [1., clip(side*(bar.close-bar.open)/width),
+            clip(side*(2*bar.close-bar.high-bar.low)/width),
+            clip(side*(bar.close-candles[index-4].close)/max(risk, 1e-12)),
+            clip(bar.spread/max(risk, 1e-12)), clip(risk/width)]
+
+
+def score_rows(rows):
+    if not rows:
+        return dict(scored=0, brier=None, baseline_brier=None, expectancy_r=None)
+    n = len(rows)
+    return dict(scored=n, brier=sum((p-y)**2 for p,base,y,r in rows)/n,
+                baseline_brier=sum((base-y)**2 for p,base,y,r in rows)/n,
+                expectancy_r=sum(r for p,base,y,r in rows)/n)
+
+
+def learn_setups(candles, setups, lookback):
+    weights = [0.]*len(FEATURE_NAMES)
+    pending = {}
+    resolved = wins = 0
+    scored = []
+    periods = [[] for _ in range(4)]
+    forecasts = []
+    for index in range(lookback, len(candles)):
+        # Each outcome is available after this candle closes, before the new forecast.
+        for x, probability, baseline, outcome in pending.pop(index, []):
+            y = outcome['target_first']
+            row = (probability, baseline, y, outcome['net_r'])
+            if resolved >= 40:
+                scored.append(row)
+                periods[min(3, index*4//len(candles))].append(row)
+            rate = .025/sqrt(1+resolved/200)
+            for j in range(len(weights)):
+                weights[j] += rate*((y-probability)*x[j]-.01*weights[j])
+            resolved += 1
+            wins += y
+        setup = setups[index-lookback]
+        if 'direction' not in setup:
+            forecasts.append(dict(qualified=False, reason=setup['why']))
+            continue
+        x = features(candles, index, setup)
+        baseline = (wins+1)/(resolved+2)
+        contributions = [w*v for w,v in zip(weights,x)]
+        odds = log(baseline/(1-baseline))+sum(contributions)
+        probability = 1/(1+exp(-max(-20, min(20, odds))))
+        stats = score_rows(scored[-200:])
+        reason = 'Target-before-stop model qualifies this setup.'
+        if resolved < 100 or stats['scored'] < 40:
+            reason = 'Target-before-stop training needs 100 resolved setups and 40 scored forecasts.'
+        elif stats['brier'] >= stats['baseline_brier']:
+            reason = 'Target-before-stop model has not beaten its recent baseline.'
+        elif stats['expectancy_r'] <= 0:
+            reason = 'Recent raw setups have non-positive average return after assumed costs.'
+        elif probability < .45:
+            reason = 'Target-before-stop probability is below 45%.'
+        forecasts.append(dict(probability=probability, baseline=baseline, resolved=resolved,
+                              qualified=reason=='Target-before-stop model qualifies this setup.',
+                              reason=reason, recent=stats,
+                              factors=list(zip(FEATURE_NAMES, contributions))))
+        # This future outcome only enters training once its exit candle is closed.
+        outcome = trade_outcome(candles, index, setup, len(candles))
+        if outcome:
+            pending.setdefault(outcome['exit_index'], []).append((x,probability,baseline,outcome))
+    return forecasts, dict(version='target-before-stop-v1', resolved=resolved, target_hits=wins, **score_rows(scored),
+                           recent=score_rows(scored[-200:]),
+                           periods=[score_rows(rows) for rows in periods],
+                           weights=weights, extra_cost_r=EXTRA_COST_R,
+                           target='Target before stop within 24 M15 candles; timeout counts as no target')

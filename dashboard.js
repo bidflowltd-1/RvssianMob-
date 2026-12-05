@@ -35,7 +35,10 @@ function renderTraining(data){
     }
     if(result.analyzer){
       const a=result.analyzer;
-      add(a.error?'M15 training · '+a.error:`M15 · ${a.candles.toLocaleString()} candles · Brier ${score(a.model?.brier)} · baseline ${score(a.model?.baseline_brier)}`);
+      add(a.error?'M15 training · '+a.error:`M15 directional benchmark · ${a.candles.toLocaleString()} candles · Brier ${score(a.model?.brier)} · baseline ${score(a.model?.baseline_brier)}`);
+      for(const outcome of a.outcomes||[]){
+        add(`${outcome.name} target-before-stop · ${outcome.model.resolved} resolved setups · Brier ${score(outcome.model.brier)} · baseline ${score(outcome.model.baseline_brier)} · recent test ${outcome.holdout.trades} selected trades · ${score(outcome.holdout.net_r)} R`);
+      }
     }
     return section;
   }));
@@ -69,7 +72,7 @@ analyzerPanel.innerHTML = `
   <p>H4 trend · H1 structure · M15 entry. Signals use closed candles and live Exness quotes.</p>
   <div id="marketReports" class="grid"></div>
   <details><summary>How to read the backtests</summary>
-    <p>The replay requires H4 and H1 alignment and M15 model confirmation. It enters at the next M15 open inside the zone and exits at the stop, target, or after 24 M15 candles. The stop takes priority if both levels are touched in one candle. It uses recorded spread and excludes commissions, swap and slippage. R measures the initial risk. The latest 25% of candles are reported separately.</p>
+    <p>The outcome model learns whether the target is hit before the stop within 24 M15 candles. Timeouts count as no target. It learns only after an exit candle closes. The replay enters at the next M15 open inside the zone. Stop wins if both levels are touched. Recorded spread is included, plus an assumed 0.02 R per completed trade for additional costs. This allowance is a sensitivity assumption. Actual commission, swap and slippage need verification against Exness fills. Selected trades never overlap within one setup. Models continue learning as outcomes mature throughout each test period.</p>
   </details>`;
 strategyPanel.before(analyzerPanel);
 
@@ -99,14 +102,14 @@ function renderMarketReports(reports) {
     context.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px';
     for (const [frame, value] of [
       ['H4 trend', bias(report.context.H4)], ['H1 structure', bias(report.context.H1)],
-      ['M15 model', report.model.brier != null && report.model.brier < report.model.baseline_brier ? 'Beats baseline' : 'Below gate'],
+      ['M15 entry', 'Target vs stop'],
     ]) {
       const tile = add('div', '', context);
       tile.style.cssText = 'background:#edf1e9;border-radius:6px;padding:8px;overflow-wrap:anywhere';
       add('small', frame, tile);
       add('div', value, tile);
     }
-    add('p', `${report.model.resolved.toLocaleString()} matured labels · Brier ${report.model.brier?.toFixed(3) ?? '—'} · baseline ${report.model.baseline_brier?.toFixed(3) ?? '—'}`);
+    add('p', 'Entry qualification uses a separate outcome model for each setup below.');
     add('p', `${report.candles.toLocaleString()} M15 candles · ${stamp(report.first)} to ${stamp(report.last)} · recent test starts ${stamp(report.split)}`);
     for (const strategy of report.strategies) {
       const signal = strategy.signal;
@@ -115,13 +118,24 @@ function renderMarketReports(reports) {
       const action = inside ? signal.side : 'WAIT';
       add('h4', `${strategy.name} · ${action}`);
       add('p', signal.why + (signal.zone && !inside ? (fresh ? ' Quote is outside the entry zone.' : ' Waiting for a fresh quote.') : ''));
-      if (signal.confidence != null) add('small', `M15 model confidence for setup direction · ${pct(signal.confidence)}`);
+      if (signal.confidence != null) add('small', `Estimated probability of target before stop · ${pct(signal.confidence)}`);
+      const model=strategy.outcome_model;
+      if(model){
+        add('p', `${model.resolved} resolved setups · recent Brier ${model.recent.brier?.toFixed(5)??'—'} · baseline ${model.recent.baseline_brier?.toFixed(5)??'—'}`);
+      }
       if (signal.zone) add('p', `${signal.side} setup · zone ${signal.zone.map(num).join('–')} · stop ${num(signal.stop)} · target ${num(signal.target)}`);
       const details = add('details', '');
       add('summary', `Recent test · ${pct(strategy.holdout.win_rate)} wins · ${strategy.holdout.trades} trades`, details);
       for (const [label, result] of [['Earlier history',strategy.history], ['Recent test',strategy.holdout]]) {
         add('strong', label, details);
         add('p', `${result.trades} trades · ${result.wins} wins · ${result.losses} losses · ${result.flat} flat · ${pct(result.win_rate)} win rate · net ${num(result.net_r)} R · average ${num(result.expectancy_r)} R · max drawdown ${num(result.max_drawdown_r)} R · profit factor ${num(result.profit_factor)}`, details);
+      }
+      if(strategy.raw_holdout)add('p', `Recent setups before model selection · ${strategy.raw_holdout.trades} trades · ${num(strategy.raw_holdout.net_r)} R`, details);
+      for(const period of strategy.periods||[]){
+        add('p', `${stamp(period.first)}–${stamp(period.last)} · ${period.trades} trades · ${pct(period.win_rate)} wins · ${num(period.net_r)} R · drawdown ${num(period.max_drawdown_r)} R`, details);
+      }
+      for(const scenario of strategy.cost_sensitivity||[]){
+        add('p', `Recent test with ${scenario.extra_cost_r.toFixed(2)} R extra costs per trade · ${num(scenario.net_r)} R · average ${num(scenario.expectancy_r)} R`, details);
       }
     }
     return card;

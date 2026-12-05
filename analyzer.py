@@ -4,11 +4,11 @@ from collections import namedtuple
 from math import isfinite
 from time import time
 from core import inspect, validated
+from outcome_model import trade_outcome, learn_setups, EXTRA_COST_R
 
 Candle = namedtuple('Candle', 'time open high low close spread')
 SETUPS = ('Range breakout', 'Liquidity sweep')
 LOOKBACK = 20
-MAX_HOLD = 24
 M15 = 900
 
 
@@ -36,45 +36,17 @@ def signal(history, bar, strategy):
             'target': bar.close+side*2*risk}
 
 
-def replay(candles, signals, start, end):
+def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R):
     results = []
     next_signal = start
     for i in range(max(start, LOOKBACK), end-1):
         setup = signals[i-LOOKBACK]
         if i < next_signal or 'direction' not in setup:
             continue
-        first = candles[i+1]
-        if first.time-candles[i].time != M15:
-            continue
-        side, stop, target = (setup[k] for k in ('direction', 'stop', 'target'))
-        entry = first.open + (first.spread if side > 0 else 0)
-        if not setup['zone'][0] <= entry <= setup['zone'][1]:
-            continue
-        risk = side*(entry-stop)
-        if risk <= 0 or side*(target-entry) <= 0:
-            continue
-        deadline = i+MAX_HOLD
-        if deadline >= end:
-            break
-        for j in range(i+1, deadline+1):
-            bar = candles[j]
-            offset = bar.spread if side < 0 else 0
-            opened = bar.open+offset
-            adverse = (bar.low if side > 0 else bar.high)+offset
-            favorable = (bar.high if side > 0 else bar.low)+offset
-            if side*(opened-stop) <= 0:
-                exit_price = opened
-            elif side*(adverse-stop) <= 0:
-                exit_price = stop
-            elif side*(favorable-target) >= 0:
-                exit_price = target
-            elif j == deadline:
-                exit_price = bar.close+offset
-            else:
-                continue
-            results.append(side*(exit_price-entry)/risk)
-            next_signal = j+1
-            break
+        outcome = trade_outcome(candles, i, setup, end, extra_cost_r)
+        if outcome:
+            results.append(outcome['net_r'])
+            next_signal = outcome['exit_index']+1
     wins = [r for r in results if r > 0]
     losses = [r for r in results if r < 0]
     equity = peak = drawdown = 0
@@ -119,37 +91,44 @@ def analyze(candles, hourly, four_hourly):
     decisions = [bar.time+M15 for bar in candles[LOOKBACK:]]
     h1 = structure_context(hourly, 3600, decisions)
     h4 = structure_context(four_hourly, 14400, decisions)
-    readings, model = inspect(candles)
-    forecasts = {r.time: r for r in readings}
+    _, model = inspect(candles)
     split = len(candles)*3//4
     strategies = []
     for name in SETUPS:
+        setups = []
+        for j, i in enumerate(range(LOOKBACK, len(candles))):
+            setup = signal(candles[i-LOOKBACK:i], candles[i], name)
+            direction = setup.get('direction')
+            if direction and (h1[j] != direction or h4[j] != direction):
+                setup = {'side':'WAIT', 'why':'H1 and H4 structure do not both confirm the M15 setup.'}
+            setups.append(setup)
+        forecasts, outcome_model = learn_setups(candles, setups, LOOKBACK)
         signals = []
         for j, i in enumerate(range(LOOKBACK, len(candles))):
-            bar = candles[i]
-            setup = signal(candles[i-LOOKBACK:i], bar, name)
+            setup = setups[j].copy()
             direction = setup.get('direction')
-            forecast = forecasts.get(bar.time)
-            confidence = None
-            if forecast and forecast.probability is not None:
-                confidence = forecast.probability if direction == 1 else 1-forecast.probability
+            forecast = forecasts[j]
             if direction is not None:
-                reason = None
-                if h1[j] != direction or h4[j] != direction:
-                    reason = 'H1 and H4 structure do not both confirm the M15 setup.'
-                elif (not forecast or confidence is None or forecast.sample_count < 150
-                      or forecast.brier is None or forecast.brier >= forecast.baseline_brier):
-                    reason = 'M15 model has not cleared its historical baseline.'
-                elif confidence < .58:
-                    reason = 'M15 model confidence for this direction is below 58%.'
-                if reason:
-                    setup = {'side': 'WAIT', 'why': setup['why']+' '+reason}
-            setup['confidence'] = confidence if direction is not None else None
+                if not forecast['qualified']:
+                    setup = {'side': 'WAIT', 'why': setup['why']+' '+forecast['reason']}
+                else:
+                    setup['why'] += ' H1 and H4 agree. '+forecast['reason']
+            setup['confidence'] = forecast.get('probability')
+            setup['assessment'] = forecast
             signals.append(setup)
         latest = signals[-1]
         if not M15 <= time()-candles[-1].time < 2*M15:
             latest = {'side': 'WAIT', 'why': 'The last closed M15 candle is stale or the market is closed.'}
         strategies.append(dict(name=name, signal=latest,
+                               outcome_model=outcome_model,
+                               raw_holdout=replay(candles, setups, split, len(candles)),
+                               cost_sensitivity=[dict(extra_cost_r=cost,
+                                   **replay(candles, signals, split, len(candles),cost))
+                                   for cost in (0., EXTRA_COST_R, .05)],
+                               periods=[dict(first=candles[max(LOOKBACK,len(candles)*k//4)].time,
+                                   last=candles[len(candles)*(k+1)//4-1].time,
+                                   **replay(candles,signals,len(candles)*k//4,len(candles)*(k+1)//4))
+                                   for k in range(4)],
                                history=replay(candles, signals, LOOKBACK, split),
                                holdout=replay(candles, signals, split, len(candles))))
     return dict(first=candles[0].time, last=candles[-1].time, split=candles[split].time,
