@@ -2,7 +2,6 @@
 from bisect import bisect_right
 from collections import namedtuple
 from math import isfinite
-from time import time
 from core import inspect, validated
 from outcome_model import trade_outcome, learn_setups, EXTRA_COST_R
 from patterns import wilson_interval
@@ -169,9 +168,6 @@ def analyze(candles, hourly, four_hourly):
             setup['assessment'] = forecast
             signals.append(setup)
         latest = signals[-1]
-        if not M15 <= time()-candles[-1].time < 2*M15:
-            latest = {'side': 'WAIT', 'why': 'The last closed M15 candle is stale or the market is closed.',
-                      'assessment':latest.get('assessment'), 'confidence':latest.get('confidence')}
         strategies.append(dict(name=name, signal=latest,
                                diagnostics=rejection_report(candles,candidates,setups,forecasts,split),
                                outcome_model=outcome_model,

@@ -84,6 +84,10 @@ Position size uses the broker's order profit calculation from entry to the two-A
 
 ## Market analyzer
 
+Version 0.14.0 evaluates candle freshness on every worker cycle. Historical model results are cached by completed candle and account, while quote time, terminal current/closed M15 times, analyzed candle time and Windows time are rechecked independently. The **Feed and candle timestamps** panel distinguishes a clock discrepancy, delayed terminal history, a candle gap, and analysis catching up. A stale warning is never stored inside the model's setup result.
+
+After pulling an update while running windowlessly, use `background-control.bat` and choose **Restart this background run**. It restarts this project's launcher and its reader child process. Check the connected account after restart before arming trading again.
+
 The **Why setups were rejected** section counts the first blocking check for each candidate in the latest quarter, with separate independent failure counts for model checks after H1/H4 alignment. It compares hypothetical resolved outcomes for those groups where a replay entry and exit exist. These candidate outcomes can overlap, so their averages describe the rejected samples rather than portfolio performance. Entry-candle filter rejections have no planned trade and no hypothetical return.
 
 Version 0.8.0 adds eight-candle pattern matching. It normalizes the open, high, low and close geometry by local candle range and setup direction, allowing similar shapes at different price levels to be compared. The dashboard draws the current shape alongside up to three historical examples with dates, distances and outcomes.

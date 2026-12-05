@@ -35,7 +35,7 @@ function feedFresh(){
 function quoteFresh(symbol){
   const quote=currentQuote(symbol);
   const age=quote?(liveClock()-quote.time_msc/1000):Infinity;
-  return feedFresh()&&age>=-2&&age<30;
+  return feedFresh()&&age>=-2&&age<=10;
 }
 function mountQuotes(parent){
   const panel=document.createElement('article');
@@ -69,12 +69,13 @@ function updateLiveViews(){
     const {symbol,strategy,report,heading,reason,quoteLine}=node;
     const quote=currentQuote(symbol);
     const signal=strategy.signal;
-    const fresh=quoteFresh(symbol)&&report.account===liveData.account&&report.server===liveData.server&&
+    const fresh=quoteFresh(symbol)&&report.timing?.ready&&report.account===liveData.account&&report.server===liveData.server&&
       liveClock()-report.last>=900&&liveClock()-report.last<1800;
     const price=signal.side==='BUY'?quote?.ask:quote?.bid;
     const inside=fresh&&signal.zone&&price>=signal.zone[0]&&price<=signal.zone[1];
     heading.textContent=strategy.name+' · '+(inside?signal.side:'WAIT');
-    reason.textContent=signal.why+(signal.zone&&!inside?(fresh?' Quote is outside the entry zone.':' Waiting for fresh prices and a current closed M15 candle.'):'');
+    reason.textContent=report.timing&&!report.timing.ready?report.timing.reason:
+      signal.why+(signal.zone&&!inside?(fresh?' Quote is outside the entry zone.':' Waiting for fresh prices and a current closed M15 candle.'):'');
     quoteLine.textContent=quote?'Bid '+priceText(symbol,quote.bid)+' · Ask '+priceText(symbol,quote.ask)+' · live tick '+stamp(quote.time_msc/1000):'Live quote unavailable';
   }
 }
@@ -279,6 +280,17 @@ function renderMarketReports(reports) {
       return card;
     }
     const quoteLine=add('p','Waiting for independent live prices.');
+    if(report.timing){
+      const timing=report.timing;
+      const details=add('details','');
+      add('summary','Feed and candle timestamps',details);
+      add('p',timing.reason,details);
+      if(timing.checked_at){
+        add('p',`Windows time ${stamp(timing.checked_at)} · MT5 quote time ${stamp(timing.tick_at)}`,details);
+        add('p',`Terminal M15 candle ended ${stamp(timing.closed_open+900)} · current candle opened ${stamp(timing.current_open)}`,details);
+        add('p',`Analyzed M15 candle ended ${stamp(timing.analyzed_open+900)} · Windows minus quote time ${timing.quote_clock_difference.toFixed(1)}s`,details);
+      }
+    }
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
     const context = add('div', '');
     context.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px';

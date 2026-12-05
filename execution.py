@@ -9,6 +9,8 @@ def choose_pattern(report,account,now=None):
         return None,(report or {}).get('error','Waiting for market analysis.')
     if (report.get('account'),report.get('server'))!=account:
         return None,'Waiting for analysis of the connected MT5 account.'
+    if report.get('timing') and not report['timing']['ready']:
+        return None,report['timing']['reason']
     bar=report.get('last',0)
     if not 900<=now-bar<1800:
         return None,'Waiting for a current completed M15 candle.'

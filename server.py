@@ -18,8 +18,9 @@ from training import train_hourly,closed_rates
 from account_trades import trade_snapshot
 from live_feed import LiveFeed
 from execution import run_pattern
+from market_clock import read_candle_clock
 
-VERSION='0.13.0'
+VERSION='0.14.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -90,12 +91,11 @@ def refresh_market_reports(mt5, force=False):
             info = mt5.symbol_info(symbol)
             if not info or not info.point or not mt5.symbol_select(symbol, True):
                 raise RuntimeError(f'{symbol} is unavailable on this account.')
-            recent = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M15, 1, 1)
-            if recent is None or not len(recent):
-                raise RuntimeError(f'Waiting for {symbol} M15 history from MT5.')
-            last = int(recent[0]['time'])
+            clock=read_candle_clock(mt5,symbol)
+            last=clock['closed_open']
             previous = market_reports.get(symbol, {})
-            if (not force and previous.get('last') == last and time.time()-previous['built_at'] < 900
+            rebuilt=False
+            if (not force and previous.get('last') == last
                     and previous.get('account')==report_account.login and previous.get('server')==report_account.server):
                 report = previous.copy()
             else:
@@ -105,6 +105,12 @@ def refresh_market_reports(mt5, force=False):
                 report = analyze(candles, hourly, four_hourly)
                 report.update(account=int(report_account.login),server=report_account.server)
                 report['built_at'] = time.time()
+                rebuilt=True
+            after=mt5.account_info()
+            if not after or (after.login,after.server)!=(report_account.login,report_account.server):
+                raise RuntimeError('MT5 account changed during candle analysis.')
+            report['timing']=read_candle_clock(mt5,symbol,report['last'])
+            if rebuilt:
                 folder=DATA/'training'
                 folder.mkdir(exist_ok=True)
                 saved=folder/(symbol+'-outcomes.json')

@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Menu', 'Enable', 'Start', 'Status', 'Disable')]
+    [ValidateSet('Menu', 'Enable', 'Start', 'Status', 'Disable', 'Restart')]
     [string]$Action = 'Menu',
     [ValidateSet('XAUUSDm', 'BTCUSDm')]
     [string]$Symbol = 'XAUUSDm'
@@ -64,15 +64,38 @@ function Start-AurumBackground {
     Write-Host 'Trading starts disarmed. Review the account and arm it from the app.'
 }
 
+function Restart-AurumBackground {
+    $AllProcesses = @(Get-CimInstance Win32_Process)
+    $LauncherPattern = '(?i)(?:^|\s)"?' + [regex]::Escape($Launcher) + '"?(?=\s|$)'
+    $Parents = @($AllProcesses | Where-Object {
+        $_.Name -in @('pythonw.exe', 'python.exe') -and $_.CommandLine -match $LauncherPattern
+    })
+    foreach ($Parent in $Parents) {
+        # Only stop this project's exact launcher and its Python child processes.
+        $Children = @($AllProcesses | Where-Object {
+            $_.ParentProcessId -eq $Parent.ProcessId -and $_.Name -in @('pythonw.exe', 'python.exe')
+        })
+        Stop-Process -Id $Parent.ProcessId -ErrorAction SilentlyContinue
+        foreach ($Child in $Children) {
+            Stop-Process -Id $Child.ProcessId -ErrorAction SilentlyContinue
+        }
+    }
+    for ($Attempt = 0; $Attempt -lt 15 -and (Test-AurumPort); $Attempt++) {
+        Start-Sleep -Milliseconds 200
+    }
+    Start-AurumBackground
+}
+
 if ($Action -eq 'Menu') {
     Write-Host 'Aurum background controls'
     Write-Host '1  Enable startup at Windows sign-in'
     Write-Host '2  Start in the background now'
     Write-Host '3  Show status'
     Write-Host '4  Disable automatic startup'
-    Write-Host '5  Exit'
+    Write-Host '5  Restart this background run (starts trading disarmed)'
+    Write-Host '6  Exit'
     $Choice = Read-Host 'Choose an option'
-    $Choices = @{ '1' = 'Enable'; '2' = 'Start'; '3' = 'Status'; '4' = 'Disable' }
+    $Choices = @{ '1' = 'Enable'; '2' = 'Start'; '3' = 'Status'; '4' = 'Disable'; '5' = 'Restart' }
     if (-not $Choices.ContainsKey($Choice)) { return }
     $Action = $Choices[$Choice]
 }
@@ -93,6 +116,7 @@ try {
             Start-AurumBackground
         }
         'Start' { Start-AurumBackground }
+        'Restart' { Restart-AurumBackground }
         'Status' {
             Write-Host ('Automatic startup enabled: {0}' -f (Test-Path $ShortcutPath))
             Write-Host ('Local dashboard port reachable: {0}' -f (Test-AurumPort))
