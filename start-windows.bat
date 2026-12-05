@@ -17,9 +17,18 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
+echo Checking the Python environment:
+".venv\Scripts\python.exe" -c "import sys,struct; print('Python',sys.version.split()[0],str(struct.calcsize('P')*8)+'-bit'); sys.exit(0 if struct.calcsize('P')*8==64 and (3,10)<=sys.version_info[:2]<=(3,14) else 1)"
+if errorlevel 1 (
+  echo MetaTrader5 needs 64-bit Windows Python 3.10 through 3.14.
+  echo Install a supported 64-bit Python release, delete the .venv folder in this project, then run this file again.
+  pause
+  exit /b 1
+)
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt
 if errorlevel 1 (
-  echo Python package installation failed. Check the Python version and pip error above.
+  echo Package installation failed. MetaTrader5 wheels require 64-bit Windows Python 3.10 through 3.14.
+  echo If your Python above meets that requirement, check that this computer can reach pypi.org.
   pause
   exit /b 1
 )
