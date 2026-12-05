@@ -1,0 +1,137 @@
+"""Causal gold structure, online training, and decision policy. Standard library only."""
+from __future__ import annotations
+from dataclasses import dataclass
+from math import exp, isfinite, sqrt
+from typing import Sequence
+
+@dataclass(frozen=True)
+class Bar:
+    time: int
+    open: float
+    high: float
+    low: float
+    close: float
+
+@dataclass(frozen=True)
+class Reading:
+    time: int
+    event: str
+    direction: int
+    probability: float | None
+    sample_count: int
+    brier: float | None
+    baseline_brier: float | None
+    atr: float
+    stop_level: float | None
+    explanation: str
+
+def validated(bars: Sequence[Bar]) -> None:
+    last = -1
+    for b in bars:
+        if b.time <= last or not all(isfinite(x) for x in (b.open,b.high,b.low,b.close)):
+            raise ValueError('Bars must have increasing times and finite prices.')
+        if b.low <= 0 or b.low > min(b.open,b.close) or b.high < max(b.open,b.close):
+            raise ValueError('Invalid OHLC bar.')
+        last = b.time
+
+def inspect(bars: Sequence[Bar]) -> tuple[list[Reading], dict]:
+    """Score predictions only after eight future closed bars exist, then update weights."""
+    validated(bars)
+    if len(bars) < 32:
+        return [], {'resolved':0,'scored':0,'brier':None,'baseline_brier':None,'weights':[0.0]*7}
+    weights=[0.0]*7
+    highs: list[tuple[float,int]]=[]
+    lows: list[tuple[float,int]]=[]
+    active_high=None
+    active_low=None
+    bias=0
+    recent=0.0
+    atr=0.0
+    ranges=[]
+    readings=[]
+    pending={}
+    resolved=up=scored=0
+    loss=base_loss=0.0
+    for i,b in enumerate(bars):
+        prev=bars[i-1].close if i else b.open
+        tr=max(b.high-b.low,abs(b.high-prev),abs(b.low-prev))
+        ranges.append(tr)
+        atr=sum(ranges[max(0,i-13):i+1])/min(i+1,14)
+        old=pending.pop(i-8,None)
+        if old:
+            x,p,base,eligible=old
+            y=float(b.close>bars[i-8].close)
+            if eligible:
+                loss+=(p-y)**2
+                base_loss+=(base-y)**2
+                scored+=1
+            rate=0.06/sqrt(1+resolved/150)
+            for j in range(len(weights)):
+                weights[j]+=rate*((y-p)*x[j]-0.004*weights[j])
+            resolved+=1
+            up+=int(y)
+        event=''
+        direction=0
+        stop=None
+        # Confirmation of a radius-two pivot occurs only at this bar's close.
+        if active_high and b.close>active_high[0] and not active_high[2]:
+            direction=1
+            event='CHoCH' if bias==-1 else 'BOS'
+            stop=active_low[0] if active_low else None
+            active_high=(active_high[0],active_high[1],True)
+            bias=1
+        elif active_low and b.close<active_low[0] and not active_low[2]:
+            direction=-1
+            event='CHoCH' if bias==1 else 'BOS'
+            stop=active_high[0] if active_high else None
+            active_low=(active_low[0],active_low[1],True)
+            bias=-1
+        elif active_high and b.high>active_high[0]>b.close and not active_high[2]:
+            direction=-1
+            event='Sweep'
+            active_high=(active_high[0],active_high[1],True)
+        elif active_low and b.low<active_low[0]<b.close and not active_low[2]:
+            direction=1
+            event='Sweep'
+            active_low=(active_low[0],active_low[1],True)
+        recent=recent*.75
+        if event:recent=float(direction)
+        if i>=14 and atr>0:
+            clip=lambda n:max(-3.0,min(3.0,n))
+            x=[1.0,clip((b.close-b.open)/atr),clip((2*b.close-b.high-b.low)/atr),
+               clip((b.close-bars[i-4].close)/atr),clip((b.close-bars[i-12].close)/(2*atr)),
+               float(bias),recent]
+            p=1/(1+exp(-max(-20,min(20,sum(a*v for a,v in zip(weights,x))))))
+            pending[i]=(x,p,(up+1)/(resolved+2),resolved>=40)
+            if event:
+                readings.append(Reading(b.time,event,direction,p if resolved>=80 else None,
+                   resolved,loss/scored if scored else None,base_loss/scored if scored else None,
+                   atr,stop,f'{event} {"above" if direction>0 else "below"} confirmed structure; '
+                   f'{resolved} matured training labels at this close.'))
+        if i>=4:
+            center=i-2
+            high=bars[center].high
+            low=bars[center].low
+            if all(high>bars[j].high for j in range(center-2,i+1) if j!=center):
+                active_high=(high,center,False);highs.append((high,center))
+            if all(low<bars[j].low for j in range(center-2,i+1) if j!=center):
+                active_low=(low,center,False);lows.append((low,center))
+    final={'resolved':resolved,'scored':scored,'brier':loss/scored if scored else None,
+           'baseline_brier':base_loss/scored if scored else None,'weights':weights,
+           'bias':bias,'high':active_high[0] if active_high else None,'low':active_low[0] if active_low else None}
+    return readings,final
+
+def trade_candidate(reading: Reading | None, bars: Sequence[Bar]) -> tuple[bool,str]:
+    if reading is None or not bars or reading.time!=bars[-1].time:
+        return False,'No new closed-bar structure event.'
+    if reading.event not in ('BOS','CHoCH'):
+        return False,'Waiting for a close beyond confirmed structure.'
+    if reading.sample_count<150 or reading.probability is None:
+        return False,'Training history is too short.'
+    if reading.brier is None or reading.baseline_brier is None or reading.brier>=reading.baseline_brier:
+        return False,'Model has not beaten the rolling baseline.'
+    if reading.direction==1 and reading.probability<0.58:
+        return False,'Bullish probability is below 58%.'
+    if reading.direction==-1 and reading.probability>0.42:
+        return False,'Bearish probability is below 58%.'
+    return True,'Confirmed structure and trained model agree.'
