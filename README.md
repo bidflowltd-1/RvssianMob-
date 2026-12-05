@@ -28,6 +28,14 @@ Online logistic regression predicts whether the close eight completed H1 bars la
 
 Position size uses the broker's order profit calculation from entry to the two-ATR stop, rounded down to the broker's lot increment. Default maximum risk is 0.25% of equity per trade, with a 1% realized daily loss budget and a one-lot cap. The target is 1.5 times the stop distance. The bot skips entries if spread exceeds 10% of ATR, the minimum lot exceeds the budget, broker stops are too close, or any gold order or position already exists. The daily budget counts buy and sell deals since midnight UTC, including swap, commission and fees on those deals. Intraday floating loss affects equity-based sizing. Gaps, slippage and fees can increase realized losses.
 
+## Market analyzer
+
+The admin dashboard compares H1 range breakouts and liquidity sweeps for both `BTCUSDm` and `XAUUSDm`, even when the trading bot is set to just one market. A signal explains the setup and shows an entry zone, stop and target. A current quote must be inside the zone for a BUY or SELL indication. The analyzer does not place orders.
+
+The analysis requests up to 43,848 closed H1 candles per market from the signed-in MT5 terminal. The report shows actual dates so you can see how many years MT5 supplied. Increase **Max bars in chart** in MT5 and restart MT5 and Aurum if coverage is short. Results use recorded candle spreads and exclude commission, swap and slippage. The latest quarter of candles is evaluated separately. A candle backtest estimates performance and cannot establish actual broker fills.
+
+Use the same admin dashboard on Android through your private Tailscale URL. On Windows, Microsoft Edge can install the dashboard as a desktop window from its Apps menu.
+
 ## Strategy versions
 
 The Strategy panel shows the active version and its entry events, confidence threshold, stop distance, profit target, and spread limit. Use **Try a new version** to save a named copy with different rules. **Restore previous strategy** walks back through prior selections. **Saved versions** lets you restore any saved copy, including one you rolled back from.

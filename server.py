@@ -13,8 +13,9 @@ from urllib.parse import urlparse
 from core import inspect,trade_candidate
 from broker import MT5Broker,SUPPORTED_SYMBOLS
 from strategies import StrategyBook
+from analyzer import Candle, analyze
 
-VERSION='0.2.1'
+VERSION='0.3.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -27,6 +28,7 @@ state=DEFAULT.copy()
 strategy_book=None
 snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{},'reading':None,'last_action':None}
 broker=None
+market_reports={}
 TOKEN=os.environ.get('AURUM_ADMIN_TOKEN','')
 if not TOKEN and (DATA/'admin_token.txt').exists():
     TOKEN=(DATA/'admin_token.txt').read_text().strip()
@@ -40,6 +42,37 @@ def log(kind,detail):
     record={'time':int(time.time()),'kind':kind,'detail':detail}
     with LOG_FILE.open('a',encoding='utf8') as f:f.write(json.dumps(record,default=str)+'\n')
     snapshot['last_action']=record
+
+def refresh_market_reports(mt5):
+    for symbol in SUPPORTED_SYMBOLS:
+        try:
+            info = mt5.symbol_info(symbol)
+            if not info or not info.point or not mt5.symbol_select(symbol, True):
+                raise RuntimeError(f'{symbol} is unavailable on this account.')
+            recent = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_H1, 1, 1)
+            if recent is None or not len(recent):
+                raise RuntimeError(f'Waiting for {symbol} H1 history from MT5.')
+            last = int(recent[0]['time'])
+            previous = market_reports.get(symbol, {})
+            if previous.get('last') == last and time.time()-previous['built_at'] < 3600:
+                report = previous.copy()
+            else:
+                rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_H1, 1, 43848)
+                if rates is None or len(rates) < 100:
+                    rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_H1, 1, 5000)
+                if rates is None:
+                    raise RuntimeError(f'MT5 history is unavailable for {symbol}.')
+                candles = [Candle(int(r['time']), float(r['open']), float(r['high']),
+                                  float(r['low']), float(r['close']), float(r['spread'])*info.point)
+                           for r in sorted(rates, key=lambda row: row['time'])]
+                report = analyze(candles)
+                report['built_at'] = time.time()
+            tick = mt5.symbol_info_tick(symbol)
+            report['quote'] = dict(time=int(tick.time), bid=float(tick.bid), ask=float(tick.ask)) if tick else None
+        except Exception as exc:
+            report = {'error': str(exc)}
+        with lock:
+            market_reports[symbol] = report
 
 def worker(symbol):
     global broker
@@ -84,6 +117,7 @@ def worker(symbol):
                             log('order',{'strategy_id':strategy['id'],**result})
                         except Exception as exc:log('blocked',str(exc))
                     else:log('decision',{'strategy_id':strategy['id'], 'reason':reason if state['armed'] else 'Bot disarmed.'})
+            refresh_market_reports(broker.mt5)
         except Exception as exc:
             with lock:
                 if state['armed'] or state['live']:
@@ -91,6 +125,7 @@ def worker(symbol):
                     state['live']=False
                     write_state()
                 snapshot.update(connection='error',last_error=str(exc),account=None)
+                market_reports.clear()
             if broker is not None:
                 try:broker.close()
                 except Exception:pass
@@ -126,6 +161,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         with lock:
             if path=='/api/status':self.reply(200,{'runtime':snapshot,'settings':state});return
+            if path=='/api/analyzer':self.reply(200,market_reports);return
             if path=='/api/strategies':
                 self.reply(200,strategy_book.snapshot());return
             if path=='/api/events':

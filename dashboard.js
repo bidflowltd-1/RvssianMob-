@@ -32,6 +32,60 @@ strategyPanel.innerHTML = `
   <details><summary>Saved versions</summary><div id="strategyHistory"></div></details>
   <p>Switching versions disarms the bot and selects paper mode.</p>`;
 $('events').parentElement.before(strategyPanel);
+const analyzerPanel = document.createElement('article');
+analyzerPanel.innerHTML = `
+  <h2>Market analyzer</h2>
+  <p>Exness MT5 quotes and closed H1 candles. Each setup exits at its stop, target, or after 24 candles.</p>
+  <div id="marketReports" class="grid"></div>
+  <details><summary>How to read the backtests</summary>
+    <p>Results use historical MT5 candles and their recorded spread. A trade enters at the next candle's open if the modeled fill is inside the entry zone. The stop takes priority if both exit levels are touched in one candle. R is the amount initially risked per trade. Commissions, swap and slippage are excluded. The latest 25% of candles are reported separately.</p>
+  </details>`;
+strategyPanel.before(analyzerPanel);
+
+function renderMarketReports(reports) {
+  const pct = value => value == null ? '—' : (value*100).toFixed(1)+'%';
+  const num = value => value == null ? '—' : value.toFixed(2);
+  const now = Date.now()/1000;
+  const markets = ['XAUUSDm', 'BTCUSDm'].map(symbol => {
+    const card = document.createElement('section');
+    const add = (tag, value, parent = card) => {
+      const node = document.createElement(tag);
+      node.textContent = value;
+      parent.append(node);
+      return node;
+    };
+    add('h3', symbol);
+    const report = reports[symbol];
+    if (!report || report.error) {
+      add('p', report?.error || 'Waiting for Exness MT5 history.');
+      return card;
+    }
+    const q = report.quote;
+    const fresh = q && now-q.time < 120 && now-report.last < 7200;
+    add('p', q ? `Bid ${num(q.bid)} · Ask ${num(q.ask)} · ${stamp(q.time)}${fresh?'':' · stale'}` : 'Quote unavailable');
+    add('p', `${report.candles.toLocaleString()} candles · ${stamp(report.first)} to ${stamp(report.last)} · recent test starts ${stamp(report.split)}`);
+    for (const strategy of report.strategies) {
+      const signal = strategy.signal;
+      const price = signal.side === 'BUY' ? q?.ask : q?.bid;
+      const inside = fresh && signal.zone && price >= signal.zone[0] && price <= signal.zone[1];
+      const action = inside ? signal.side : 'WAIT';
+      add('h4', `${strategy.name} · ${action}`);
+      add('p', signal.why + (signal.zone && !inside ? (fresh ? ' Quote is outside the entry zone.' : ' Waiting for a fresh quote.') : ''));
+      if (signal.zone) add('p', `${signal.side} setup · zone ${signal.zone.map(num).join('–')} · stop ${num(signal.stop)} · target ${num(signal.target)}`);
+      const details = add('details', '');
+      add('summary', `Recent test · ${pct(strategy.holdout.win_rate)} wins · ${strategy.holdout.trades} trades`, details);
+      for (const [label, result] of [['Earlier history',strategy.history], ['Recent test',strategy.holdout]]) {
+        add('strong', label, details);
+        add('p', `${result.trades} trades · ${result.wins} wins · ${result.losses} losses · ${result.flat} flat · ${pct(result.win_rate)} win rate · net ${num(result.net_r)} R · average ${num(result.expectancy_r)} R · max drawdown ${num(result.max_drawdown_r)} R · profit factor ${num(result.profit_factor)}`, details);
+      }
+    }
+    return card;
+  });
+  const host = $('marketReports');
+  const expanded = Array.from(host.querySelectorAll('details'), item => item.open);
+  host.replaceChildren(...markets);
+  host.querySelectorAll('details').forEach((item, index) => { item.open = expanded[index] || false; });
+}
 let renderedStrategy = '';
 let strategyBusy = false;
 function renderStrategies(data) {
@@ -86,8 +140,9 @@ $('strategyForm').onsubmit = event => {
 };
 async function refresh(){
  try{
-  const [data,events,strategies]=await Promise.all([api('status'),api('events'),api('strategies')]);
+  const [data,events,strategies,reports]=await Promise.all([api('status'),api('events'),api('strategies'),api('analyzer')]);
   renderStrategies(strategies);
+  renderMarketReports(reports);
   $('login').hidden=true;$('workspace').hidden=false;
   const r=data.runtime,s=data.settings,m=r.model||{};
   setText('connection',r.connection);
