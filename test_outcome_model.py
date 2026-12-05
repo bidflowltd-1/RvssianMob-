@@ -2,10 +2,19 @@
 import unittest
 from random import Random
 from analyzer import Candle, replay, signal, SETUPS, LOOKBACK, analyze
-from outcome_model import trade_outcome, learn_setups
+from outcome_model import trade_outcome, learn_setups, forecast_evidence
 
 
 class OutcomeTests(unittest.TestCase):
+    def test_forecast_band_uses_resolved_comparable_predictions(self):
+        rows=[(.49,.3,0,-1),(.50,.3,1,2),(.59,.3,0,-1),(.60,.3,1,2)]
+        evidence=forecast_evidence(rows,.55)
+        self.assertEqual((evidence['count'],evidence['hits']), (2,1))
+        self.assertAlmostEqual(evidence['mean_probability'],.545)
+        self.assertIsNone(forecast_evidence(rows,None))
+        self.assertIsNone(forecast_evidence(rows,.8)['mean_probability'])
+        self.assertEqual(forecast_evidence([(1.,.3,1,2)],1.)['count'],1)
+
     def setUp(self):
         self.candles = [Candle(i*900,100,100.5,99.5,100,0) for i in range(80)]
         self.setup = dict(direction=1, zone=[99.8,100.2], stop=99, target=102)

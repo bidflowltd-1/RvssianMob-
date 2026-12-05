@@ -94,6 +94,10 @@ Run `python research_personal.py XAUUSDm PATH_TO_ARCHIVES` or substitute `BTCUSD
 
 ## Market analyzer
 
+**M15 entry signal** shows the active pattern strategy's selected setup for the connected account. BUY or SELL requires a fresh executable quote inside the entry zone. The explanation below the tile shows why Aurum is waiting. Order submission also depends on arming, MT5 permissions, exposure and broker risk checks.
+
+The percentage beside each setup estimates whether take-profit will be reached before the stop within 24 subsequent M15 candles. Estimates with insufficient training or a failed model-quality check are marked provisional. For the latest estimate, the dashboard groups up to 200 recently scored, resolved forecasts for the same market and setup into ten-percentage-point bands. It shows the mean forecast and the actual number of target hits in the matching band. These are walk-forward historical observations, including eligible setups that the bot skipped. The sample count, model Brier score and frequency baseline help interpret the estimate.
+
 ### Learning from closed account trades
 
 Version 0.16.0 reconciles accepted Aurum orders in the local journal with their exact MT5 order and position history. Both demo and real accounts use broker-reported fills. The bot records one outcome after the full opening and closing volumes match and the position is closed. It sums position-linked profit, commission, fee and swap in account currency, including partial and manual exits of Aurum positions. Manual entries, mixed positions, reversals and paper plans are excluded. Older orders need an account, strategy revision, setup, order ticket and risk budget in their journal record to qualify. Account-level charges that MT5 does not link to a position cannot be attributed.

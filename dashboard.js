@@ -80,11 +80,19 @@ function updateLiveViews(){
       liveClock()-report.last>=900&&liveClock()-report.last<1800;
     const price=signal.side==='BUY'?quote?.ask:quote?.bid;
     const inside=fresh&&signal.zone&&price>=signal.zone[0]&&price<=signal.zone[1];
+    const selected=report.selection?.setup===strategy.name;
     const feedbackBlocked=signal.zone && signal.assessment?.probability<strategy.entry_floor;
-    heading.textContent=strategy.name+' · '+(inside&&!feedbackBlocked?signal.side:'WAIT');
+    const entryReady=selected && inside && !feedbackBlocked;
+    heading.textContent=strategy.name+' · '+(entryReady?signal.side:'WAIT');
     reason.textContent=report.timing&&!report.timing.ready?report.timing.reason:
       feedbackBlocked?`Closed-trade feedback requires ${(strategy.entry_floor*100).toFixed(1)}% target probability.`:
+      signal.zone&&!selected?'This setup was not selected by the active strategy.':
       signal.why+(signal.zone&&!inside?(fresh?' Quote is outside the entry zone.':' Waiting for fresh prices and a current closed M15 candle.'):'');
+    if(selected){
+      node.entryTile.textContent=entryReady?signal.side:'WAIT';
+      node.entryReason.textContent=strategy.name+' · '+(entryReady?
+        'Price is inside the entry zone. Order submission depends on bot mode and broker risk checks.':reason.textContent);
+    }
     quoteLine.textContent=quote?'Bid '+priceText(symbol,quote.bid)+' · Ask '+priceText(symbol,quote.ask)+' · live tick '+stamp(quote.time_msc/1000):'Live quote unavailable';
   }
 }
@@ -354,24 +362,27 @@ function renderMarketReports(reports) {
     }
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
     const context = add('div', '');
+    let entryTile;
     context.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px';
     for (const [frame, value] of [
       ['H4 trend', bias(report.context.H4)], ['H1 structure', bias(report.context.H1)],
-      ['M15 entry', 'Target vs stop'],
+      ['M15 entry signal', 'WAIT'],
     ]) {
       const tile = add('div', '', context);
       tile.style.cssText = 'background:var(--bg);border-radius:6px;padding:8px;overflow-wrap:anywhere';
       add('small', frame, tile);
-      add('div', value, tile);
+      const reading=add('div', value, tile);
+      if(frame==='M15 entry signal')entryTile=reading;
     }
-    add('p', 'Entry qualification uses a separate outcome model for each setup below.');
+    const entryReason=add('p',report.selection?.reason||'Waiting for the active strategy decision.');
+    add('small','Each setup estimates the chance of hitting take-profit before the stop within 24 M15 candles. A timeout counts as a missed target.');
     add('p', `${report.candles.toLocaleString()} M15 candles · ${stamp(report.first)} to ${stamp(report.last)} · recent test starts ${stamp(report.split)}`);
     for (const strategy of report.strategies) {
       const signal = strategy.signal;
       const heading=add('h4', `${strategy.name} · WAIT`);
       const reason=add('p',signal.why);
       const retestMode=strategy.name==='Breakout retest'?add('small',''):null;
-      signalNodes.push({symbol,strategy,report,heading,reason,quoteLine,retestMode});
+      signalNodes.push({symbol,strategy,report,heading,reason,quoteLine,retestMode,entryTile,entryReason});
       if(signal.retest){
         add('p',retestDescription(symbol,signal.retest));
         const factors=(signal.assessment?.factors||[]).filter(([name,value])=>name!=='Intercept' && value!==0)
@@ -379,7 +390,11 @@ function renderMarketReports(reports) {
         if(factors.length)add('small','Largest model contributions to target log-odds · '+
           factors.map(([name,value])=>name+' '+(value>0?'+':'')+value.toFixed(3)).join(' · '));
       }
-      if (signal.confidence != null) add('small', `Estimated probability of target before stop · ${pct(signal.confidence)}`);
+      if (Number.isFinite(signal.assessment?.probability)){
+        const checks=signal.assessment.checks;
+        const label=checks && (!checks.history||!checks.model_quality)?'Provisional estimate':'Estimated chance';
+        add('p',`${label} of hitting take-profit first · ${pct(signal.assessment.probability)}`);
+      }
       const pattern=signal.assessment?.pattern;
       if(pattern){
         add('p',`Similar candle patterns · ${pattern.matches} independent matches · ${pct(pattern.target_rate)} reached target first · filter requires 70%.`);
@@ -395,8 +410,18 @@ function renderMarketReports(reports) {
         add('p',pattern.reason,examples);
       }
       const model=strategy.outcome_model;
-      if(model){
-        add('p', `${model.resolved} resolved setups · recent Brier ${model.recent.brier?.toFixed(5)??'—'} · baseline ${model.recent.baseline_brier?.toFixed(5)??'—'}`);
+      if(model?.recent){
+        const {scored,brier,baseline_brier:baseline}=model.recent;
+        add('small',Number.isFinite(brier)&&Number.isFinite(baseline)?
+          `${scored} scored forecasts · Brier ${brier.toFixed(4)} vs baseline ${baseline.toFixed(4)} · lower is better`:
+          `${model.resolved} resolved setups · waiting for scored forecast history`);
+        const band=model.forecast_evidence;
+        if(band){
+          const range=`${Math.round(band.lower*100)}–${Math.round(band.upper*100)}%`;
+          add('p',band.count?
+            `Earlier forecasts in the ${range} band averaged ${pct(band.mean_probability)}. Take-profit was reached first in ${band.hits} of ${band.count} (${pct(band.hits/band.count)}).`:
+            `No previously scored forecasts in the ${range} band in the recent sample.`);
+        }
       }
       if (signal.zone) add('p', `${signal.side} setup · zone ${signal.zone.map(value=>priceText(symbol,value)).join('–')} · stop ${priceText(symbol,signal.stop)} · target ${priceText(symbol,signal.target)}`);
       const details = add('details', '');

@@ -65,6 +65,17 @@ def score_rows(rows):
                 expectancy_r=sum(r for p,base,y,r in rows)/n)
 
 
+def forecast_evidence(rows, probability):
+    """Compare the latest estimate with previously scored forecasts in its 10-point band."""
+    if probability is None:
+        return None
+    bucket = min(9, int(probability*10))
+    peers = [(p,y) for p,_,y,_ in rows if min(9,int(p*10)) == bucket]
+    return dict(lower=bucket/10, upper=(bucket+1)/10, count=len(peers),
+                hits=sum(y for _,y in peers),
+                mean_probability=sum(p for p,_ in peers)/len(peers) if peers else None)
+
+
 def learn_setups(candles, setups, lookback, retest=False):
     names = FEATURE_NAMES + RETEST_FEATURES if retest else FEATURE_NAMES
     weights = [0.]*len(names)
@@ -130,9 +141,11 @@ def learn_setups(candles, setups, lookback, retest=False):
         outcome = trade_outcome(candles, index, setup, len(candles))
         if outcome:
             pending.setdefault(outcome['exit_index'], []).append((x,probability,baseline,outcome,shape,index))
+    latest_probability = forecasts[-1].get('probability') if forecasts else None
     return forecasts, dict(version='breakout-retest-v1' if retest else 'target-before-stop-pattern-v2',
                            resolved=resolved, target_hits=wins, **score_rows(scored),
                            recent=score_rows(scored[-200:]),
+                           forecast_evidence=forecast_evidence(scored[-200:],latest_probability),
                            periods=[score_rows(rows) for rows in periods],
                            weights=weights, feature_names=names, extra_cost_r=EXTRA_COST_R,
                            target='Target before stop within 24 M15 candles; timeout counts as no target')

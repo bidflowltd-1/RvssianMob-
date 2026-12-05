@@ -179,6 +179,26 @@ class ExecutionTests(unittest.TestCase):
         row['signal']['assessment']['qualified'] = False
         self.assertIsNone(choose_pattern(self.report, account, include_retests=True)[0])
 
+    def test_dashboard_selection_matches_execution_and_account_scope(self):
+        from server import m15_selection
+        active=dict(id=2,rules=self.rules)
+        account=dict(account=123,server='Exness-test',connected=True)
+        now=self.report['last']+905
+        def read():
+            return m15_selection(self.report,'XAUUSDm',active,account,None,now)['setup']
+        self.assertIsNone(read())
+        self.report['timing']={'ready':True}
+        self.assertEqual(read(),'Range breakout')
+        self.report['strategies'][0]['name']='Breakout retest'
+        self.assertIsNone(read())
+        self.rules['include_retests']=True
+        self.assertEqual(read(),'Breakout retest')
+        self.rules['symbols']=['BTCUSDm']
+        self.assertIsNone(read())
+        self.rules['symbols']=['XAUUSDm']
+        account['account']=456
+        self.assertIsNone(read())
+
     def test_only_owned_pattern_positions_are_closed_at_24_candles(self):
         at=int(time.time())//900*900
         self.mt5.positions=[Row(ticket=8,magic=526041,comment='Aurum pattern',time=at-24*900,type=0,volume=.22),

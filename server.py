@@ -17,12 +17,12 @@ from code_updates import update_code
 from training import train_hourly,closed_rates
 from account_trades import trade_snapshot
 from live_feed import LiveFeed
-from execution import run_pattern
+from execution import choose_pattern,run_pattern
 from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.16.0'
+VERSION='0.17.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -293,6 +293,19 @@ def worker(symbol):
                 broker=None
         time.sleep(1)
 
+def m15_selection(report,symbol,active,account,feedback,now=None):
+    rules=active.get('rules',{})
+    if rules.get('engine')!='patterns' or symbol not in rules.get('symbols',SUPPORTED_SYMBOLS):
+        return dict(setup=None,reason='The active strategy does not use M15 entries for this market.')
+    if not account or not account.get('connected'):
+        return dict(setup=None,reason='Waiting for the connected MT5 account.')
+    if not report.get('timing'):
+        return dict(setup=None,reason='Waiting for verified M15 candle timestamps.')
+    chosen,reason=choose_pattern(report,(account['account'],account['server']),now,
+                                 rules.get('include_retests',False),feedback,active['id'],symbol)
+    return dict(setup=chosen['name'] if chosen else None,reason=reason)
+
+
 def refresh_account_trades(mt5):
     global account_trades
     try:
@@ -371,7 +384,8 @@ class Handler(BaseHTTPRequestHandler):
                         group=entry_feedback(snapshot.get('feedback'),(report.get('account'),report.get('server')),
                                              active.get('id'),symbol,setup['name'],side)
                         strategies.append(dict(setup,entry_floor=MIN_TARGET_PROBABILITY+group.get('penalty',0.)))
-                    reports[symbol]=dict(report,strategies=strategies)
+                    selection=m15_selection(report,symbol,active,snapshot.get('account'),snapshot.get('feedback'))
+                    reports[symbol]=dict(report,strategies=strategies,selection=selection)
                 self.reply(200,reports);return
             if path=='/api/strategies':
                 self.reply(200,strategy_book.snapshot());return
