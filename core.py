@@ -1,7 +1,7 @@
 """Causal gold structure, online training, and decision policy. Standard library only."""
 from __future__ import annotations
 from dataclasses import dataclass
-from math import exp, isfinite, sqrt
+from math import exp, isfinite, log, sqrt
 from typing import Sequence
 from strategies import DEFAULT_RULES
 
@@ -25,6 +25,11 @@ class Reading:
     atr: float
     stop_level: float | None
     explanation: str
+    factors: tuple = ()
+
+FEATURES = ('Intercept', 'Candle body', 'Close within candle range',
+            'Four-candle momentum', 'Twelve-candle momentum',
+            'Structure direction', 'Recent structure event')
 
 def validated(bars: Sequence[Bar]) -> None:
     last = -1
@@ -41,6 +46,8 @@ def inspect(bars: Sequence[Bar]) -> tuple[list[Reading], dict]:
     if len(bars) < 32:
         return [], {'resolved':0,'scored':0,'brier':None,'baseline_brier':None,'weights':[0.0]*7}
     weights=[0.0]*7
+    challenger=[0.0]*7
+    recent_scores=[]
     highs: list[tuple[float,int]]=[]
     lows: list[tuple[float,int]]=[]
     active_high=None
@@ -60,15 +67,18 @@ def inspect(bars: Sequence[Bar]) -> tuple[list[Reading], dict]:
         atr=sum(ranges[max(0,i-13):i+1])/min(i+1,14)
         old=pending.pop(i-8,None)
         if old:
-            x,p,base,eligible=old
+            x,p,base,candidate,eligible=old
             y=float(b.close>bars[i-8].close)
             if eligible:
                 loss+=(p-y)**2
                 base_loss+=(base-y)**2
                 scored+=1
+                if i-8 >= len(bars)*3//4:
+                    recent_scores.append(((p-y)**2,(base-y)**2,(candidate-y)**2))
             rate=0.06/sqrt(1+resolved/150)
             for j in range(len(weights)):
                 weights[j]+=rate*((y-p)*x[j]-0.004*weights[j])
+                challenger[j]+=0.25*rate*((y-candidate)*x[j]-0.05*challenger[j])
             resolved+=1
             up+=int(y)
         event=''
@@ -102,13 +112,19 @@ def inspect(bars: Sequence[Bar]) -> tuple[list[Reading], dict]:
             x=[1.0,clip((b.close-b.open)/atr),clip((2*b.close-b.high-b.low)/atr),
                clip((b.close-bars[i-4].close)/atr),clip((b.close-bars[i-12].close)/(2*atr)),
                float(bias),recent]
-            p=1/(1+exp(-max(-20,min(20,sum(a*v for a,v in zip(weights,x))))))
-            pending[i]=(x,p,(up+1)/(resolved+2),resolved>=40)
+            factors=tuple(a*v for a,v in zip(weights,x))
+            p=1/(1+exp(-max(-20,min(20,sum(factors)))))
+            base=(up+1)/(resolved+2)
+            baseline_logit=log(base/(1-base))
+            adjusted=baseline_logit+sum(a*v for a,v in zip(challenger,x))
+            candidate=1/(1+exp(-max(-20,min(20,adjusted))))
+            pending[i]=(x,p,base,candidate,resolved>=40)
             if event:
                 readings.append(Reading(b.time,event,direction,p if resolved>=80 else None,
                    resolved,loss/scored if scored else None,base_loss/scored if scored else None,
                    atr,stop,f'{event} {"above" if direction>0 else "below"} confirmed structure; '
-                   f'{resolved} matured training labels at this close.'))
+                   f'{resolved} matured training labels at this close.',
+                   tuple(zip(FEATURES,factors))))
         if i>=4:
             center=i-2
             high=bars[center].high
@@ -120,6 +136,11 @@ def inspect(bars: Sequence[Bar]) -> tuple[list[Reading], dict]:
     final={'resolved':resolved,'scored':scored,'brier':loss/scored if scored else None,
            'baseline_brier':base_loss/scored if scored else None,'weights':weights,
            'bias':bias,'high':active_high[0] if active_high else None,'low':active_low[0] if active_low else None}
+    if recent_scores:
+        final['research'] = dict(scored=len(recent_scores), **{
+            key: sum(values)/len(recent_scores)
+            for key, values in zip(('active','baseline','candidate'), zip(*recent_scores))
+        })
     return readings,final
 
 def trade_candidate(reading: Reading | None, bars: Sequence[Bar], rules=None) -> tuple[bool,str]:

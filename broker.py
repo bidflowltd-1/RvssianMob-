@@ -94,4 +94,5 @@ class MT5Broker:
         if result is None or result.retcode not in (m.TRADE_RETCODE_DONE,m.TRADE_RETCODE_DONE_PARTIAL,m.TRADE_RETCODE_PLACED):
             raise RuntimeError(f'Broker rejected order: {result}')
         return dict(mode='live',order=int(result.order),deal=int(result.deal),retcode=int(result.retcode),
+                    broker_comment=result.comment,fill_price=float(result.price) if result.deal else None,
                     request=request,risk_budget=cash)

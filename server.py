@@ -15,7 +15,7 @@ from broker import MT5Broker,SUPPORTED_SYMBOLS
 from strategies import StrategyBook
 from analyzer import Candle, analyze
 
-VERSION='0.4.1'
+VERSION='0.5.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -95,10 +95,17 @@ def worker(symbol):
             readings,model=inspect(bars)
             latest=readings[-1] if readings else None
             with lock:
+                strategy=strategy_book.active()
+                allowed,reason=trade_candidate(latest,bars,strategy['rules'])
+                current=latest if latest and bars and latest.time==bars[-1].time else None
+                decision=dict(symbol=symbol,bar=bars[-1].time if bars else None,
+                              strategy_id=strategy['id'],strategy_name=strategy['name'],
+                              reason=reason,allowed=allowed,setup=vars(current) if current else None,
+                              threshold=strategy['rules']['min_confidence'])
                 snapshot.update(connection='connected',last_error=None,account=status,
                                 bars=len(bars),last_close=bars[-1].close if bars else None,
                                 last_bar=bars[-1].time if bars else None,model=model,
-                                reading=vars(latest) if latest else None)
+                                reading=vars(current) if current else None,decision=decision)
                 if state['live'] and not status['trade_allowed']:
                     state['armed']=False
                     state['live']=False
@@ -116,16 +123,16 @@ def worker(symbol):
                     # Commit the evaluated bar before any broker action to avoid duplicate orders after a crash.
                     state['last_bar']=bars[-1].time
                     write_state()
-                    strategy=strategy_book.active()
-                    allowed,reason=trade_candidate(latest,bars,strategy['rules'])
                     if state['armed'] and allowed:
                         try:
                             result=broker.execute(latest.direction,latest.atr,state['risk_percent'],
                                state['daily_limit'],state['max_lots'],state['magic'],dry_run=not state['live'],
                                rules=strategy['rules'])
-                            log('order',{'strategy_id':strategy['id'],**result})
-                        except Exception as exc:log('blocked',str(exc))
-                    else:log('decision',{'strategy_id':strategy['id'], 'reason':reason if state['armed'] else 'Bot disarmed.'})
+                            log('order',{**decision,**result})
+                        except Exception as exc:
+                            log('blocked',{**decision,'broker_reason':str(exc)})
+                    else:
+                        log('decision',{**decision,'armed':state['armed']})
             refresh_market_reports(broker.mt5)
         except Exception as exc:
             with lock:
@@ -133,7 +140,7 @@ def worker(symbol):
                     state['armed']=False
                     state['live']=False
                     write_state()
-                snapshot.update(connection='error',last_error=str(exc),account=None)
+                snapshot.update(connection='error',last_error=str(exc),account=None,decision=None,reading=None)
                 market_reports.clear()
             if broker is not None:
                 try:broker.close()

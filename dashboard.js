@@ -166,7 +166,7 @@ async function refresh(){
   setText('account',r.account?r.account.server+' · account '+r.account.account+' · '+r.account.symbol+' · equity '+r.account.currency+' '+r.account.equity.toFixed(2):r.last_error||'Waiting for terminal');
   setText('mode',!s.armed?'Disarmed':s.live?'Live':'Paper');
   setText('bar',r.symbol+' · '+(r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · '+r.last_close:'Waiting for closed candles'));
-  setText('lastDecision',r.reading?r.reading.event+' '+(r.reading.direction>0?'bullish':'bearish')+' · model '+(r.reading.probability===null?'warming up':(r.reading.probability*100).toFixed(1)+'% probability of higher close'):'Waiting for a confirmed structure event');
+  setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
   $('live').checked=s.live;
   const ready=r.connection==='connected' && r.account?.connected && r.bars>0;
   const liveReady=ready && r.account.trade_allowed;
@@ -181,6 +181,12 @@ async function refresh(){
   if(document.activeElement!==$('daily'))$('daily').value=s.daily_limit;
   if(document.activeElement!==$('lots'))$('lots').value=s.max_lots;
   setText('learning',(m.resolved||0)+' labels learned · '+(m.scored||0)+' walk-forward forecasts scored · model Brier '+(m.brier?.toFixed(3)||'—')+' · baseline '+(m.baseline_brier?.toFixed(3)||'—'));
+  const comparison=m.research;
+  if(comparison){
+    const p=document.createElement('p');
+    p.textContent=`Recent 25% · ${comparison.scored} scored forecasts · active ${comparison.active.toFixed(3)} · candidate ${comparison.candidate.toFixed(3)} · baseline ${comparison.baseline.toFixed(3)}. Lower is better. Candidate is for evaluation.`;
+    $('learning').append(p);
+  }
   setText('version','Running version '+r.version);
   const panels=await Promise.allSettled([
     api('strategies').then(renderStrategies),
@@ -197,11 +203,46 @@ async function refresh(){
  }
 }
 function renderEvents(events){
+  const expanded = new Set(Array.from($('events').querySelectorAll('details[open]'), el => el.dataset.key));
   $('events').replaceChildren(...events.map(e=>{
     const div=document.createElement('div');div.className='event';
     const title=document.createElement('strong'),detail=document.createElement('div'),time=document.createElement('small');
-    title.textContent=e.kind;detail.textContent=typeof e.detail==='string'?e.detail:JSON.stringify(e.detail);
-    time.textContent=stamp(e.time);div.append(title,detail,time);return div;
+    const d=e.detail;
+    title.textContent=e.kind;time.textContent=stamp(e.time);div.append(title,detail,time);
+    if(!d?.symbol || !d.reason){
+      detail.textContent=typeof d==='string'?d:JSON.stringify(d);
+      return div;
+    }
+    const setup=d.setup;
+    const side=setup ? (setup.direction>0?'Buy':'Sell') : 'No setup';
+    title.textContent=`${d.symbol} · ${side} · ${d.mode==='paper'?'Paper plan':d.deal?'MT5 deal':d.mode==='live'?'MT5 accepted':e.kind==='blocked'?'Blocked':'Skipped'}`;
+    detail.textContent=(d.armed===false?'Bot disarmed. ':'')+d.reason+(d.broker_reason?' '+d.broker_reason:'');
+    const more=document.createElement('details');
+    more.dataset.key=JSON.stringify([e.kind,e.time,d.symbol,d.bar]);
+    more.open=expanded.has(more.dataset.key);
+    const add=(tag,value)=>{
+      const element=document.createElement(tag);
+      element.textContent=value;
+      more.append(element);
+    };
+    add('summary','Decision breakdown');
+    add('p',`${d.strategy_name} · v${d.strategy_id} · H1 candle ${stamp(d.bar)}`);
+    if(setup){
+      add('p',setup.explanation);
+      if(setup.probability!=null){
+        const confidence=setup.direction>0?setup.probability:1-setup.probability;
+        add('p',`Directional forecast ${(100*confidence).toFixed(1)}% · threshold ${(100*d.threshold).toFixed(1)}% · Brier ${setup.brier?.toFixed(3)??'—'} · baseline ${setup.baseline_brier?.toFixed(3)??'—'}`);
+        const factors=(setup.factors||[]).filter(([name])=>name!=='Intercept')
+          .sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,3);
+        for(const [name,value] of factors){
+          if(value!==0)add('p',`${name} pushed the forecast ${value>0?'up':'down'} (${value.toFixed(3)} log-odds).`);
+        }
+      }
+    }
+    if(d.request)add('p',`Requested entry ${d.request.price} · stop ${d.request.sl} · target ${d.request.tp} · ${d.request.volume} lots`);
+    if(d.mode==='live')add('p',`MT5 status ${d.retcode} · order ${d.order||'—'} · deal ${d.deal||'—'} · fill ${d.fill_price??'—'} · ${d.broker_comment||''}`);
+    div.append(more);
+    return div;
   }));
 }
 function clearSession(){
