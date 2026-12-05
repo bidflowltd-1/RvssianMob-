@@ -47,8 +47,11 @@ class StrategyBook:
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
             raise ValueError('Give the strategy a name of 1 to 60 characters.')
         if (not isinstance(rules, dict) or not set(DEFAULT_RULES)<=set(rules)
-                or set(rules)-set(DEFAULT_RULES)-{'engine','symbols'}):
+                or set(rules)-set(DEFAULT_RULES)-{'engine','symbols','include_retests'}):
             raise ValueError('Supply every supported strategy rule.')
+        if 'include_retests' in rules and (type(rules['include_retests']) is not bool or
+                                          rules.get('engine') != 'patterns'):
+            raise ValueError('Retest entries require a pattern strategy and a boolean selection.')
         if rules.get('engine','h1') not in ('h1','patterns'):
             raise ValueError('Choose H1 or pattern execution.')
         if 'symbols' in rules and (not isinstance(rules['symbols'],list) or not rules['symbols']

@@ -1,0 +1,344 @@
+[
+  {
+    "symbol": "XAUUSDm",
+    "archives": [
+      "Exness_XAUUSDm_2024_12.zip",
+      "Exness_XAUUSDm_2025_01.zip",
+      "Exness_XAUUSDm_2025_02.zip",
+      "Exness_XAUUSDm_2025_03.zip",
+      "Exness_XAUUSDm_2025_04.zip",
+      "Exness_XAUUSDm_2025_05.zip",
+      "Exness_XAUUSDm_2025_06.zip",
+      "Exness_XAUUSDm_2025_07.zip",
+      "Exness_XAUUSDm_2025_08.zip",
+      "Exness_XAUUSDm_2025_09.zip",
+      "Exness_XAUUSDm_2025_10.zip",
+      "Exness_XAUUSDm_2025_11.zip"
+    ],
+    "ticks": 70582867,
+    "excluded_quotes": 0,
+    "first": 1733370300,
+    "last": 1764358200,
+    "split": 1756818900,
+    "candles": 23223,
+    "outcome_model": {
+      "version": "breakout-retest-v1",
+      "resolved": 55,
+      "target_hits": 22,
+      "scored": 15,
+      "brier": 0.25109222802164355,
+      "baseline_brier": 0.24409772720136297,
+      "expectancy_r": 0.2109278210488512,
+      "recent": {
+        "scored": 15,
+        "brier": 0.25109222802164355,
+        "baseline_brier": 0.24409772720136297,
+        "expectancy_r": 0.2109278210488512
+      },
+      "periods": [
+        {
+          "scored": 0,
+          "brier": null,
+          "baseline_brier": null,
+          "expectancy_r": null
+        },
+        {
+          "scored": 0,
+          "brier": null,
+          "baseline_brier": null,
+          "expectancy_r": null
+        },
+        {
+          "scored": 0,
+          "brier": null,
+          "baseline_brier": null,
+          "expectancy_r": null
+        },
+        {
+          "scored": 15,
+          "brier": 0.25109222802164355,
+          "baseline_brier": 0.24409772720136297,
+          "expectancy_r": 0.2109278210488512
+        }
+      ],
+      "weights": [
+        0.029447857865054796,
+        -0.01103286238649658,
+        0.03538474213357403,
+        0.12025898138579767,
+        0.0025224040931371163,
+        0.029854031267096022,
+        0.03939214251086344,
+        0.002132130248824275,
+        0.004990489101588423,
+        -0.014786528854045147,
+        -0.013177171328819404
+      ],
+      "feature_names": [
+        "Intercept",
+        "Directional candle body",
+        "Directional close location",
+        "Directional momentum",
+        "Spread relative to risk",
+        "Stop relative to range",
+        "Breakout distance in ATR",
+        "Time to retest",
+        "Touch relative to level in ATR",
+        "Reclaim distance in ATR",
+        "Pre-break directional efficiency"
+      ],
+      "extra_cost_r": 0.02,
+      "target": "Target before stop within 24 M15 candles; timeout counts as no target"
+    },
+    "raw_holdout": {
+      "regimes": {
+        "choppy": {
+          "trades": 6,
+          "target_hits": 4,
+          "net_r": 5.63235306092818
+        },
+        "directional": {
+          "trades": 9,
+          "target_hits": 3,
+          "net_r": 0.42999530352447035
+        }
+      },
+      "trades": 15,
+      "target_hits": 7,
+      "target_rate": 0.4666666666666667,
+      "target_interval": [
+        0.24809225259746442,
+        0.6988336984894921
+      ],
+      "wins": 7,
+      "losses": 8,
+      "flat": 0,
+      "win_rate": 0.4666666666666667,
+      "net_r": 6.0623483644526495,
+      "expectancy_r": 0.4041565576301766,
+      "max_drawdown_r": 2.3298611242948475,
+      "profit_factor": 1.8290418254645833
+    },
+    "holdout": {
+      "trades": 0,
+      "target_hits": 0,
+      "target_rate": null,
+      "target_interval": null,
+      "wins": 0,
+      "losses": 0,
+      "flat": 0,
+      "win_rate": null,
+      "net_r": 0,
+      "expectancy_r": null,
+      "max_drawdown_r": 0,
+      "profit_factor": null
+    },
+    "diagnostics": {
+      "groups": {
+        "entry_filter": {
+          "setups": 138,
+          "resolved": 0,
+          "net_r": 0.0,
+          "target_hits": 0,
+          "average_r": null,
+          "target_rate": null
+        },
+        "history": {
+          "setups": 16,
+          "resolved": 16,
+          "net_r": 5.04234836445265,
+          "target_hits": 7,
+          "average_r": 0.3151467727782906,
+          "target_rate": 0.4375
+        },
+        "context": {
+          "setups": 11,
+          "resolved": 11,
+          "net_r": -2.2897485336027654,
+          "target_hits": 3,
+          "average_r": -0.2081589576002514,
+          "target_rate": 0.2727272727272727
+        }
+      },
+      "independent_failures": {
+        "history": 16,
+        "model_quality": 16,
+        "costs": 12,
+        "probability": 14,
+        "patterns": 16
+      },
+      "candidates": 165
+    }
+  },
+  {
+    "symbol": "BTCUSDm",
+    "archives": [
+      "Exness_BTCUSDm_2024_12.zip",
+      "Exness_BTCUSDm_2025_01.zip",
+      "Exness_BTCUSDm_2025_02.zip",
+      "Exness_BTCUSDm_2025_03.zip",
+      "Exness_BTCUSDm_2025_04.zip",
+      "Exness_BTCUSDm_2025_05.zip",
+      "Exness_BTCUSDm_2025_06.zip",
+      "Exness_BTCUSDm_2025_07.zip",
+      "Exness_BTCUSDm_2025_08.zip",
+      "Exness_BTCUSDm_2025_09.zip",
+      "Exness_BTCUSDm_2025_10.zip",
+      "Exness_BTCUSDm_2025_11.zip"
+    ],
+    "ticks": 157635876,
+    "excluded_quotes": 0,
+    "first": 1733298300,
+    "last": 1764526500,
+    "split": 1756766700,
+    "candles": 34492,
+    "outcome_model": {
+      "version": "breakout-retest-v1",
+      "resolved": 95,
+      "target_hits": 24,
+      "scored": 55,
+      "brier": 0.22491473130605757,
+      "baseline_brier": 0.22274652284217966,
+      "expectancy_r": -0.08324777465904327,
+      "recent": {
+        "scored": 55,
+        "brier": 0.22491473130605757,
+        "baseline_brier": 0.22274652284217966,
+        "expectancy_r": -0.08324777465904327
+      },
+      "periods": [
+        {
+          "scored": 0,
+          "brier": null,
+          "baseline_brier": null,
+          "expectancy_r": null
+        },
+        {
+          "scored": 12,
+          "brier": 0.1447808520389819,
+          "baseline_brier": 0.14232577523969578,
+          "expectancy_r": -0.5568004559162294
+        },
+        {
+          "scored": 25,
+          "brier": 0.23586374243864547,
+          "baseline_brier": 0.2333998082879907,
+          "expectancy_r": 0.012611529539939043
+        },
+        {
+          "scored": 18,
+          "brier": 0.26313035757773595,
+          "baseline_brier": 0.2615641247913203,
+          "expectancy_r": 0.09931609034716092
+        }
+      ],
+      "weights": [
+        0.048891179413891095,
+        0.01496892289050426,
+        0.027310978591573415,
+        0.08743579948931332,
+        0.0004599038167670918,
+        0.09857957845463929,
+        -0.008923871561544765,
+        0.010466083161708136,
+        -0.0028202563374912773,
+        0.018988530041146017,
+        -0.015310550667099642
+      ],
+      "feature_names": [
+        "Intercept",
+        "Directional candle body",
+        "Directional close location",
+        "Directional momentum",
+        "Spread relative to risk",
+        "Stop relative to range",
+        "Breakout distance in ATR",
+        "Time to retest",
+        "Touch relative to level in ATR",
+        "Reclaim distance in ATR",
+        "Pre-break directional efficiency"
+      ],
+      "extra_cost_r": 0.02,
+      "target": "Target before stop within 24 M15 candles; timeout counts as no target"
+    },
+    "raw_holdout": {
+      "regimes": {
+        "choppy": {
+          "trades": 8,
+          "target_hits": 3,
+          "net_r": 0.20482758297870518
+        },
+        "directional": {
+          "trades": 9,
+          "target_hits": 4,
+          "net_r": 2.602862043270191
+        }
+      },
+      "trades": 17,
+      "target_hits": 7,
+      "target_rate": 0.4117647058823529,
+      "target_interval": [
+        0.21610786039131383,
+        0.6399492561448447
+      ],
+      "wins": 7,
+      "losses": 10,
+      "flat": 0,
+      "win_rate": 0.4117647058823529,
+      "net_r": 2.807689626248897,
+      "expectancy_r": 0.16515821330875866,
+      "max_drawdown_r": 3.06,
+      "profit_factor": 1.2752636888479312
+    },
+    "holdout": {
+      "trades": 0,
+      "target_hits": 0,
+      "target_rate": null,
+      "target_interval": null,
+      "wins": 0,
+      "losses": 0,
+      "flat": 0,
+      "win_rate": null,
+      "net_r": 0,
+      "expectancy_r": null,
+      "max_drawdown_r": 0,
+      "profit_factor": null
+    },
+    "diagnostics": {
+      "groups": {
+        "entry_filter": {
+          "setups": 270,
+          "resolved": 0,
+          "net_r": 0.0,
+          "target_hits": 0,
+          "average_r": null,
+          "target_rate": null
+        },
+        "context": {
+          "setups": 38,
+          "resolved": 37,
+          "net_r": -3.93258675612413,
+          "target_hits": 11,
+          "average_r": -0.10628612854389541,
+          "target_rate": 0.2972972972972973
+        },
+        "history": {
+          "setups": 19,
+          "resolved": 18,
+          "net_r": 1.787689626248897,
+          "target_hits": 7,
+          "average_r": 0.09931609034716095,
+          "target_rate": 0.3888888888888889
+        }
+      },
+      "independent_failures": {
+        "history": 19,
+        "model_quality": 15,
+        "costs": 19,
+        "probability": 19,
+        "patterns": 19
+      },
+      "candidates": 327
+    }
+  }
+]

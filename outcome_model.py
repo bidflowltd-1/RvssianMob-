@@ -6,6 +6,8 @@ MAX_HOLD = 24
 EXTRA_COST_R = .02
 FEATURE_NAMES = ('Intercept', 'Directional candle body', 'Directional close location',
                  'Directional momentum', 'Spread relative to risk', 'Stop relative to range')
+RETEST_FEATURES = ('Breakout distance in ATR', 'Time to retest', 'Touch relative to level in ATR',
+                   'Reclaim distance in ATR', 'Pre-break directional efficiency')
 
 
 def trade_outcome(candles, index, setup, end, extra_cost_r=EXTRA_COST_R):
@@ -62,8 +64,9 @@ def score_rows(rows):
                 expectancy_r=sum(r for p,base,y,r in rows)/n)
 
 
-def learn_setups(candles, setups, lookback):
-    weights = [0.]*len(FEATURE_NAMES)
+def learn_setups(candles, setups, lookback, retest=False):
+    names = FEATURE_NAMES + RETEST_FEATURES if retest else FEATURE_NAMES
+    weights = [0.]*len(names)
     pending = {}
     resolved = wins = 0
     scored = []
@@ -89,6 +92,10 @@ def learn_setups(candles, setups, lookback):
             forecasts.append(dict(qualified=False, reason=setup['why']))
             continue
         x = features(candles, index, setup)
+        if retest:
+            evidence = setup['retest']
+            x.extend((min(3., evidence['impulse_atr']), evidence['age']/8, evidence['touch_atr'],
+                      min(3., evidence['reclaim_atr']), evidence['efficiency']))
         shape = candle_shape(candles,index,setup['direction'])
         pattern = memory.search(shape,index)
         baseline = (wins+1)/(resolved+2)
@@ -117,13 +124,14 @@ def learn_setups(candles, setups, lookback):
                               reason=reason, recent=stats,
                               pattern=pattern,
                               checks=checks,blocked_by=blocked_by,
-                              factors=list(zip(FEATURE_NAMES, contributions))))
+                              factors=list(zip(names, contributions))))
         # This future outcome only enters training once its exit candle is closed.
         outcome = trade_outcome(candles, index, setup, len(candles))
         if outcome:
             pending.setdefault(outcome['exit_index'], []).append((x,probability,baseline,outcome,shape,index))
-    return forecasts, dict(version='target-before-stop-pattern-v2', resolved=resolved, target_hits=wins, **score_rows(scored),
+    return forecasts, dict(version='breakout-retest-v1' if retest else 'target-before-stop-pattern-v2',
+                           resolved=resolved, target_hits=wins, **score_rows(scored),
                            recent=score_rows(scored[-200:]),
                            periods=[score_rows(rows) for rows in periods],
-                           weights=weights, extra_cost_r=EXTRA_COST_R,
+                           weights=weights, feature_names=names, extra_cost_r=EXTRA_COST_R,
                            target='Target before stop within 24 M15 candles; timeout counts as no target')

@@ -1,9 +1,10 @@
 """Select fully qualified pattern plans and persist an intent before submission."""
 import time
 from math import isfinite
+from analyzer import RETEST
 
 
-def choose_pattern(report,account,now=None):
+def choose_pattern(report,account,now=None,include_retests=False):
     now=time.time() if now is None else now
     if not report or report.get('error'):
         return None,(report or {}).get('error','Waiting for market analysis.')
@@ -17,6 +18,8 @@ def choose_pattern(report,account,now=None):
     candidates=[]
     reasons=[]
     for strategy in report.get('strategies',[]):
+        if strategy['name'] == RETEST and not include_retests:
+            continue
         signal=strategy['signal']
         assessment=signal.get('assessment') or {}
         pattern=assessment.get('pattern') or {}
@@ -44,7 +47,7 @@ def choose_pattern(report,account,now=None):
 
 
 def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None):
-    chosen,reason=choose_pattern(report,account,now)
+    chosen,reason=choose_pattern(report,account,now,include_retests=rules.get('include_retests',False))
     symbol=adapter.symbol
     detail=dict(symbol=symbol,engine='patterns',bar=(report or {}).get('last'),
                 reason=reason,strategy_name=chosen['name'] if chosen else 'Pattern execution',

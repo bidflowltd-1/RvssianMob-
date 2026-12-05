@@ -7,7 +7,8 @@ from outcome_model import trade_outcome, learn_setups, EXTRA_COST_R
 from patterns import wilson_interval
 
 Candle = namedtuple('Candle', 'time open high low close spread')
-SETUPS = ('Range breakout', 'Liquidity sweep')
+RETEST = 'Breakout retest'
+SETUPS = ('Range breakout', 'Liquidity sweep', RETEST)
 LOOKBACK = 20
 M15 = 900
 
@@ -22,11 +23,13 @@ def signal(history, bar, strategy):
     if strategy == SETUPS[0]:
         side = 1 if bar.close > high else -1 if bar.close < low else 0
         why = 'M15 closed beyond the previous 20-bar range.'
-    else:
+    elif strategy == SETUPS[1]:
         bullish = bar.low < low < bar.close
         bearish = bar.high > high > bar.close
         side = int(bullish)-int(bearish)
         why = 'M15 swept a range boundary and closed back through it.'
+    else:
+        raise ValueError('Use the chronological retest detector for multi-bar setups.')
     if not side:
         return {'side': 'WAIT', 'why': 'No qualifying setup at the last M15 close.'}
     width=max(bar.high-bar.low,1e-12)
@@ -40,6 +43,13 @@ def signal(history, bar, strategy):
         boundary=low if side>0 else high
         if side*(bar.close-boundary)<.15*atr or side*(bar.close-(bar.high+bar.low)/2)<=0:
             return {'side':'WAIT','rejection':'entry_filter','why':'Sweep rejected: insufficient reclaim or weak closing location.'}
+    plan = entry_plan(bar, side, atr, why)
+    if strategy == SETUPS[0]:
+        plan['boundary'] = boundary
+    return plan
+
+
+def entry_plan(bar, side, atr, why):
     stop = (min(bar.low, bar.close-atr) if side > 0 else max(bar.high, bar.close+atr))
     risk = abs(bar.close-stop)
     return {'side': 'BUY' if side > 0 else 'SELL', 'why': why, 'direction': side,
@@ -48,9 +58,53 @@ def signal(history, bar, strategy):
             'target': bar.close+side*2*risk}
 
 
-def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R):
+def retest_signals(candles, breakouts):
+    """Track a frozen range edge until its first return, expiry or invalidation."""
+    pending = None
+    for index, breakout in enumerate(breakouts, LOOKBACK):
+        bar = candles[index]
+        setup = {'side': 'WAIT', 'why': 'Waiting for a confirmed range break and its first retest.'}
+        if pending:
+            age = index - pending['index']
+            side, level, atr = pending['side'], pending['level'], pending['atr']
+            if age > 8 or bar.time - candles[index-1].time != M15:
+                pending = None
+            else:
+                extreme = bar.low if side > 0 else bar.high
+                touch = side * (extreme - level) / atr
+                reclaim = side * (bar.close - level) / atr
+                if touch <= .15:
+                    strong_close = (side * (bar.close - bar.open) > 0 and
+                                    side * (bar.close - (bar.high + bar.low)/2) > 0)
+                    if touch >= -.35 and reclaim >= .15 and strong_close:
+                        why = 'First retest of the broken 20-bar range held and M15 closed back away from the level.'
+                        setup = entry_plan(bar, side, atr, why)
+                        setup['retest'] = dict(level=level, breakout_time=candles[pending['index']].time,
+                                               age=age, touch_atr=touch, reclaim_atr=reclaim,
+                                               impulse_atr=pending['impulse'], efficiency=pending['efficiency'])
+                    else:
+                        setup = dict(side='WAIT', rejection='entry_filter',
+                                     why='First retest failed the penetration, reclaim or closing-strength check.')
+                    pending = None
+                else:
+                    setup['why'] = 'Range break confirmed. Waiting for price to revisit the broken level.'
+        new_side = breakout.get('direction')
+        if new_side and (pending is None or new_side != pending['side']):
+            history = candles[index-LOOKBACK:index]
+            if bar.time - history[0].time == M15*LOOKBACK and 'boundary' in breakout:
+                travel = sum(abs(b.close-a.close) for a,b in zip(history, history[1:]))
+                level, atr = breakout['boundary'], breakout['atr']
+                impulse = new_side*(bar.close-level)/atr
+                if impulse > .15:
+                    pending = dict(index=index, side=new_side, level=level, atr=atr, impulse=impulse,
+                                   efficiency=abs(history[-1].close-history[0].close)/travel if travel else 0.)
+        yield setup
+
+
+def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R, retest_regimes=False):
     results = []
     target_hits=0
+    regimes = {key: dict(trades=0, target_hits=0, net_r=0.) for key in ('choppy','directional')}
     next_signal = start
     for i in range(max(start, LOOKBACK), end-1):
         setup = signals[i-LOOKBACK]
@@ -60,6 +114,12 @@ def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R):
         if outcome:
             results.append(outcome['net_r'])
             target_hits+=outcome['target_first']
+            if retest_regimes:
+                key = 'choppy' if setup['retest']['efficiency'] <= .25 else 'directional'
+                group = regimes[key]
+                group['trades'] += 1
+                group['target_hits'] += outcome['target_first']
+                group['net_r'] += outcome['net_r']
             next_signal = outcome['exit_index']+1
     wins = [r for r in results if r > 0]
     losses = [r for r in results if r < 0]
@@ -69,7 +129,8 @@ def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R):
         peak = max(peak, equity)
         drawdown = max(drawdown, peak-equity)
     n = len(results)
-    return dict(trades=n, target_hits=target_hits, target_rate=target_hits/n if n else None,
+    return dict(**({'regimes': regimes} if retest_regimes else {}),
+                trades=n, target_hits=target_hits, target_rate=target_hits/n if n else None,
                 target_interval=wilson_interval(target_hits,n),
                 wins=len(wins), losses=len(losses), flat=n-len(wins)-len(losses),
                 win_rate=len(wins)/n if n else None, net_r=equity,
@@ -143,17 +204,23 @@ def analyze(candles, hourly, four_hourly):
     _, model = inspect(candles)
     split = len(candles)*3//4
     strategies = []
+    breakouts = [signal(candles[i-LOOKBACK:i], candles[i], SETUPS[0])
+                 for i in range(LOOKBACK,len(candles))]
     for name in SETUPS:
         setups = []
-        candidates=[]
-        for j, i in enumerate(range(LOOKBACK, len(candles))):
-            setup = signal(candles[i-LOOKBACK:i], candles[i], name)
-            candidates.append(setup)
+        if name == RETEST:
+            candidates = list(retest_signals(candles, breakouts))
+        elif name == SETUPS[0]:
+            candidates = breakouts
+        else:
+            candidates = [signal(candles[i-LOOKBACK:i], candles[i], name)
+                          for i in range(LOOKBACK,len(candles))]
+        for j, setup in enumerate(candidates):
             direction = setup.get('direction')
             if direction and (h1[j] != direction or h4[j] != direction):
                 setup = {'side':'WAIT', 'why':'H1 and H4 structure do not both confirm the M15 setup.'}
             setups.append(setup)
-        forecasts, outcome_model = learn_setups(candles, setups, LOOKBACK)
+        forecasts, outcome_model = learn_setups(candles, setups, LOOKBACK, retest=name == RETEST)
         signals = []
         for j, i in enumerate(range(LOOKBACK, len(candles))):
             setup = setups[j].copy()
@@ -166,12 +233,15 @@ def analyze(candles, hourly, four_hourly):
                     setup['why'] += ' H1 and H4 agree. '+forecast['reason']
             setup['confidence'] = forecast.get('probability')
             setup['assessment'] = forecast
+            if 'retest' in candidates[j]:
+                setup['retest'] = candidates[j]['retest']
             signals.append(setup)
         latest = signals[-1]
         strategies.append(dict(name=name, signal=latest,
                                diagnostics=rejection_report(candles,candidates,setups,forecasts,split),
                                outcome_model=outcome_model,
-                               raw_holdout=replay(candles, setups, split, len(candles)),
+                               raw_holdout=replay(candles, setups, split, len(candles),
+                                                  retest_regimes=name == RETEST),
                                cost_sensitivity=[dict(extra_cost_r=cost,
                                    **replay(candles, signals, split, len(candles),cost))
                                    for cost in (0., EXTRA_COST_R, .05)],

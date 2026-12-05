@@ -14,6 +14,7 @@ function setText(id,text){$(id).textContent=text}
 let liveData=null,liveReceived=0,liveTimer=null,liveRequest=null;
 let expectedAccount=null;
 let signalNodes=[];
+let activeRules=null;
 const quoteContainers=[];
 function priceText(symbol,value){
   if(value==null||!Number.isFinite(value))return '—';
@@ -67,6 +68,12 @@ function updateLiveViews(){
   }
   for(const node of signalNodes){
     const {symbol,strategy,report,heading,reason,quoteLine}=node;
+    if(node.retestMode){
+      const enabled=activeRules?.engine==='patterns' && activeRules.include_retests &&
+        (activeRules.symbols||['XAUUSDm','BTCUSDm']).includes(symbol);
+      const label=activeRules?(enabled?'Retest entries enabled in the active strategy.':'Research only in the active strategy.'):'Loading active strategy.';
+      if(node.retestMode.textContent!==label)node.retestMode.textContent=label;
+    }
     const quote=currentQuote(symbol);
     const signal=strategy.signal;
     const fresh=quoteFresh(symbol)&&report.timing?.ready&&report.account===liveData.account&&report.server===liveData.server&&
@@ -238,6 +245,7 @@ strategyPanel.innerHTML = `
       <label>Version name<input name="name" required maxlength="60"></label>
       <label>Execution engine<select name="engine"><option value="patterns">M15 patterns with H1/H4 confirmation</option><option value="h1">Previous H1 structure strategy</option></select></label>
       <label id="patternMarketField">Markets<select name="markets"><option value="XAUUSDm,BTCUSDm">Gold and Bitcoin</option><option value="XAUUSDm">Gold only</option><option value="BTCUSDm">Bitcoin only</option></select></label>
+      <label id="retestField"><input name="include_retests" type="checkbox"> Include qualified breakout retests in this version</label>
       <div id="legacyRuleFields">
       <label>Entry events<select name="event_mode"><option>BOS and CHoCH</option><option>BOS only</option></select></label>
       ${strategyFields.slice(0,3).map(([key,label,min,max]) => `<label>${label}<input name="${key}" type="number" min="${min}" max="${max}" step="any" required></label>`).join('')}
@@ -309,7 +317,15 @@ function renderMarketReports(reports) {
       const signal = strategy.signal;
       const heading=add('h4', `${strategy.name} · WAIT`);
       const reason=add('p',signal.why);
-      signalNodes.push({symbol,strategy,report,heading,reason,quoteLine});
+      const retestMode=strategy.name==='Breakout retest'?add('small',''):null;
+      signalNodes.push({symbol,strategy,report,heading,reason,quoteLine,retestMode});
+      if(signal.retest){
+        add('p',retestDescription(symbol,signal.retest));
+        const factors=(signal.assessment?.factors||[]).filter(([name,value])=>name!=='Intercept' && value!==0)
+          .sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,2);
+        if(factors.length)add('small','Largest model contributions to target log-odds · '+
+          factors.map(([name,value])=>name+' '+(value>0?'+':'')+value.toFixed(3)).join(' · '));
+      }
       if (signal.confidence != null) add('small', `Estimated probability of target before stop · ${pct(signal.confidence)}`);
       const pattern=signal.assessment?.pattern;
       if(pattern){
@@ -340,6 +356,12 @@ function renderMarketReports(reports) {
         add('p', `${result.trades} trades · ${result.wins} wins · ${result.losses} losses · ${result.flat} flat · ${pct(result.win_rate)} win rate · net ${num(result.net_r)} R · average ${num(result.expectancy_r)} R · max drawdown ${num(result.max_drawdown_r)} R · profit factor ${num(result.profit_factor)}`, details);
       }
       if(strategy.raw_holdout)add('p', `Recent setups before model selection · ${strategy.raw_holdout.trades} trades · ${num(strategy.raw_holdout.net_r)} R`, details);
+      if(strategy.raw_holdout?.regimes){
+        for(const [key,group] of Object.entries(strategy.raw_holdout.regimes)){
+          const label=key==='choppy'?'Choppy':'Directional';
+          add('p',`${label} range before breakout · ${group.target_hits} targets / ${group.trades} replay entries · ${num(group.net_r)} R`,details);
+        }
+      }
       for(const period of strategy.periods||[]){
         add('p', `${stamp(period.first)}–${stamp(period.last)} · ${period.trades} trades · ${pct(period.win_rate)} wins · ${num(period.net_r)} R · drawdown ${num(period.max_drawdown_r)} R`, details);
       }
@@ -371,6 +393,9 @@ function renderMarketReports(reports) {
   host.querySelectorAll('details').forEach((item, index) => { item.open = expanded[index] || false; });
   updateLiveViews();
 }
+function retestDescription(symbol,r){
+  return `Broken level ${priceText(symbol,r.level)} · breakout ${stamp(r.breakout_time)} · first retest ${r.age} M15 candle(s) later · reclaimed ${r.reclaim_atr.toFixed(2)} ATR`;
+}
 function drawCandlePattern(shape,parent){
   if(!shape?.length)return;
   const canvas=document.createElement('canvas');
@@ -398,9 +423,10 @@ function renderStrategies(data) {
   if (signature === renderedStrategy) return;
   renderedStrategy = signature;
   const active = data.revisions.find(version => version.id === data.active_id);
+  activeRules=active.rules;
   const describe = version => {
     const r = version.rules;
-    if(r.engine==='patterns')return `${version.name} · v${version.id} · ${(r.symbols||['XAUUSDm','BTCUSDm']).join(' + ')} · M15 patterns / H1 & H4 · setup stop and target · max spread ${(r.max_spread_atr*100).toFixed(2)}% ATR`;
+    if(r.engine==='patterns')return `${version.name} · v${version.id} · ${(r.symbols||['XAUUSDm','BTCUSDm']).join(' + ')} · M15 patterns / H1 & H4 · retest entries ${r.include_retests?'on':'off'} · max spread ${(r.max_spread_atr*100).toFixed(2)}% ATR`;
     return `${version.name} · v${version.id} · ${r.event_mode} · ${(r.min_confidence*100).toFixed(2)}% confidence · stop ${r.stop_atr}× ATR · target ${r.target_r}× risk · max spread ${(r.max_spread_atr*100).toFixed(2)}% ATR`;
   };
   setText('activeStrategy', 'Active: ' + describe(active));
@@ -409,6 +435,7 @@ function renderStrategies(data) {
   form.namedItem('name').value = active.name;
   form.namedItem('event_mode').value = active.rules.event_mode;
   form.namedItem('engine').value=active.rules.engine||'h1';
+  form.namedItem('include_retests').checked=active.rules.include_retests===true;
   form.namedItem('markets').value=['XAUUSDm','BTCUSDm'].filter(symbol=>(active.rules.symbols||['XAUUSDm','BTCUSDm']).includes(symbol)).join(',');
   showEngineFields();
   for (const [key,,, ,scale] of strategyFields)
@@ -430,6 +457,7 @@ function showEngineFields(){
   const patterns=$('strategyForm').elements.namedItem('engine').value==='patterns';
   $('legacyRuleFields').hidden=patterns;
   $('patternMarketField').hidden=!patterns;
+  $('retestField').hidden=!patterns;
   $('patternRuleSummary').hidden=!patterns;
 }
 $('strategyForm').elements.namedItem('engine').onchange=showEngineFields;
@@ -451,6 +479,7 @@ $('strategyForm').onsubmit = event => {
   event.preventDefault();
   const fields = new FormData(event.currentTarget);
   const rules = {event_mode: fields.get('event_mode'),engine:fields.get('engine'),symbols:fields.get('markets').split(',')};
+  if(rules.engine==='patterns')rules.include_retests=fields.has('include_retests');
   for (const [key,,,,scale] of strategyFields) rules[key] = Number(fields.get(key))/scale;
   changeStrategy('strategies', {name: fields.get('name'), rules});
 };
@@ -540,6 +569,7 @@ function renderEvents(events){
       const add=text=>{const p=document.createElement('p');p.textContent=text;more.append(p);};
       add(`${d.strategy_name||'Pattern execution'} · M15 ${stamp(d.bar)} · revision ${d.strategy_id??'—'}`);
       if(signal){
+        if(signal.retest)add(retestDescription(d.symbol,signal.retest));
         add(`${signal.side} · entry zone ${signal.zone.map(value=>priceText(d.symbol,value)).join('–')} · stop ${priceText(d.symbol,signal.stop)} · target ${priceText(d.symbol,signal.target)}`);
         add(`H1 direction ${d.context?.H1} · H4 direction ${d.context?.H4} · target probability ${(100*signal.assessment.probability).toFixed(1)}%`);
         const pattern=signal.assessment.pattern;

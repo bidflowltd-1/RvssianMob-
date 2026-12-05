@@ -78,7 +78,7 @@ class CandleClockTests(unittest.TestCase):
         def setup(history,bar,name):
             return dict(time=bar.time,atr=1,side='BUY',direction=1,zone=[99.5,100.5],
                         stop=99,target=102,why='Qualified setup.')
-        def model(candles,setups,lookback):
+        def model(candles,setups,lookback,**kwargs):
             return ([{'qualified':True,'reason':'Model passed.','probability':.75,'pattern':{'qualified':True}} for _ in setups],
                     {'resolved':100})
         with patch.object(analyzer,'signal',side_effect=setup),\

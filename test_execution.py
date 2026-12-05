@@ -170,6 +170,15 @@ class ExecutionTests(unittest.TestCase):
         self.assertIsNone(choose_pattern(self.report,(999,'Exness-test'))[0])
         self.assertIsNone(choose_pattern(self.report,(123,'Exness-test'),self.report['last']+1800)[0])
 
+    def test_retest_execution_requires_opted_in_revision_and_qualified_model(self):
+        row = self.report['strategies'][0]
+        row['name'] = 'Breakout retest'
+        account = (123, 'Exness-test')
+        self.assertIsNone(choose_pattern(self.report, account)[0])
+        self.assertIs(choose_pattern(self.report, account, include_retests=True)[0], row)
+        row['signal']['assessment']['qualified'] = False
+        self.assertIsNone(choose_pattern(self.report, account, include_retests=True)[0])
+
     def test_only_owned_pattern_positions_are_closed_at_24_candles(self):
         at=int(time.time())//900*900
         self.mt5.positions=[Row(ticket=8,magic=526041,comment='Aurum pattern',time=at-24*900,type=0,volume=.22),

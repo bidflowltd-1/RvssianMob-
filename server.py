@@ -20,7 +20,7 @@ from live_feed import LiveFeed
 from execution import run_pattern
 from market_clock import read_candle_clock
 
-VERSION='0.14.0'
+VERSION='0.15.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
