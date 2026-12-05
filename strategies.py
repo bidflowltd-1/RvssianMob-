@@ -14,7 +14,7 @@ DEFAULT_RULES = {
 }
 
 class StrategyBook:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, name='Gold structure'):
         self.path = path
         if path.exists():
             data = json.loads(path.read_text(encoding='utf8'))
@@ -25,7 +25,7 @@ class StrategyBook:
             if not ids or self.active_id not in ids or not self.history or self.history[-1] != self.active_id:
                 raise ValueError('Saved strategy history is invalid.')
         else:
-            self.revisions = [dict(id=1, name='Gold structure', created_at=int(time.time()), rules=DEFAULT_RULES.copy())]
+            self.revisions = [dict(id=1, name=name, created_at=int(time.time()), rules=DEFAULT_RULES.copy())]
             self.active_id = 1
             self.history = [1]
             self._write(self.revisions, self.history)

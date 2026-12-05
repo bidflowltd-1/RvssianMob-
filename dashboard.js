@@ -93,7 +93,7 @@ async function refresh(){
   setText('connection',r.connection);
   setText('account',r.account?r.account.server+' · account '+r.account.account+' · '+r.account.symbol+' · equity '+r.account.currency+' '+r.account.equity.toFixed(2):r.last_error||'Waiting for terminal');
   setText('mode',!s.armed?'Disarmed':s.live?'Live':'Paper');
-  setText('bar',r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · gold '+r.last_close:'Waiting for closed candles');
+  setText('bar',r.symbol+' · '+(r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · '+r.last_close:'Waiting for closed candles'));
   setText('lastDecision',r.reading?r.reading.event+' '+(r.reading.direction>0?'bullish':'bearish')+' · model '+(r.reading.probability===null?'warming up':(r.reading.probability*100).toFixed(1)+'% probability of higher close'):'Waiting for a confirmed structure event');
   $('live').checked=s.live;
   const ready=r.connection==='connected' && r.account?.connected && r.bars>0;
@@ -101,7 +101,7 @@ async function refresh(){
   $('arm').disabled=!ready || (s.live && !liveReady);
   $('arm').textContent=s.live?'Start live bot':'Start paper mode';
   $('live').disabled=!liveReady;
-  setText('tradeStatus',!ready?'Connect to MT5 and load gold history to start paper mode.'
+  setText('tradeStatus',!ready?'Connect to MT5 and load symbol history to start paper mode.'
     :liveReady?'Paper and live controls are available.'
     :!r.account.account_trade_allowed?'MT5 account does not permit orders. Paper mode is available.'
     :'Enable Algo Trading in MT5 to make live controls available. Paper mode is available.');

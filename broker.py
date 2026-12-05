@@ -3,32 +3,26 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from core import Bar
 
+SUPPORTED_SYMBOLS = {'XAUUSDm': 'XAU', 'BTCUSDm': 'BTC'}
+
 class MT5Broker:
-    def __init__(self,symbol='XAUUSD'):
+    def __init__(self,symbol='XAUUSDm'):
+        if symbol not in SUPPORTED_SYMBOLS:
+            raise ValueError('Choose XAUUSDm or BTCUSDm.')
         import MetaTrader5 as mt5
         self.mt5=mt5
         if not mt5.initialize():
             raise RuntimeError(f'MT5 terminal connection failed: {mt5.last_error()}')
         info=mt5.symbol_info(symbol)
-        if info is None and symbol.upper()=='XAUUSD':
-            symbols=mt5.symbols_get()
-            if symbols is None:
-                raise RuntimeError(f'Cannot list broker symbols: {mt5.last_error()}')
-            matches=[item for item in symbols if item.currency_profit=='USD' and
-                     (item.currency_base=='XAU' or 'XAUUSD' in item.name.upper() or
-                      'GOLD' in item.name.upper())]
-            if len(matches)==1:
-                symbol=matches[0].name
-                info=matches[0]
-            elif matches:
-                names=', '.join(item.name for item in matches[:12])
-                raise RuntimeError(f'Multiple USD gold symbols found: {names}. Restart with --symbol and the exact MT5 Market Watch name.')
         if info is None:
-            raise RuntimeError(f'Gold symbol {symbol} was not found. Check its exact name in MT5 Market Watch and restart with --symbol NAME.')
-        if info.currency_profit!='USD' or ('XAU' not in symbol.upper() and 'GOLD' not in symbol.upper()):
-            raise RuntimeError('Choose your broker’s USD-quoted gold instrument.')
+            mt5.shutdown()
+            raise RuntimeError(f'{symbol} is unavailable on this MT5 account.')
+        if info.currency_profit != 'USD' or info.currency_base != SUPPORTED_SYMBOLS[symbol]:
+            mt5.shutdown()
+            raise RuntimeError(f'{symbol} does not match the expected USD contract.')
         if not mt5.symbol_select(symbol,True):
-            raise RuntimeError(f'Cannot select gold symbol {symbol} in MT5 Market Watch.')
+            mt5.shutdown()
+            raise RuntimeError(f'Cannot select {symbol} in MT5 Market Watch.')
         self.symbol=symbol
     def close(self):self.mt5.shutdown()
     def bars(self,count=5000):
@@ -55,16 +49,16 @@ class MT5Broker:
     def occupied(self):
         m=self.mt5
         positions=m.positions_get(symbol=self.symbol);orders=m.orders_get(symbol=self.symbol)
-        if positions is None or orders is None:raise RuntimeError('Cannot read current gold exposure.')
+        if positions is None or orders is None:raise RuntimeError(f'Cannot read {self.symbol} exposure.')
         return bool(positions or orders)
     def execute(self,direction,atr,risk_percent,daily_limit,max_lots,magic,dry_run=True,rules=None):
         from strategies import DEFAULT_RULES
         rules = rules or DEFAULT_RULES
         m=self.mt5;status=self.status();symbol=m.symbol_info(self.symbol);tick=m.symbol_info_tick(self.symbol)
         if not tick or not status['connected'] or (not dry_run and not status['trade_allowed']):
-            raise RuntimeError('Terminal, account or gold quote is not ready for trading.')
-        if self.occupied():raise RuntimeError('Gold already has an open position or pending order.')
-        if tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds 10% of ATR.')
+            raise RuntimeError(f'Terminal, account or {self.symbol} quote is not ready for trading.')
+        if self.occupied():raise RuntimeError(f'{self.symbol} already has an open position or pending order.')
+        if tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds the active strategy limit.')
         net=self.day_net();start_balance=status['balance']-net
         remaining=start_balance*daily_limit/100+net
         cash=min(status['equity']*risk_percent/100,remaining)

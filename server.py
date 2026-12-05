@@ -11,22 +11,20 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 from core import inspect,trade_candidate
-from broker import MT5Broker
+from broker import MT5Broker,SUPPORTED_SYMBOLS
 from strategies import StrategyBook
 
-VERSION='0.2.0'
+VERSION='0.2.1'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
 STATE_FILE=DATA/'state.json'
 LOG_FILE=DATA/'events.jsonl'
-strategy_book=StrategyBook(DATA/'strategies.json')
 DEFAULT={'armed':False,'live':False,'risk_percent':0.25,'daily_limit':1.0,
          'max_lots':1.0,'magic':526041,'last_bar':None,'last_account':None}
 lock=threading.RLock()
-state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
-state['armed']=False
-state['live']=False
+state=DEFAULT.copy()
+strategy_book=None
 snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{},'reading':None,'last_action':None}
 broker=None
 TOKEN=os.environ.get('AURUM_ADMIN_TOKEN','')
@@ -221,14 +219,27 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:self.reply(400,{'error':str(exc)})
     def log_message(self,*args):pass
 
+def load_market(symbol):
+    global STATE_FILE,LOG_FILE,strategy_book,state
+    market_dir=DATA if symbol=='XAUUSDm' else DATA/symbol
+    market_dir.mkdir(exist_ok=True)
+    STATE_FILE=market_dir/'state.json'
+    LOG_FILE=market_dir/'events.jsonl'
+    state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
+    state.update(armed=False,live=False)
+    strategy_book=StrategyBook(market_dir/'strategies.json',name=f'{symbol} structure')
+    snapshot['symbol']=symbol
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--host',default='127.0.0.1',help='Bind to your private network address for phone access.')
     parser.add_argument('--port',type=int,default=8765)
-    parser.add_argument('--symbol',default='XAUUSDm',help='Exact broker gold symbol.')
+    parser.add_argument('--symbol',default='XAUUSDm',choices=SUPPORTED_SYMBOLS,help='Exness market to run.')
     args=parser.parse_args()
     if len(TOKEN)<24:raise SystemExit('Set AURUM_ADMIN_TOKEN to a unique value of at least 24 characters.')
-    threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
-    print(f'Aurum {VERSION} dashboard listening on http://{args.host}:{args.port}')
-    ThreadingHTTPServer((args.host,args.port),Handler).serve_forever()
+    with ThreadingHTTPServer((args.host,args.port),Handler) as http:
+        load_market(args.symbol)
+        threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
+        print(f'Aurum {VERSION} dashboard for {args.symbol} listening on http://{args.host}:{args.port}')
+        http.serve_forever()
 if __name__=='__main__':main()
