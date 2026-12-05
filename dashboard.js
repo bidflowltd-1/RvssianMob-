@@ -47,6 +47,7 @@ function renderTrades(data){
   for(const id of ['runningTrades','pendingTrades','executedTrades'])$(id).replaceChildren();
   if(data.error){
     setText('tradeAccountStatus',data.error);setText('tradeHistoryCoverage','');
+    setText('botPositionSummary','Account positions unavailable.');
     return;
   }
   const stale=Date.now()/1000-data.updated_at>60;
@@ -57,6 +58,7 @@ function renderTrades(data){
   const money=value=>new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}).format(value)+' '+data.currency;
   const price=value=>value?number(value):'—';
   const positions=data.positions.filter(include),orders=data.orders.filter(include),deals=data.deals.filter(include);
+  setText('botPositionSummary',`${data.positions.length} open positions · ${data.orders.length} pending · floating ${money(data.positions.reduce((total,p)=>total+p.profit+p.swap,0))}${stale?' · stale':''}`);
   const add=(parent,tag,text)=>{const item=document.createElement(tag);item.textContent=text;parent.append(item);return item;};
   add($('runningTrades'),'h3',`Open positions · ${positions.length}`);
   if(!positions.length)add($('runningTrades'),'p','No open positions for this selection.');
@@ -178,7 +180,7 @@ function renderMarketReports(reports) {
       ['M15 entry', 'Target vs stop'],
     ]) {
       const tile = add('div', '', context);
-      tile.style.cssText = 'background:#edf1e9;border-radius:6px;padding:8px;overflow-wrap:anywhere';
+      tile.style.cssText = 'background:var(--bg);border-radius:6px;padding:8px;overflow-wrap:anywhere';
       add('small', frame, tile);
       add('div', value, tile);
     }
@@ -333,8 +335,10 @@ async function refresh(){
   try { sessionStorage.setItem(sessionKey,token); } catch {}
   const r=data.runtime,s=data.settings,m=r.model||{};
   setText('connection',r.connection);
+  $('connection').dataset.connected=String(r.connection==='connected');
   setText('account',r.account?r.account.server+' · account '+r.account.account+' · '+r.account.symbol+' · equity '+r.account.currency+' '+r.account.equity.toFixed(2):r.last_error||'Waiting for terminal');
   setText('mode',!s.armed?'Disarmed':s.live?'Live':'Paper');
+  $('mode').dataset.mode=!s.armed?'Disarmed':s.live?'Live':'Paper';
   setText('bar',r.symbol+' · '+(r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · '+r.last_close:'Waiting for closed candles'));
   setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
   $('live').checked=s.live;
@@ -373,6 +377,11 @@ async function refresh(){
  }catch(err){
    if(token!==requestedToken)return;
    if(err.status===401)clearSession();
+   else{
+     setText('connection','Unreachable');
+     $('connection').dataset.connected='false';
+     $('arm').disabled=true;$('live').disabled=true;
+   }
    notice(err.status===401?'The running Aurum server rejected this token. Use private/admin_token.txt from the folder you launched.':err.message);
  }
 }
@@ -460,5 +469,66 @@ async function runCodeUpdate(pull){
 }
 $('check').onclick=()=>runCodeUpdate(false);
 $('update').onclick=()=>runCodeUpdate(true);
+const appViews=[
+  {key:'trading',title:'Bot control',description:'Status, execution controls and decision log',
+    elements:[$('trading'),$('tradeControlCard'),$('decisions')]},
+  {key:'accountTrades',title:'Account trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
+  {key:'analyzer',title:'Market signals',description:'H4 context · H1 structure · M15 entry',elements:[$('analyzer')]},
+  {key:'learning',title:'Model training',description:'Historical tests, pattern matching and training reports',elements:[$('learning')]},
+  {key:'settings',title:'Bot settings',description:'Risk limits, strategy versions and code updates',elements:[$('riskPanel'),$('strategies'),$('updates')]},
+];
+for(const view of appViews){
+  const section=document.createElement('section');
+  section.className='view';
+  section.id=view.key==='settings'?'settings':'view-'+view.key;
+  section.setAttribute('aria-label',view.title);
+  section.append(...view.elements);
+  $('workspace').append(section);
+  view.section=section;
+}
+for(const grid of $('workspace').querySelectorAll(':scope > .grid')){
+  if(!grid.children.length)grid.remove();
+}
+function selectView(){
+  const requested=location.hash.slice(1);
+  const key=['strategies','updates','riskPanel'].includes(requested)?'settings':requested;
+  const active=appViews.find(view=>view.key===key)||appViews[0];
+  for(const view of appViews)view.section.hidden=view!==active;
+  for(const link of document.querySelectorAll('nav a')){
+    const current=link.hash==='#'+active.key;
+    link.classList.toggle('active',current);
+    if(current)link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  setText('viewTitle',active.title);setText('viewDescription',active.description);
+  window.scrollTo(0,0);
+}
+window.addEventListener('hashchange',selectView);
+selectView();
+const phoneHelp=document.createElement('details');
+phoneHelp.innerHTML=`<summary>Use Aurum on Android</summary>
+  <p>Connect Windows and Android to the same Tailscale account. Keep MT5 and Aurum running on Windows.</p>
+  <p>On Windows, double-click <code>enable-android.bat</code> in your Aurum folder. Complete any HTTPS setup requested by Tailscale.</p>
+  <p>Open the HTTPS address printed by Tailscale in Android Chrome, then enter your admin token. In Chrome's menu choose Install app or Add to Home screen.</p>
+  <p>The Windows computer must stay awake for the bot to trade. Tailscale must be connected on both devices.</p>`;
+$('updates').append(phoneHelp);
+let installPrompt=null;
+const installButton=document.createElement('button');
+installButton.textContent='Install app';
+installButton.hidden=true;
+document.querySelector('.page-head').append(installButton);
+window.addEventListener('beforeinstallprompt',event=>{
+  event.preventDefault();installPrompt=event;installButton.hidden=false;
+});
+installButton.onclick=async()=>{
+  if(!installPrompt)return;
+  await installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt=null;installButton.hidden=true;
+};
+window.addEventListener('appinstalled',()=>{installButton.hidden=true;installPrompt=null;});
+if('serviceWorker' in navigator && window.isSecureContext){
+  navigator.serviceWorker.register('/service-worker.js').catch(()=>{});
+}
 setInterval(()=>{if(token&&!document.hidden)refresh()},15000);
 if(token)refresh();

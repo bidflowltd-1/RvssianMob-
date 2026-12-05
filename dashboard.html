@@ -3,7 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Aurum · Trading workspace</title>
+  <meta name="theme-color" content="#0d1717">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/icon-192.png">
+  <title>Aurum · Trading bot</title>
   <style>
     :root{color-scheme:light;--ink:#183b31;--muted:#64736d;--line:#dde4de;--paper:#fff;--bg:#f4f6f2;--green:#235d48;--red:#a4493d}
     *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}
@@ -50,19 +54,48 @@
       #marketReports>section+section{border-left:0;border-top:1px solid var(--line);padding:18px 0 0}.actions button{flex:1}
     }
     @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+    :root{color-scheme:dark;--ink:#e4efea;--muted:#91a7a0;--line:#293d38;--paper:#152420;--bg:#0d1717;--green:#88e4b7;--red:#f19b8c}
+    body{font-size:14px}a{color:var(--green)}h1,h2,.brand{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:-.5px}
+    h1{font-size:28px;font-weight:600}h2{font-size:20px;font-weight:600}h3{font-size:16px}
+    .brand{font-size:25px;font-weight:750;letter-spacing:3px}.sidebar{background:#101d1a;border-right:1px solid var(--line)}
+    nav a{color:var(--muted)}nav a.active{background:#233b31;color:var(--green)}nav a:hover{background:#233b31}
+    article{border-radius:12px;padding:22px}.view{display:grid;gap:18px}.view>.top,.view>.grid{margin:0}
+    .view .grid,.view .top{gap:18px}main{padding-top:28px}.page-head{margin-bottom:24px}
+    .page-head>div{flex:1}.page-head small{display:none}
+    .value{font:600 27px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:-1px}
+    #mode[data-mode=Live]{color:var(--green)}#mode[data-mode=Paper]{color:#f0d58d}
+    #connection[data-connected=true]{color:var(--green)}
+    input,select{background:#101d19;border-color:#344b41;color:var(--ink)}
+    button{background:#20352c;border-color:#355142;color:var(--ink);font-weight:550}
+    button:hover{background:#2b4537}button.primary{background:var(--green);color:#0a2116;border-color:var(--green)}
+    button.danger{background:#322621;border-color:#634038;color:#ffc0ad}
+    .event{font-size:13px}.trade-card{background:#10201b;border-color:var(--line);border-left:3px solid #44735a}
+    .trade-card strong{font:600 24px ui-monospace,monospace}.positive{color:var(--green)}.negative{color:var(--red)}
+    th{background:#101e19}#notice{background:#322e1d;border-color:#605334;color:#eeddb0}
+    canvas{opacity:.95}#learning{max-width:900px}.training-note{font-size:12px}
+    @media(max-width:760px){
+      html{scroll-padding-top:20px}.sidebar{position:relative;padding:17px 18px;border:0}.sidebar .brand{font-size:20px}
+      nav{position:fixed;inset:auto 0 0;margin:0;padding:8px 4px calc(8px + env(safe-area-inset-bottom));
+        background:#101d1a;border-top:1px solid var(--line);z-index:5;justify-content:space-around;overflow:visible}
+      nav a{padding:10px 7px;font-size:11px;text-align:center;flex:1;white-space:nowrap}
+      main{padding:14px 14px calc(100px + env(safe-area-inset-bottom))}.page-head{margin-bottom:20px;gap:10px}
+      h1{font-size:24px}h2{font-size:19px}.value{font-size:25px}article{padding:18px}
+      .top{grid-template-columns:1fr 1fr;gap:10px!important}.top article{padding:14px}.eyebrow{font-size:9px;letter-spacing:1px}
+      #account,#bar{font-size:11px}.page-head button{padding:8px 10px;font-size:12px;min-height:40px}
+      .section-toolbar label{min-width:0;flex:1}#events{max-height:420px}
+    }
   </style>
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand">Aurum</div><small>Personal trading workspace</small>
+    <div class="brand">AURUM</div><small>MT5 trading bot</small>
     <nav aria-label="Workspace navigation">
-      <a href="#trading">Trading</a><a href="#accountTrades">Account trades</a>
-      <a href="#learning">Learning</a><a href="#analyzer">Market analyzer</a>
-      <a href="#strategies">Strategies</a><a href="#updates">Updates</a>
+      <a href="#trading">Bot</a><a href="#accountTrades">Trades</a>
+      <a href="#analyzer">Signals</a><a href="#learning">Learning</a><a href="#settings">Settings</a>
     </nav>
   </aside>
   <main>
-    <div class="page-head"><div><h1>Trading workspace</h1><p>Exness · XAUUSDm &amp; BTCUSDm</p></div><small>MT5 admin</small></div>
+    <div class="page-head"><div><h1 id="viewTitle">Bot control</h1><p id="viewDescription">Exness · XAUUSDm &amp; BTCUSDm</p></div></div>
     <article id="login">
       <h2>Connect to your bot</h2><p>Use the admin token from your Windows project folder.</p>
       <label>Admin token<input id="token" type="password" autocomplete="off"></label>
@@ -74,12 +107,13 @@
         <article><div class="eyebrow">Bot state</div><div id="mode" class="value">—</div><div id="bar"></div></article>
       </div>
       <div class="grid">
-        <article><h2>Trade controls</h2><p id="lastDecision"></p>
+        <article id="tradeControlCard"><h2>Bot controls</h2><p id="lastDecision"></p>
           <div class="actions"><button id="arm" class="primary">Start bot</button><button id="stop" class="danger">Disarm bot</button></div>
           <label class="check"><input id="live" type="checkbox">Allow live MT5 orders when armed</label>
           <p id="tradeStatus"></p><p class="training-note">Orders use the account shown above.</p>
+          <p id="botPositionSummary">Waiting for MT5 positions.</p><a href="#accountTrades">View account trades</a>
         </article>
-        <article><h2>Risk limits</h2>
+        <article id="riskPanel"><h2>Risk limits</h2>
           <label>Risk per trade (% of equity)<input id="risk" type="number" min=".01" max="1" step=".01"></label>
           <label>Daily realized loss limit (%)<input id="daily" type="number" min=".01" max="1" step=".01"></label>
           <label>Maximum lots<input id="lots" type="number" min=".01" max="100" step=".01"></label>

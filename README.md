@@ -11,7 +11,7 @@ Each market loads its own H1 candles, scores its own model, and stores its own v
 1. Install 64-bit Python 3.12 alongside any newer Python version (the MetaTrader5 package currently publishes Windows wheels for Python 3.10 through 3.14), Windows MT5 and sign in to your account. Open your broker's gold symbol in Market Watch. Use a demo account while checking behavior.
 2. Extract all project files to a folder on the Windows PC. Double-click **start-windows.bat**. The script creates a `.venv-mt5` virtual environment, installs the MT5 Python package, generates a random admin token at `private/admin_token.txt`, and opens the dashboard.
 3. Enter the admin token in the dashboard. The bot starts disarmed and in paper mode on every restart. Review the broker account shown there. Exness can use gold symbol suffixes that vary by account. This personal setup uses `XAUUSDm` as the default Exness gold symbol. Double-clicking the batch file selects it. Check that MT5 is signed in and the chosen symbol is available.
-4. To view the admin dashboard from Android, install Tailscale on the Windows PC and Android phone, join both devices to your private tailnet, and start the bot with `start-windows.bat --host WINDOWS_TAILSCALE_IP`. Open `http://WINDOWS_TAILSCALE_IP:8765` on Android. Allow this private connection in Windows Firewall if prompted. Keep the admin token private. The dashboard uses HTTP inside your private Tailscale connection.
+4. For Android, follow the **Android app** steps below. The `enable-android.bat` helper creates a private HTTPS link through Tailscale while Aurum listens on its default local address.
 5. When gold history is loaded, start paper mode to log decisions and hypothetical orders as new H1 candles close. Paper mode uses broker quotes and contract calculations without submitting or broker-checking orders, so MT5 Algo Trading can remain off. Live orders additionally require a trade-enabled account, MT5 Algo Trading on, and the **Allow live MT5 orders** switch. Those orders use the signed-in account, so check the account shown before enabling live mode.
 
 Python 3.15 currently has no MetaTrader5 wheel. If you have only Python 3.15, install 64-bit Python 3.12 alongside it. The Python install manager may accept `py install 3.12`. Run `py -0p` in Command Prompt to confirm 3.12 appears. The launcher searches for installed 64-bit Python 3.10 through 3.14 and creates `.venv-mt5`, so an older `.venv` made with Python 3.15 does not interfere. If a compatible environment already exists in `.venv-mt5`, it is reused. If pip still reports no matching distribution with a supported 64-bit Python, check access to the official Python package index.
@@ -20,7 +20,20 @@ After installing an update, stop the old command window and restart the bot. The
 
 The bot does not trade retroactively when first started. It waits for a new completed H1 candle. It trades at most once for that candle. When the MT5 account changes, it disarms automatically. The bot starts disarmed after each restart.
 
-## Account trades
+## Android app
+
+Version 0.10.0 has separate Bot, Trades, Signals, Learning and Settings screens. Android uses bottom navigation, while desktop uses a sidebar. The Bot screen shows execution status, controls, account exposure and the decision log.
+
+1. Install Tailscale on Windows and Android, sign in to the same account, and connect both devices.
+2. Start Aurum normally with `start-windows.bat`, using its default `127.0.0.1:8765` address. Keep MT5 signed in and leave the Windows computer awake.
+3. Double-click `enable-android.bat` in your Aurum folder. This runs `tailscale serve --bg http://127.0.0.1:8765`. Complete any HTTPS permission setup Tailscale requests. Copy the private HTTPS address printed by Tailscale.
+4. Open that address in Android Chrome and enter your existing admin token. In Chrome's menu, choose **Install app** or **Add to Home screen**. The in-app Install button appears when Chrome offers installation.
+
+The installed web app controls the bot running on Windows. Tailscale must stay connected on both devices. Its Serve link is available within your private tailnet. Authenticated responses and trading data are never cached by the service worker. An offline launch shows connection instructions. A failed connection marks the dashboard Unreachable. Orders already running on Windows can remain active.
+
+Official instructions are available from [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) and [Chrome web apps on Android](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=en).
+
+## Account trade details
 
 Version 0.9.0 adds open positions, pending orders and 90 days of execution history for both supported symbols. The dashboard displays the most recent 500 executions, including entries, exits, partial fills, recorded commission, swap and fees. Each execution's net amount is shown in the account currency. These records come from the signed-in Windows MT5 terminal. Floating P/L includes each open position's profit and swap.
 
