@@ -2,3 +2,4 @@ private/
 .venv/
 __pycache__/
 *.pyc
+.venv-mt5/
