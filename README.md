@@ -82,6 +82,16 @@ Online logistic regression predicts whether the close eight completed H1 bars la
 
 Position size uses the broker's order profit calculation from entry to the two-ATR stop, rounded down to the broker's lot increment. Default maximum risk is 0.25% of equity per trade, with a 1% realized daily loss budget and a one-lot cap. The target is 1.5 times the stop distance. The bot skips entries if spread exceeds 10% of ATR, the minimum lot exceeds the budget, broker stops are too close, or any gold order or position already exists. The daily budget counts buy and sell deals since midnight UTC, including swap, commission and fees on those deals. Intraday floating loss affects equity-based sizing. Gaps, slippage and fees can increase realized losses.
 
+## Aurum Personal
+
+In **Signals**, expand **Aurum Personal · shadow strategy** under gold or Bitcoin. The panel shows the latest closed-candle assessment and the recent chronological replay. **Retrain both markets** rebuilds each market's profile from its broker history. The profile is saved with the market's analyzer report. This strategy runs in observation mode.
+
+Personal v1 uses Aurum's H1/H4 alignment and M15 breakouts, sweeps and retests. It retains the entry zone and stop, and places the target one stop distance from the signal close. It estimates the chance of a profitable close and the mean return after costs for each setup family, direction and eight-hour UTC block. Twenty-four prior observations worth of weight come from other groups in the same setup family, with a neutral prior for an empty history. Eligibility requires 60 resolved family observations, 12 in the group, an estimated win rate of at least 55% and positive estimated net R. Outcomes enter training only after their exit candle closes.
+
+The replay starts flat, ranks eligible simultaneous setups by expected net R, allows one position per market and reserves the final 24 bars for exits. It uses the existing next-bar fill, spread, stop-first ambiguity rule and 0.02R additional cost assumption. The qualified-pattern comparison includes all three setup types. Statistics are per market and omit account-wide sizing and daily loss limits.
+
+Run `python research_personal.py XAUUSDm PATH_TO_ARCHIVES` or substitute `BTCUSDm` to reproduce the archive study with pandas 2.x. The default range is July 2025 through November 2026. Evaluation starts in January 2026 and continues to update from matured labels. The archived profiles and monthly results are in `research/aurum-personal-v1/`.
+
 ## Market analyzer
 
 Version 0.15.0 adds a **Breakout retest** model for each market. After a confirmed M15 range breakout closes more than 0.15 ATR beyond the level, it freezes that level and ATR and watches the first return for up to eight completed M15 candles. Missing candles invalidate the sequence. A valid return approaches within 0.15 ATR, penetrates at most 0.35 ATR, reclaims at least 0.15 ATR, and closes directionally in the favorable half of the candle. A failed first touch consumes that opportunity. The stop uses the retest extreme or one breakout ATR of distance, whichever is farther. The target is twice the initial risk measured from the signal close.

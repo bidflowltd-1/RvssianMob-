@@ -1,0 +1,135 @@
+{
+  "mode": "Historical shadow replay on December-to-date archives, one position per market, last 24 bars reserved for exits",
+  "markets": [
+    {
+      "symbol": "XAUUSDm",
+      "strategy_commit": "c6117816600a3c8dee127a2e1ae964f5ffed8631",
+      "archive": "Exness_XAUUSDm_2026_12.zip",
+      "sha256": "a0018f0608c03c77c03fc0c4698c7fac9bc10ce2ff562ffc79741e2711382f78",
+      "december_ticks": 1678603,
+      "cutoff_utc": "2026-12-04T21:45:00+00:00",
+      "test_start_utc": "2026-12-01T00:00:00+00:00",
+      "last_eligible_decision_utc": "2026-12-04T15:45:00+00:00",
+      "results": {
+        "personal": {
+          "trades": 4,
+          "wins": 1,
+          "win_rate": 0.25,
+          "interval": [
+            0.045586062644636216,
+            0.6993639475573634
+          ],
+          "net_r": -2.127171858363333,
+          "mean_r": -0.5317929645908333,
+          "max_drawdown_r": 2.127171858363333
+        },
+        "all_1r": {
+          "trades": 11,
+          "wins": 5,
+          "win_rate": 0.45454545454545453,
+          "interval": [
+            0.21270957543988045,
+            0.7199122443100118
+          ],
+          "net_r": -1.379050228486355,
+          "mean_r": -0.12536820258966863,
+          "max_drawdown_r": 2.1647603270716034
+        },
+        "all_2r": {
+          "trades": 9,
+          "wins": 3,
+          "win_rate": 0.3333333333333333,
+          "interval": [
+            0.12058159868274293,
+            0.6458026525009102
+          ],
+          "net_r": -0.3499828969535739,
+          "mean_r": -0.0388869885503971,
+          "max_drawdown_r": 3.1549757769112934
+        },
+        "aurum_qualified": {
+          "trades": 0,
+          "wins": 0,
+          "win_rate": null,
+          "interval": null,
+          "net_r": 0.0,
+          "mean_r": null,
+          "max_drawdown_r": 0.0
+        }
+      },
+      "personal_trades": [
+        {
+          "decision_utc": "2026-12-01T04:00:00+00:00",
+          "net_r": -1.02
+        },
+        {
+          "decision_utc": "2026-12-01T07:00:00+00:00",
+          "net_r": 0.9328281416366672
+        },
+        {
+          "decision_utc": "2026-12-03T06:45:00+00:00",
+          "net_r": -1.02
+        },
+        {
+          "decision_utc": "2026-12-03T21:30:00+00:00",
+          "net_r": -1.02
+        }
+      ]
+    },
+    {
+      "symbol": "BTCUSDm",
+      "strategy_commit": "c6117816600a3c8dee127a2e1ae964f5ffed8631",
+      "archive": "Exness_BTCUSDm_2026_12.zip",
+      "sha256": "56a6f5a43203424fdd6541060a20817ceac9301dec8dd24f0787e26ad682beb6",
+      "december_ticks": 1651606,
+      "cutoff_utc": "2026-12-04T23:45:00+00:00",
+      "test_start_utc": "2026-12-01T00:00:00+00:00",
+      "last_eligible_decision_utc": "2026-12-04T17:45:00+00:00",
+      "results": {
+        "personal": {
+          "trades": 0,
+          "wins": 0,
+          "win_rate": null,
+          "interval": null,
+          "net_r": 0.0,
+          "mean_r": null,
+          "max_drawdown_r": 0.0
+        },
+        "all_1r": {
+          "trades": 5,
+          "wins": 4,
+          "win_rate": 0.8,
+          "interval": [
+            0.3755282641185388,
+            0.9637768390302125
+          ],
+          "net_r": 2.7695636924644473,
+          "mean_r": 0.5539127384928895,
+          "max_drawdown_r": 1.02
+        },
+        "all_2r": {
+          "trades": 5,
+          "wins": 3,
+          "win_rate": 0.6,
+          "interval": [
+            0.23071993220883708,
+            0.8823817688407467
+          ],
+          "net_r": 4.694125902395474,
+          "mean_r": 0.9388251804790947,
+          "max_drawdown_r": 1.098462331193514
+        },
+        "aurum_qualified": {
+          "trades": 0,
+          "wins": 0,
+          "win_rate": null,
+          "interval": null,
+          "net_r": 0.0,
+          "mean_r": null,
+          "max_drawdown_r": 0.0
+        }
+      },
+      "personal_trades": []
+    }
+  ]
+}

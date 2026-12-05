@@ -1,0 +1,779 @@
+{
+  "symbol": "XAUUSDm",
+  "first": 1751328000,
+  "last": 1796082300,
+  "ticks": 131462357,
+  "excluded": 0,
+  "archives": [
+    {
+      "file": "Exness_XAUUSDm_2025_07.zip",
+      "ticks": 4161535
+    },
+    {
+      "file": "Exness_XAUUSDm_2025_08.zip",
+      "ticks": 3619594
+    },
+    {
+      "file": "Exness_XAUUSDm_2025_09.zip",
+      "ticks": 5232883
+    },
+    {
+      "file": "Exness_XAUUSDm_2025_10.zip",
+      "ticks": 12491166
+    },
+    {
+      "file": "Exness_XAUUSDm_2025_11.zip",
+      "ticks": 8106671
+    },
+    {
+      "file": "Exness_XAUUSDm_2025_12.zip",
+      "ticks": 8971105
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_01.zip",
+      "ticks": 13431248
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_02.zip",
+      "ticks": 8007912
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_03.zip",
+      "ticks": 12360568
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_04.zip",
+      "ticks": 6875952
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_05.zip",
+      "ticks": 6023835
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_06.zip",
+      "ticks": 8038573
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_07.zip",
+      "ticks": 6739207
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_08.zip",
+      "ticks": 6493208
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_09.zip",
+      "ticks": 6593803
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_10.zip",
+      "ticks": 5914197
+    },
+    {
+      "file": "Exness_XAUUSDm_2026_11.zip",
+      "ticks": 8400900
+    }
+  ],
+  "monthly": {
+    "personal": {
+      "2026-01": {
+        "trades": 57,
+        "wins": 37,
+        "win_rate": 0.6491228070175439,
+        "interval": [
+          0.519416545881409,
+          0.7599975392182597
+        ],
+        "net_r": 14.313500184986225,
+        "mean_r": 0.25111403833309165,
+        "max_drawdown_r": 5.257743685797783
+      },
+      "2026-02": {
+        "trades": 17,
+        "wins": 9,
+        "win_rate": 0.5294117647058824,
+        "interval": [
+          0.30962897311549487,
+          0.738351988039119
+        ],
+        "net_r": 0.7522173742559162,
+        "mean_r": 0.0442480808385833,
+        "max_drawdown_r": 3.9272233519840327
+      },
+      "2026-03": {
+        "trades": 24,
+        "wins": 17,
+        "win_rate": 0.7083333333333334,
+        "interval": [
+          0.508319363412903,
+          0.8508553966583573
+        ],
+        "net_r": 9.236649915706213,
+        "mean_r": 0.38486041315442554,
+        "max_drawdown_r": 2.0848294952588686
+      },
+      "2026-04": {
+        "trades": 12,
+        "wins": 6,
+        "win_rate": 0.5,
+        "interval": [
+          0.2537781703934222,
+          0.7462218296065778
+        ],
+        "net_r": 0.32222183386227266,
+        "mean_r": 0.02685181948852272,
+        "max_drawdown_r": 3.5009604787708293
+      },
+      "2026-05": {
+        "trades": 18,
+        "wins": 10,
+        "win_rate": 0.5555555555555556,
+        "interval": [
+          0.3371606942825164,
+          0.7544076889861088
+        ],
+        "net_r": 1.3058858685729011,
+        "mean_r": 0.07254921492071673,
+        "max_drawdown_r": 4.286952196648276
+      },
+      "2026-06": {
+        "trades": 23,
+        "wins": 12,
+        "win_rate": 0.5217391304347826,
+        "interval": [
+          0.3296242986421849,
+          0.7076313046005427
+        ],
+        "net_r": 0.5158687157438253,
+        "mean_r": 0.02242907459755762,
+        "max_drawdown_r": 4.244260275219505
+      },
+      "2026-07": {
+        "trades": 22,
+        "wins": 10,
+        "win_rate": 0.45454545454545453,
+        "interval": [
+          0.26920014432004846,
+          0.6534052671095845
+        ],
+        "net_r": -0.8583813389202775,
+        "mean_r": -0.03901733358728534,
+        "max_drawdown_r": 3.06
+      },
+      "2026-08": {
+        "trades": 21,
+        "wins": 7,
+        "win_rate": 0.3333333333333333,
+        "interval": [
+          0.17194536432683688,
+          0.5462692434278971
+        ],
+        "net_r": -7.017644355946764,
+        "mean_r": -0.3341735407593697,
+        "max_drawdown_r": 9.707096455557176
+      },
+      "2026-09": {
+        "trades": 19,
+        "wins": 8,
+        "win_rate": 0.42105263157894735,
+        "interval": [
+          0.2314162039203038,
+          0.6372444853483988
+        ],
+        "net_r": -4.125828051596962,
+        "mean_r": -0.21714884482089272,
+        "max_drawdown_r": 5.242542675362712
+      },
+      "2026-10": {
+        "trades": 19,
+        "wins": 11,
+        "win_rate": 0.5789473684210527,
+        "interval": [
+          0.36275551465160105,
+          0.7685837960796962
+        ],
+        "net_r": 3.2196755169850606,
+        "mean_r": 0.16945660615710845,
+        "max_drawdown_r": 2.1131964643400014
+      },
+      "2026-11": {
+        "trades": 18,
+        "wins": 9,
+        "win_rate": 0.5,
+        "interval": [
+          0.2903070395897999,
+          0.7096929604102
+        ],
+        "net_r": 0.9533370119761693,
+        "mean_r": 0.052963167332009405,
+        "max_drawdown_r": 4.431563770988048
+      }
+    },
+    "all_1r": {
+      "2026-01": {
+        "trades": 77,
+        "wins": 49,
+        "win_rate": 0.6363636363636364,
+        "interval": [
+          0.5248199544762014,
+          0.7349472940691019
+        ],
+        "net_r": 18.129365626586186,
+        "mean_r": 0.23544630683878162,
+        "max_drawdown_r": 6.612152097994306
+      },
+      "2026-02": {
+        "trades": 40,
+        "wins": 22,
+        "win_rate": 0.55,
+        "interval": [
+          0.39828829888440775,
+          0.6929492471905531
+        ],
+        "net_r": 3.149978774719974,
+        "mean_r": 0.07874946936799934,
+        "max_drawdown_r": 3.32311892687274
+      },
+      "2026-03": {
+        "trades": 56,
+        "wins": 31,
+        "win_rate": 0.5535714285714286,
+        "interval": [
+          0.42412986131783886,
+          0.676134837487006
+        ],
+        "net_r": 4.108532148776811,
+        "mean_r": 0.07336664551387162,
+        "max_drawdown_r": 6.2611098653382875
+      },
+      "2026-04": {
+        "trades": 23,
+        "wins": 10,
+        "win_rate": 0.43478260869565216,
+        "interval": [
+          0.25634368332198654,
+          0.6318895069498304
+        ],
+        "net_r": -2.923748926670388,
+        "mean_r": -0.12711951855088643,
+        "max_drawdown_r": 6.426485654408657
+      },
+      "2026-05": {
+        "trades": 36,
+        "wins": 14,
+        "win_rate": 0.3888888888888889,
+        "interval": [
+          0.24784655417822943,
+          0.5513582970325652
+        ],
+        "net_r": -9.376990101237402,
+        "mean_r": -0.2604719472565945,
+        "max_drawdown_r": 14.932054114552303
+      },
+      "2026-06": {
+        "trades": 69,
+        "wins": 39,
+        "win_rate": 0.5652173913043478,
+        "interval": [
+          0.4478819321166955,
+          0.6756738382123472
+        ],
+        "net_r": 7.352593364026957,
+        "mean_r": 0.1065593241163327,
+        "max_drawdown_r": 5.457553596399334
+      },
+      "2026-07": {
+        "trades": 60,
+        "wins": 26,
+        "win_rate": 0.43333333333333335,
+        "interval": [
+          0.31572200394400635,
+          0.5589678534530513
+        ],
+        "net_r": -10.669088779542921,
+        "mean_r": -0.17781814632571535,
+        "max_drawdown_r": 13.837032463945947
+      },
+      "2026-08": {
+        "trades": 52,
+        "wins": 24,
+        "win_rate": 0.46153846153846156,
+        "interval": [
+          0.3334025986239788,
+          0.5949662160231659
+        ],
+        "net_r": -5.385464169602406,
+        "mean_r": -0.1035666186462001,
+        "max_drawdown_r": 10.310516784377555
+      },
+      "2026-09": {
+        "trades": 53,
+        "wins": 25,
+        "win_rate": 0.4716981132075472,
+        "interval": [
+          0.343820276089814,
+          0.6034014769924354
+        ],
+        "net_r": -4.962394229540429,
+        "mean_r": -0.0936300798026496,
+        "max_drawdown_r": 11.22495417389146
+      },
+      "2026-10": {
+        "trades": 64,
+        "wins": 26,
+        "win_rate": 0.40625,
+        "interval": [
+          0.29456724435258885,
+          0.528550134954503
+        ],
+        "net_r": -12.513810566345267,
+        "mean_r": -0.1955282900991448,
+        "max_drawdown_r": 14.450372316034704
+      },
+      "2026-11": {
+        "trades": 68,
+        "wins": 39,
+        "win_rate": 0.5735294117647058,
+        "interval": [
+          0.455165693769645,
+          0.6840294243791712
+        ],
+        "net_r": 9.210543841775714,
+        "mean_r": 0.13544917414376048,
+        "max_drawdown_r": 4.519227933145434
+      }
+    },
+    "all_2r": {
+      "2026-01": {
+        "trades": 64,
+        "wins": 31,
+        "win_rate": 0.484375,
+        "interval": [
+          0.36633348565783896,
+          0.6041860775600096
+        ],
+        "net_r": 25.409065999825362,
+        "mean_r": 0.3970166562472713,
+        "max_drawdown_r": 6.210245824796522
+      },
+      "2026-02": {
+        "trades": 39,
+        "wins": 16,
+        "win_rate": 0.41025641025641024,
+        "interval": [
+          0.27079089435400483,
+          0.5658165152665509
+        ],
+        "net_r": 7.131601276114537,
+        "mean_r": 0.18286157118242402,
+        "max_drawdown_r": 5.261044504995393
+      },
+      "2026-03": {
+        "trades": 49,
+        "wins": 21,
+        "win_rate": 0.42857142857142855,
+        "interval": [
+          0.3002310889895705,
+          0.5672975248298444
+        ],
+        "net_r": 10.317080187259696,
+        "mean_r": 0.21055265688285094,
+        "max_drawdown_r": 8.401412061038616
+      },
+      "2026-04": {
+        "trades": 23,
+        "wins": 5,
+        "win_rate": 0.21739130434782608,
+        "interval": [
+          0.09663835601719065,
+          0.4190388018273492
+        ],
+        "net_r": -8.102620124812187,
+        "mean_r": -0.35228783151357335,
+        "max_drawdown_r": 9.941305139294633
+      },
+      "2026-05": {
+        "trades": 33,
+        "wins": 8,
+        "win_rate": 0.24242424242424243,
+        "interval": [
+          0.12831561346647294,
+          0.4102494868549029
+        ],
+        "net_r": -10.777967294226539,
+        "mean_r": -0.32660506952201634,
+        "max_drawdown_r": 18.954657914073138
+      },
+      "2026-06": {
+        "trades": 56,
+        "wins": 21,
+        "win_rate": 0.375,
+        "interval": [
+          0.26010029646692184,
+          0.505948739655107
+        ],
+        "net_r": 3.650235342700355,
+        "mean_r": 0.06518277397679205,
+        "max_drawdown_r": 8.189510317215559
+      },
+      "2026-07": {
+        "trades": 51,
+        "wins": 19,
+        "win_rate": 0.37254901960784315,
+        "interval": [
+          0.2532032972099011,
+          0.5097503729966575
+        ],
+        "net_r": -1.4535849753219732,
+        "mean_r": -0.028501666182783787,
+        "max_drawdown_r": 13.272802450697341
+      },
+      "2026-08": {
+        "trades": 46,
+        "wins": 16,
+        "win_rate": 0.34782608695652173,
+        "interval": [
+          0.22680806269918055,
+          0.49230207822727434
+        ],
+        "net_r": -4.6840614617612175,
+        "mean_r": -0.1018274230817656,
+        "max_drawdown_r": 6.615414197102891
+      },
+      "2026-09": {
+        "trades": 46,
+        "wins": 16,
+        "win_rate": 0.34782608695652173,
+        "interval": [
+          0.22680806269918055,
+          0.49230207822727434
+        ],
+        "net_r": -0.8020111272265802,
+        "mean_r": -0.017435024504925657,
+        "max_drawdown_r": 13.264954173891459
+      },
+      "2026-10": {
+        "trades": 60,
+        "wins": 19,
+        "win_rate": 0.31666666666666665,
+        "interval": [
+          0.21305705841174333,
+          0.4423400494301654
+        ],
+        "net_r": -5.465243479896463,
+        "mean_r": -0.09108739133160772,
+        "max_drawdown_r": 12.982934783209524
+      },
+      "2026-11": {
+        "trades": 61,
+        "wins": 28,
+        "win_rate": 0.45901639344262296,
+        "interval": [
+          0.3401273088828912,
+          0.5827617006418584
+        ],
+        "net_r": 17.751971264702515,
+        "mean_r": 0.2910159223721724,
+        "max_drawdown_r": 7.139999999999999
+      }
+    },
+    "aurum_qualified": {
+      "2026-01": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      },
+      "2026-02": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      },
+      "2026-03": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      },
+      "2026-04": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      },
+      "2026-05": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      },
+      "2026-06": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      },
+      "2026-07": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      },
+      "2026-08": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      },
+      "2026-09": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      },
+      "2026-10": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      },
+      "2026-11": {
+        "trades": 0,
+        "wins": 0,
+        "win_rate": null,
+        "interval": null,
+        "net_r": 0.0,
+        "mean_r": null,
+        "max_drawdown_r": 0.0
+      }
+    }
+  },
+  "version": "Aurum Personal v1",
+  "latest": [],
+  "profiles": [
+    {
+      "setup": "Breakout retest",
+      "direction": -1,
+      "utc_start": 0,
+      "observations": 10,
+      "probability": 0.569620253164557,
+      "mean_r": 0.10910031717909219
+    },
+    {
+      "setup": "Breakout retest",
+      "direction": -1,
+      "utc_start": 8,
+      "observations": 21,
+      "probability": 0.5215686274509803,
+      "mean_r": 0.01497656661424965
+    },
+    {
+      "setup": "Breakout retest",
+      "direction": -1,
+      "utc_start": 16,
+      "observations": 6,
+      "probability": 0.5530120481927712,
+      "mean_r": 0.07624011342478175
+    },
+    {
+      "setup": "Breakout retest",
+      "direction": 1,
+      "utc_start": 0,
+      "observations": 17,
+      "probability": 0.6341463414634146,
+      "mean_r": 0.22791907739410008
+    },
+    {
+      "setup": "Breakout retest",
+      "direction": 1,
+      "utc_start": 8,
+      "observations": 23,
+      "probability": 0.5493230174081238,
+      "mean_r": 0.05978539332996944
+    },
+    {
+      "setup": "Breakout retest",
+      "direction": 1,
+      "utc_start": 16,
+      "observations": 10,
+      "probability": 0.5491437081161579,
+      "mean_r": 0.08166458673507253
+    },
+    {
+      "setup": "Liquidity sweep",
+      "direction": -1,
+      "utc_start": 0,
+      "observations": 89,
+      "probability": 0.4884112937210282,
+      "mean_r": -0.05176215458745325
+    },
+    {
+      "setup": "Liquidity sweep",
+      "direction": -1,
+      "utc_start": 8,
+      "observations": 113,
+      "probability": 0.44970926636149944,
+      "mean_r": -0.12428476490534758
+    },
+    {
+      "setup": "Liquidity sweep",
+      "direction": -1,
+      "utc_start": 16,
+      "observations": 17,
+      "probability": 0.4904065040650407,
+      "mean_r": -0.10126172339006836
+    },
+    {
+      "setup": "Liquidity sweep",
+      "direction": 1,
+      "utc_start": 0,
+      "observations": 116,
+      "probability": 0.5073870573870574,
+      "mean_r": -0.033404995113346124
+    },
+    {
+      "setup": "Liquidity sweep",
+      "direction": 1,
+      "utc_start": 8,
+      "observations": 91,
+      "probability": 0.5537465309898243,
+      "mean_r": 0.06246803117210602
+    },
+    {
+      "setup": "Liquidity sweep",
+      "direction": 1,
+      "utc_start": 16,
+      "observations": 39,
+      "probability": 0.553775404242694,
+      "mean_r": 0.03661449496273486
+    },
+    {
+      "setup": "Range breakout",
+      "direction": -1,
+      "utc_start": 0,
+      "observations": 132,
+      "probability": 0.5180501410414884,
+      "mean_r": 0.02187238437060913
+    },
+    {
+      "setup": "Range breakout",
+      "direction": -1,
+      "utc_start": 8,
+      "observations": 175,
+      "probability": 0.5362845559389637,
+      "mean_r": 0.06316367298511028
+    },
+    {
+      "setup": "Range breakout",
+      "direction": -1,
+      "utc_start": 16,
+      "observations": 62,
+      "probability": 0.44150329391221527,
+      "mean_r": -0.12889743486517705
+    },
+    {
+      "setup": "Range breakout",
+      "direction": 1,
+      "utc_start": 0,
+      "observations": 252,
+      "probability": 0.5666687701142172,
+      "mean_r": 0.10204094424350699
+    },
+    {
+      "setup": "Range breakout",
+      "direction": 1,
+      "utc_start": 8,
+      "observations": 215,
+      "probability": 0.5263321691621425,
+      "mean_r": 0.010624009350888496
+    },
+    {
+      "setup": "Range breakout",
+      "direction": 1,
+      "utc_start": 16,
+      "observations": 103,
+      "probability": 0.5334222840283389,
+      "mean_r": 0.04215302865204326
+    }
+  ],
+  "resolved": 1491,
+  "first_test": 1767309300,
+  "results": {
+    "personal": {
+      "trades": 250,
+      "wins": 136,
+      "win_rate": 0.544,
+      "interval": [
+        0.48205927010382327,
+        0.6046089513382098
+      ],
+      "net_r": 18.617502675624625,
+      "mean_r": 0.0744700107024985,
+      "max_drawdown_r": 17.58098182528024
+    },
+    "all_1r": {
+      "trades": 598,
+      "wins": 305,
+      "win_rate": 0.5100334448160535,
+      "interval": [
+        0.4700303190001254,
+        0.5499084821728077
+      ],
+      "net_r": -3.880483017053102,
+      "mean_r": -0.0064891020352058565,
+      "max_drawdown_r": 42.74315615184635
+    },
+    "all_2r": {
+      "trades": 528,
+      "wins": 200,
+      "win_rate": 0.3787878787878788,
+      "interval": [
+        0.3384270104062981,
+        0.42089982675724835
+      ],
+      "net_r": 32.974465607357374,
+      "mean_r": 0.062451639407873814,
+      "max_drawdown_r": 39.12962965229853
+    },
+    "aurum_qualified": {
+      "trades": 0,
+      "wins": 0,
+      "win_rate": null,
+      "interval": null,
+      "net_r": 0.0,
+      "mean_r": null,
+      "max_drawdown_r": 0.0
+    }
+  }
+}

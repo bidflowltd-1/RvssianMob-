@@ -299,6 +299,20 @@ function renderMarketReports(reports) {
         add('p',`Analyzed M15 candle ended ${stamp(timing.analyzed_open+900)} · Windows minus quote time ${timing.quote_clock_difference.toFixed(1)}s`,details);
       }
     }
+    if(report.personal){
+      const personal=report.personal;
+      const details=add('details','');
+      add('summary','Aurum Personal · shadow strategy',details);
+      add('p',`Training used ${personal.resolved} resolved setups. Replay starts ${stamp(personal.first_test)}.`,details);
+      const labels={personal:'Selected 1R entries',all_1r:'All aligned 1R entries',all_2r:'All aligned 2R entries',aurum_qualified:'Qualified Aurum patterns (all setup types)'};
+      for(const [key,result] of Object.entries(personal.results)){
+        add('p',`${labels[key]} · ${result.trades} trades · ${pct(result.win_rate)} wins · ${num(result.net_r)}R net · ${num(result.max_drawdown_r)}R drawdown`,details);
+      }
+      if(!personal.latest.length)add('p','Latest closed candle has no aligned entry.',details);
+      for(const row of personal.latest){
+        add('p',`${row.setup} ${row.side} · ${row.qualifies?'qualifies for shadow tracking':'skipped'} · estimated win rate ${pct(row.probability)} · ${row.observations} prior group outcomes`,details);
+      }
+    }
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
     const context = add('div', '');
     context.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px';
