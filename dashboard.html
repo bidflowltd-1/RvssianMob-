@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="ambient">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -87,6 +87,39 @@
       .top{grid-template-columns:1fr 1fr;gap:10px!important}.top article{padding:14px}.eyebrow{font-size:9px;letter-spacing:1px}
       #account,#bar{font-size:11px}.page-head button{padding:8px 10px;font-size:12px;min-height:40px}
       .section-toolbar label{min-width:0;flex:1}#events{max-height:420px}
+    }
+    html[data-theme="ambient"] {
+      --bg:#101619;--paper:#192326;--line:#344448;--ink:#f4f4eb;--muted:#b2c1bf;--green:#a5e6cd;
+    }
+    [data-theme="ambient"] body {
+      background:radial-gradient(ellipse at 92% 0%,#283e3b 0,transparent 50%),var(--bg);
+      background-attachment:fixed;font:15px/1.6 Inter,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;
+    }
+    [data-theme="ambient"] article {background:linear-gradient(135deg,#202d30,var(--paper) 70%);border-radius:18px;padding:clamp(16px,2vw,32px)}
+    [data-theme="ambient"] .sidebar {background:#10191c}
+    [data-theme="ambient"] .brand {color:#edcf92;letter-spacing:.16em}
+    [data-theme="ambient"] nav a.active {background:#2d3837;color:#f3dca8;box-shadow:inset 0 -2px #dfc68c}
+    [data-theme="ambient"] h1 {font-size:clamp(28px,3.2vw,44px);letter-spacing:-.035em}
+    [data-theme="ambient"] h2 {font-size:clamp(20px,2vw,27px);margin-bottom:12px}
+    [data-theme="ambient"] h3 {font-size:19px;color:#efd9a8}
+    [data-theme="ambient"] p {max-width:76ch;text-wrap:pretty}
+    [data-theme="ambient"] small {line-height:1.5}
+    [data-theme="ambient"] .quote-grid>div {background:#131e21;padding:16px;border-top:2px solid #d8be87}
+    [data-theme="ambient"] .quote-grid>div+div {border-top-color:#97cfc6}
+    [data-theme="ambient"] .quote-prices {line-height:1.45;font-variant-numeric:tabular-nums}
+    [data-theme="ambient"] #marketReports {grid-template-columns:repeat(auto-fit,minmax(min(100%,365px),1fr))}
+    [data-theme="ambient"] #marketReports>section {border:1px solid var(--line);background:#152023;border-radius:14px;padding:clamp(12px,1.5vw,22px)}
+    [data-theme="ambient"] #marketReports h3 {margin:0 0 12px}
+    [data-theme="ambient"] #marketReports h4 {border-top:1px solid var(--line);padding-top:20px;margin-top:24px}
+    [data-theme="ambient"] #marketReports small {display:block;margin-block:6px}
+    [data-theme="ambient"] .event {padding:18px 14px;border-left:2px solid #658c81;margin:12px 0;background:#141e20}
+    [data-theme="ambient"] summary {padding-block:5px;color:#d5e7e0}
+    [data-theme="ambient"] #trainingResults>div {font-size:14px}
+    @media(max-width:760px){
+      [data-theme="ambient"] main {padding-inline:12px}
+      [data-theme="ambient"] .quote-grid>div {padding:10px}
+      [data-theme="ambient"] .top {grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
+      [data-theme="ambient"] nav a {min-height:44px}
     }
   </style>
 </head>

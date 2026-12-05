@@ -22,7 +22,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.17.0'
+VERSION='0.18.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -412,9 +412,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(202,training_status)
                 return
             if self.path=='/api/settings':
-                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots'}:raise ValueError('Unknown setting.')
+                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance'}:raise ValueError('Unknown setting.')
                 with lock:
                     changes={}
+                    if 'appearance' in body:
+                        if body['appearance'] not in ('ambient','classic'):raise ValueError('Choose Ambient or Classic.')
+                        changes['appearance']=body['appearance']
                     if body.get('armed') and training_status['status'] in ('queued','running'):
                         raise ValueError('Training is in progress. Review its results before starting the bot.')
                     if body.get('armed') and (update_lock.locked() or restart_required):

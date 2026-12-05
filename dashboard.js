@@ -571,6 +571,7 @@ async function refresh(){
   if(!liveRequest&&!liveTimer)pollLive();
   try { sessionStorage.setItem(sessionKey,token); } catch {}
   const r=data.runtime,s=data.settings,m=r.model||{};
+  if(!$('appearanceChoice').disabled)applyAppearance(s.appearance);
   expectedAccount=r.account?{account:r.account.account,server:r.account.server}:null;
   setText('connection',r.connection);
   $('connection').dataset.connected=String(r.connection==='connected');
@@ -743,13 +744,31 @@ async function runCodeUpdate(pull){
 }
 $('check').onclick=()=>runCodeUpdate(false);
 $('update').onclick=()=>runCodeUpdate(true);
+const appearancePanel=document.createElement('article');
+appearancePanel.innerHTML='<h2>Appearance</h2><label>Dashboard design<select id="appearanceChoice"><option value="ambient">Ambient</option><option value="classic">Classic</option></select></label><small>Saved for this bot on desktop and mobile.</small>';
+function applyAppearance(value){
+  const theme=value==='classic'?'classic':'ambient';
+  document.documentElement.dataset.theme=theme;
+  $('appearanceChoice').value=theme;
+}
+appearancePanel.querySelector('select').onchange=async event=>{
+  const select=event.currentTarget;
+  select.disabled=true;
+  try {
+    const result=await api('settings',{appearance:select.value});
+    applyAppearance(result.settings.appearance);
+  } catch(err){
+    applyAppearance(document.documentElement.dataset.theme);
+    notice(err.message);
+  } finally {select.disabled=false;}
+};
 const appViews=[
   {key:'trading',title:'Bot control',description:'Status, execution controls and decision log',
     elements:[$('trading'),$('tradeControlCard'),$('decisions')]},
   {key:'accountTrades',title:'Account trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
   {key:'analyzer',title:'Market signals',description:'H4 context · H1 structure · M15 entry',elements:[$('analyzer')]},
   {key:'learning',title:'Model training',description:'Historical tests, pattern matching and training reports',elements:[$('learning')]},
-  {key:'settings',title:'Bot settings',description:'Risk limits, strategy versions and code updates',elements:[$('riskPanel'),$('strategies'),$('updates')]},
+  {key:'settings',title:'Bot settings',description:'Appearance, risk limits, strategy versions and code updates',elements:[appearancePanel,$('riskPanel'),$('strategies'),$('updates')]},
 ];
 for(const view of appViews){
   const section=document.createElement('section');
