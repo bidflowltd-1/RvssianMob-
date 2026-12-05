@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import exp, isfinite, sqrt
 from typing import Sequence
+from strategies import DEFAULT_RULES
 
 @dataclass(frozen=True)
 class Bar:
@@ -121,17 +122,19 @@ def inspect(bars: Sequence[Bar]) -> tuple[list[Reading], dict]:
            'bias':bias,'high':active_high[0] if active_high else None,'low':active_low[0] if active_low else None}
     return readings,final
 
-def trade_candidate(reading: Reading | None, bars: Sequence[Bar]) -> tuple[bool,str]:
+def trade_candidate(reading: Reading | None, bars: Sequence[Bar], rules=None) -> tuple[bool,str]:
+    rules = rules or DEFAULT_RULES
     if reading is None or not bars or reading.time!=bars[-1].time:
         return False,'No new closed-bar structure event.'
-    if reading.event not in ('BOS','CHoCH'):
-        return False,'Waiting for a close beyond confirmed structure.'
+    allowed = ('BOS',) if rules['event_mode'] == 'BOS only' else ('BOS', 'CHoCH')
+    if reading.event not in allowed:
+        return False,'Waiting for an event allowed by the active strategy.'
     if reading.sample_count<150 or reading.probability is None:
         return False,'Training history is too short.'
     if reading.brier is None or reading.baseline_brier is None or reading.brier>=reading.baseline_brier:
         return False,'Model has not beaten the rolling baseline.'
-    if reading.direction==1 and reading.probability<0.58:
-        return False,'Bullish probability is below 58%.'
-    if reading.direction==-1 and reading.probability>0.42:
-        return False,'Bearish probability is below 58%.'
+    if reading.direction==1 and reading.probability<rules['min_confidence']:
+        return False,'Bullish probability is below the strategy threshold.'
+    if reading.direction==-1 and reading.probability>1-rules['min_confidence']:
+        return False,'Bearish probability is below the strategy threshold.'
     return True,'Confirmed structure and trained model agree.'

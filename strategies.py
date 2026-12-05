@@ -1,0 +1,84 @@
+"""Immutable strategy revisions and a persisted activation history."""
+from __future__ import annotations
+import json
+import os
+import time
+from pathlib import Path
+
+DEFAULT_RULES = {
+    'event_mode': 'BOS and CHoCH',
+    'min_confidence': 0.58,
+    'stop_atr': 2.0,
+    'target_r': 1.5,
+    'max_spread_atr': 0.10,
+}
+
+class StrategyBook:
+    def __init__(self, path: Path):
+        self.path = path
+        if path.exists():
+            data = json.loads(path.read_text(encoding='utf8'))
+            self.revisions = data['revisions']
+            self.history = data.get('history', [data['active_id']])
+            self.active_id = data['active_id']
+            ids = {revision['id'] for revision in self.revisions}
+            if not ids or self.active_id not in ids or not self.history or self.history[-1] != self.active_id:
+                raise ValueError('Saved strategy history is invalid.')
+        else:
+            self.revisions = [dict(id=1, name='Gold structure', created_at=int(time.time()), rules=DEFAULT_RULES.copy())]
+            self.active_id = 1
+            self.history = [1]
+            self._write(self.revisions, self.history)
+
+    def _write(self, revisions, history):
+        temporary = self.path.with_suffix('.tmp')
+        temporary.write_text(json.dumps({'active_id': history[-1], 'history': history,
+                                         'revisions': revisions}, indent=2), encoding='utf8')
+        os.replace(temporary, self.path)
+
+    def active(self):
+        return next(r for r in self.revisions if r['id'] == self.active_id)
+
+    def snapshot(self):
+        return {'active_id': self.active_id, 'revisions': self.revisions,
+                'can_rollback': len(self.history) > 1}
+
+    def create(self, name, rules):
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
+            raise ValueError('Give the strategy a name of 1 to 60 characters.')
+        if not isinstance(rules, dict) or set(rules) != set(DEFAULT_RULES):
+            raise ValueError('Supply every supported strategy rule.')
+        if rules['event_mode'] not in ('BOS and CHoCH', 'BOS only'):
+            raise ValueError('Choose a supported structure event mode.')
+        for key, minimum, maximum in (('min_confidence', .55, .8), ('stop_atr', 1, 4),
+                                       ('target_r', .5, 5), ('max_spread_atr', .02, .3)):
+            value = rules[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not minimum <= value <= maximum:
+                raise ValueError(f'{key} must be between {minimum} and {maximum}.')
+        revision = dict(id=max(r['id'] for r in self.revisions) + 1, name=name.strip(),
+                        created_at=int(time.time()), rules=dict(rules))
+        revisions = self.revisions + [revision]
+        history = self.history + [revision['id']]
+        self._write(revisions, history)
+        self.revisions, self.history, self.active_id = revisions, history, revision['id']
+        return revision
+
+    def activate(self, revision_id):
+        if isinstance(revision_id, bool) or not isinstance(revision_id, int):
+            raise ValueError('Choose a saved strategy revision.')
+        revision = next((r for r in self.revisions if r['id'] == revision_id), None)
+        if revision is None:
+            raise ValueError('Strategy revision was not found.')
+        if revision_id != self.active_id:
+            history = self.history + [revision_id]
+            self._write(self.revisions, history)
+            self.history, self.active_id = history, revision_id
+        return revision
+
+    def rollback(self):
+        if len(self.history) < 2:
+            raise ValueError('No previous strategy activation is available.')
+        history = self.history[:-1]
+        self._write(self.revisions, history)
+        self.history, self.active_id = history, history[-1]
+        return self.active()

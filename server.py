@@ -12,13 +12,15 @@ from pathlib import Path
 from urllib.parse import urlparse
 from core import inspect,trade_candidate
 from broker import MT5Broker
+from strategies import StrategyBook
 
-VERSION='0.1.2'
+VERSION='0.2.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
 STATE_FILE=DATA/'state.json'
 LOG_FILE=DATA/'events.jsonl'
+strategy_book=StrategyBook(DATA/'strategies.json')
 DEFAULT={'armed':False,'live':False,'risk_percent':0.25,'daily_limit':1.0,
          'max_lots':1.0,'magic':526041,'last_bar':None,'last_account':None}
 lock=threading.RLock()
@@ -47,6 +49,8 @@ def worker(symbol):
         try:
             if broker is None:broker=MT5Broker(symbol)
             status=broker.status()
+            if not status['connected']:
+                raise RuntimeError('MT5 terminal is disconnected.')
             bars=broker.bars()
             readings,model=inspect(bars)
             latest=readings[-1] if readings else None
@@ -55,6 +59,11 @@ def worker(symbol):
                                 bars=len(bars),last_close=bars[-1].close if bars else None,
                                 last_bar=bars[-1].time if bars else None,model=model,
                                 reading=vars(latest) if latest else None)
+                if state['live'] and not status['trade_allowed']:
+                    state['armed']=False
+                    state['live']=False
+                    write_state()
+                    log('blocked','MT5 live trading permission was removed. Bot disarmed.')
                 account_id=f"{status['server']}:{status['account']}:{status['symbol']}"
                 if state['last_account']!=account_id:
                     state['armed']=False
@@ -67,14 +76,16 @@ def worker(symbol):
                     # Commit the evaluated bar before any broker action to avoid duplicate orders after a crash.
                     state['last_bar']=bars[-1].time
                     write_state()
-                    allowed,reason=trade_candidate(latest,bars)
+                    strategy=strategy_book.active()
+                    allowed,reason=trade_candidate(latest,bars,strategy['rules'])
                     if state['armed'] and allowed:
                         try:
                             result=broker.execute(latest.direction,latest.atr,state['risk_percent'],
-                               state['daily_limit'],state['max_lots'],state['magic'],dry_run=not state['live'])
-                            log('order',result)
+                               state['daily_limit'],state['max_lots'],state['magic'],dry_run=not state['live'],
+                               rules=strategy['rules'])
+                            log('order',{'strategy_id':strategy['id'],**result})
                         except Exception as exc:log('blocked',str(exc))
-                    else:log('decision',reason if state['armed'] else 'Bot disarmed.')
+                    else:log('decision',{'strategy_id':strategy['id'], 'reason':reason if state['armed'] else 'Bot disarmed.'})
         except Exception as exc:
             with lock:
                 if state['armed'] or state['live']:
@@ -117,6 +128,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         with lock:
             if path=='/api/status':self.reply(200,{'runtime':snapshot,'settings':state});return
+            if path=='/api/strategies':
+                self.reply(200,strategy_book.snapshot());return
             if path=='/api/events':
                 if LOG_FILE.exists():
                     lines=LOG_FILE.read_text(encoding='utf8').splitlines()[-100:]
@@ -150,12 +163,41 @@ class Handler(BaseHTTPRequestHandler):
                             if not isinstance(body[key],bool):raise ValueError('Expected true or false.')
                             if body[key] and key in ('armed','live'):
                                 account=snapshot.get('account') or {}
-                                if snapshot['connection']!='connected' or not account.get('trade_allowed') or not snapshot.get('bars'):
-                                    raise ValueError('Connect a trade-enabled MT5 account and load gold history before starting the bot.')
+                                if snapshot['connection']!='connected' or not account.get('connected') or not snapshot.get('bars'):
+                                    raise ValueError('Connect an MT5 account and load gold history before starting paper mode.')
+                                if (key=='live' or changes.get('live',state['live'])) and not account.get('trade_allowed'):
+                                    raise ValueError('Enable Algo Trading in MT5 and use a trade-enabled account before allowing live orders.')
                             changes[key]=body[key]
                     state.update(changes)
                     write_state();log('settings',{k:state[k] for k in body})
                     self.reply(200,{'settings':state})
+                return
+            if self.path=='/api/strategies':
+                with lock:
+                    state['armed']=False
+                    state['live']=False
+                    write_state()
+                    revision=strategy_book.create(body.get('name'),body.get('rules'))
+                    log('strategy',{'action':'created and activated','id':revision['id'],'name':revision['name']})
+                    self.reply(200,strategy_book.snapshot())
+                return
+            if self.path=='/api/strategies/rollback':
+                with lock:
+                    state['armed']=False
+                    state['live']=False
+                    write_state()
+                    revision=strategy_book.rollback()
+                    log('strategy',{'action':'rolled back','id':revision['id'],'name':revision['name']})
+                    self.reply(200,strategy_book.snapshot())
+                return
+            if self.path=='/api/strategies/activate':
+                with lock:
+                    state['armed']=False
+                    state['live']=False
+                    write_state()
+                    revision=strategy_book.activate(body.get('id'))
+                    log('strategy',{'action':'activated','id':revision['id'],'name':revision['name']})
+                    self.reply(200,strategy_book.snapshot())
                 return
             if self.path=='/api/updates':
                 with lock:

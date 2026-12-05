@@ -9,9 +9,85 @@ async function api(path,body){
 const stamp=t=>t?new Date(t*1000).toLocaleString():'—';
 function notice(text){$('notice').textContent=text}
 function setText(id,text){$(id).textContent=text}
+const strategyFields = [
+  ['min_confidence', 'Minimum confidence (%)', 55, 80, 100],
+  ['stop_atr', 'Stop distance (× ATR)', 1, 4, 1],
+  ['target_r', 'Profit target (× initial risk)', .5, 5, 1],
+  ['max_spread_atr', 'Maximum spread (% of ATR)', 2, 30, 100],
+];
+const strategyPanel = document.createElement('article');
+strategyPanel.innerHTML = `
+  <h2>Strategy</h2>
+  <p id="activeStrategy"></p>
+  <button id="rollbackStrategy" disabled>Restore previous strategy</button>
+  <p id="strategyNotice" role="status"></p>
+  <details><summary>Try a new version</summary>
+    <form id="strategyForm">
+      <label>Version name<input name="name" required maxlength="60"></label>
+      <label>Entry events<select name="event_mode"><option>BOS and CHoCH</option><option>BOS only</option></select></label>
+      ${strategyFields.map(([key,label,min,max]) => `<label>${label}<input name="${key}" type="number" min="${min}" max="${max}" step="any" required></label>`).join('')}
+      <button class="primary">Save and select version</button>
+    </form>
+  </details>
+  <details><summary>Saved versions</summary><div id="strategyHistory"></div></details>
+  <p>Switching versions disarms the bot and selects paper mode.</p>`;
+$('events').parentElement.before(strategyPanel);
+let renderedStrategy = '';
+let strategyBusy = false;
+function renderStrategies(data) {
+  const signature = JSON.stringify(data);
+  if (signature === renderedStrategy) return;
+  renderedStrategy = signature;
+  const active = data.revisions.find(version => version.id === data.active_id);
+  const describe = version => {
+    const r = version.rules;
+    return `${version.name} · v${version.id} · ${r.event_mode} · ${(r.min_confidence*100).toFixed(2)}% confidence · stop ${r.stop_atr}× ATR · target ${r.target_r}× risk · max spread ${(r.max_spread_atr*100).toFixed(2)}% ATR`;
+  };
+  setText('activeStrategy', 'Active: ' + describe(active));
+  $('rollbackStrategy').disabled = !data.can_rollback;
+  const form = $('strategyForm').elements;
+  form.namedItem('name').value = active.name;
+  form.namedItem('event_mode').value = active.rules.event_mode;
+  for (const [key,,, ,scale] of strategyFields)
+    form.namedItem(key).value = Number((active.rules[key]*scale).toFixed(10));
+  $('strategyHistory').replaceChildren(...data.revisions.slice().reverse().map(version => {
+    const row = document.createElement('div');
+    row.className = 'event';
+    const description = document.createElement('p');
+    description.textContent = describe(version) + ' · ' + stamp(version.created_at);
+    const button = document.createElement('button');
+    button.textContent = version.id === data.active_id ? 'Active' : 'Restore v' + version.id;
+    button.disabled = version.id === data.active_id;
+    button.onclick = () => changeStrategy('strategies/activate', {id: version.id});
+    row.append(description, button);
+    return row;
+  }));
+}
+async function changeStrategy(path, body) {
+  if (strategyBusy) return;
+  strategyBusy = true;
+  try {
+    renderStrategies(await api(path, body));
+    setText('strategyNotice', 'Strategy selected. Bot disarmed.');
+    await refresh();
+  } catch (err) {
+    setText('strategyNotice', err.message);
+  } finally {
+    strategyBusy = false;
+  }
+}
+$('rollbackStrategy').onclick = () => changeStrategy('strategies/rollback', {});
+$('strategyForm').onsubmit = event => {
+  event.preventDefault();
+  const fields = new FormData(event.currentTarget);
+  const rules = {event_mode: fields.get('event_mode')};
+  for (const [key,,,,scale] of strategyFields) rules[key] = Number(fields.get(key))/scale;
+  changeStrategy('strategies', {name: fields.get('name'), rules});
+};
 async function refresh(){
  try{
-  const [data,events]=await Promise.all([api('status'),api('events')]);
+  const [data,events,strategies]=await Promise.all([api('status'),api('events'),api('strategies')]);
+  renderStrategies(strategies);
   $('login').hidden=true;$('workspace').hidden=false;
   const r=data.runtime,s=data.settings,m=r.model||{};
   setText('connection',r.connection);
@@ -20,9 +96,15 @@ async function refresh(){
   setText('bar',r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · gold '+r.last_close:'Waiting for closed candles');
   setText('lastDecision',r.reading?r.reading.event+' '+(r.reading.direction>0?'bullish':'bearish')+' · model '+(r.reading.probability===null?'warming up':(r.reading.probability*100).toFixed(1)+'% probability of higher close'):'Waiting for a confirmed structure event');
   $('live').checked=s.live;
-  const ready=r.connection==='connected' && r.account?.trade_allowed && r.bars>0;
-  $('arm').disabled=!ready;
-  $('live').disabled=!ready;
+  const ready=r.connection==='connected' && r.account?.connected && r.bars>0;
+  const liveReady=ready && r.account.trade_allowed;
+  $('arm').disabled=!ready || (s.live && !liveReady);
+  $('arm').textContent=s.live?'Start live bot':'Start paper mode';
+  $('live').disabled=!liveReady;
+  setText('tradeStatus',!ready?'Connect to MT5 and load gold history to start paper mode.'
+    :liveReady?'Paper and live controls are available.'
+    :!r.account.account_trade_allowed?'MT5 account does not permit orders. Paper mode is available.'
+    :'Enable Algo Trading in MT5 to make live controls available. Paper mode is available.');
   if(document.activeElement!==$('risk'))$('risk').value=s.risk_percent;
   if(document.activeElement!==$('daily'))$('daily').value=s.daily_limit;
   if(document.activeElement!==$('lots'))$('lots').value=s.max_lots;

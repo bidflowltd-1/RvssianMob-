@@ -43,6 +43,7 @@ class MT5Broker:
         return dict(account=int(account.login),server=account.server,currency=account.currency,
                     equity=float(account.equity),balance=float(account.balance),
                     connected=bool(terminal.connected),trade_allowed=bool(terminal.trade_allowed and account.trade_allowed),
+                    terminal_trade_allowed=bool(terminal.trade_allowed),account_trade_allowed=bool(account.trade_allowed),
                     symbol=self.symbol,digits=symbol.digits)
     def day_net(self):
         m=self.mt5
@@ -56,12 +57,14 @@ class MT5Broker:
         positions=m.positions_get(symbol=self.symbol);orders=m.orders_get(symbol=self.symbol)
         if positions is None or orders is None:raise RuntimeError('Cannot read current gold exposure.')
         return bool(positions or orders)
-    def execute(self,direction,atr,risk_percent,daily_limit,max_lots,magic,dry_run=True):
+    def execute(self,direction,atr,risk_percent,daily_limit,max_lots,magic,dry_run=True,rules=None):
+        from strategies import DEFAULT_RULES
+        rules = rules or DEFAULT_RULES
         m=self.mt5;status=self.status();symbol=m.symbol_info(self.symbol);tick=m.symbol_info_tick(self.symbol)
-        if not tick or not status['connected'] or not status['trade_allowed']:
+        if not tick or not status['connected'] or (not dry_run and not status['trade_allowed']):
             raise RuntimeError('Terminal, account or gold quote is not ready for trading.')
         if self.occupied():raise RuntimeError('Gold already has an open position or pending order.')
-        if tick.ask-tick.bid>atr*.10:raise RuntimeError('Current spread exceeds 10% of ATR.')
+        if tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds 10% of ATR.')
         net=self.day_net();start_balance=status['balance']-net
         remaining=start_balance*daily_limit/100+net
         cash=min(status['equity']*risk_percent/100,remaining)
@@ -72,8 +75,8 @@ class MT5Broker:
         if not step_price or not symbol.volume_step:raise RuntimeError('Broker contract increments are unavailable.')
         from math import floor,ceil
         round_price=lambda value,up:round((ceil if up else floor)(value/step_price)*step_price,symbol.digits)
-        stop=round_price(entry-direction*2*atr,not buy)
-        target=round_price(entry+direction*1.5*abs(entry-stop),buy)
+        stop=round_price(entry-direction*rules['stop_atr']*atr,not buy)
+        target=round_price(entry+direction*rules['target_r']*abs(entry-stop),buy)
         market_exit=float(tick.bid if buy else tick.ask)
         if direction*(market_exit-stop)<symbol.trade_stops_level*symbol.point or direction*(target-market_exit)<symbol.trade_stops_level*symbol.point:
             raise RuntimeError('Stop or target violates broker minimum distance.')
@@ -89,10 +92,10 @@ class MT5Broker:
         elif symbol.filling_mode & m.SYMBOL_FILLING_IOC:request['type_filling']=m.ORDER_FILLING_IOC
         elif symbol.trade_exemode!=m.SYMBOL_TRADE_EXECUTION_MARKET:request['type_filling']=m.ORDER_FILLING_RETURN
         else:raise RuntimeError('No supported broker order fill policy.')
+        if dry_run:return dict(mode='paper',request=request,risk_budget=cash)
         check=m.order_check(request)
         if check is None or check.retcode not in (0,m.TRADE_RETCODE_DONE):
             raise RuntimeError(f'Broker order check failed: {check}')
-        if dry_run:return dict(mode='paper',request=request,risk_budget=cash)
         result=m.order_send(request)
         if result is None or result.retcode not in (m.TRADE_RETCODE_DONE,m.TRADE_RETCODE_DONE_PARTIAL,m.TRADE_RETCODE_PLACED):
             raise RuntimeError(f'Broker rejected order: {result}')
