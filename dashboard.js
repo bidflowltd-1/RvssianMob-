@@ -20,6 +20,9 @@ async function refresh(){
   setText('bar',r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · gold '+r.last_close:'Waiting for closed candles');
   setText('lastDecision',r.reading?r.reading.event+' '+(r.reading.direction>0?'bullish':'bearish')+' · model '+(r.reading.probability===null?'warming up':(r.reading.probability*100).toFixed(1)+'% probability of higher close'):'Waiting for a confirmed structure event');
   $('live').checked=s.live;
+  const ready=r.connection==='connected' && r.account?.trade_allowed && r.bars>0;
+  $('arm').disabled=!ready;
+  $('live').disabled=!ready;
   if(document.activeElement!==$('risk'))$('risk').value=s.risk_percent;
   if(document.activeElement!==$('daily'))$('daily').value=s.daily_limit;
   if(document.activeElement!==$('lots'))$('lots').value=s.max_lots;
