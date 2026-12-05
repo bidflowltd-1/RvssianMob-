@@ -4,13 +4,13 @@ A Windows MT5 gold trading bot controlled through a phone browser. The Windows M
 
 ## First run
 
-1. Install a 64-bit Python 3 release supported by the MetaTrader5 package (Python 3.12 is a good choice), Windows MT5 and sign in to your account. Open your broker's gold symbol in Market Watch. Use a demo account while checking behavior.
+1. Install 64-bit Python 3.12 (the MetaTrader5 package currently publishes Windows wheels for Python 3.10 through 3.14), Windows MT5 and sign in to your account. Open your broker's gold symbol in Market Watch. Use a demo account while checking behavior.
 2. Extract all project files to a folder on the Windows PC. Double-click **start-windows.bat**. The script creates a virtual environment, installs the MT5 Python package, generates a random admin token at `private/admin_token.txt`, and opens the dashboard.
 3. Enter the admin token in the dashboard. The bot starts disarmed and in paper mode on every restart. Review the broker account shown there. If your symbol has a suffix, start the batch file from Command Prompt with `start-windows.bat --symbol XAUUSD.a` using your exact broker symbol.
 4. To view the admin dashboard from Android, install Tailscale on the Windows PC and Android phone, join both devices to your private tailnet, and start the bot with `start-windows.bat --host WINDOWS_TAILSCALE_IP`. Open `http://WINDOWS_TAILSCALE_IP:8765` on Android. Allow this private connection in Windows Firewall if prompted. Keep the admin token private. The dashboard uses HTTP inside your private Tailscale connection.
 5. When the model has sufficient history, arm the bot in paper mode. The log shows eligible orders. Live orders additionally require the **Allow live MT5 orders** switch. Those orders use the signed-in account, so check the account shown before enabling live mode.
 
-If setup says no Python runtime matches 3.11, run `py -0p` in Command Prompt to see the Python versions Windows detects. Update to the latest `start-windows.bat` from this repository. It now uses your installed Python 3 runtime. If package installation still fails, read the pip error and install a supported 64-bit Python release. Delete an incomplete `.venv` folder before retrying only if the new script reports it cannot create a virtual environment.
+If setup says no Python runtime matches 3.11, run `py -0p` in Command Prompt to see the Python versions Windows detects. Update to the latest `start-windows.bat` from this repository. It now uses your installed Python 3 runtime. The launcher prints the version and 32-bit or 64-bit status of the project's `.venv` before installing packages. If it reports an unsupported version or 32-bit Python, install 64-bit Python 3.12, delete only the `.venv` folder in this project, and rerun the launcher. If it reports a supported 64-bit Python but pip still finds no matching distribution, check access to the official Python package index.
 
 The bot does not trade retroactively when first started. It waits for a new completed H1 candle. It trades at most once for that candle. When the MT5 account changes, it disarms automatically. The bot starts disarmed after each restart.
 
