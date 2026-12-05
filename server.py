@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from core import inspect,trade_candidate
 from broker import MT5Broker
 
-VERSION='0.1.1'
+VERSION='0.1.2'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -183,7 +183,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--host',default='127.0.0.1',help='Bind to your private network address for phone access.')
     parser.add_argument('--port',type=int,default=8765)
-    parser.add_argument('--symbol',default='XAUUSD',help='Exact broker gold symbol.')
+    parser.add_argument('--symbol',default='XAUUSDm',help='Exact broker gold symbol.')
     args=parser.parse_args()
     if len(TOKEN)<24:raise SystemExit('Set AURUM_ADMIN_TOKEN to a unique value of at least 24 characters.')
     threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
