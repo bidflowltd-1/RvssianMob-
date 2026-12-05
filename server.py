@@ -1,0 +1,184 @@
+"""Local MT5 worker and mobile admin dashboard. Run on the same Windows PC as MT5."""
+from __future__ import annotations
+import argparse
+import hmac
+import json
+import os
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+from core import inspect,trade_candidate
+from broker import MT5Broker
+
+VERSION='0.1.0'
+ROOT=Path(__file__).resolve().parent
+DATA=ROOT/'private'
+DATA.mkdir(exist_ok=True)
+STATE_FILE=DATA/'state.json'
+LOG_FILE=DATA/'events.jsonl'
+DEFAULT={'armed':False,'live':False,'risk_percent':0.25,'daily_limit':1.0,
+         'max_lots':1.0,'magic':526041,'last_bar':None,'last_account':None}
+lock=threading.RLock()
+state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
+state['armed']=False
+state['live']=False
+snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{},'reading':None,'last_action':None}
+broker=None
+TOKEN=os.environ.get('AURUM_ADMIN_TOKEN','')
+if not TOKEN and (DATA/'admin_token.txt').exists():
+    TOKEN=(DATA/'admin_token.txt').read_text().strip()
+
+def write_state():
+    temp=STATE_FILE.with_suffix('.tmp')
+    temp.write_text(json.dumps(state,indent=2))
+    os.replace(temp,STATE_FILE)
+
+def log(kind,detail):
+    record={'time':int(time.time()),'kind':kind,'detail':detail}
+    with LOG_FILE.open('a',encoding='utf8') as f:f.write(json.dumps(record,default=str)+'\n')
+    snapshot['last_action']=record
+
+def worker(symbol):
+    global broker
+    while True:
+        try:
+            if broker is None:broker=MT5Broker(symbol)
+            status=broker.status()
+            bars=broker.bars()
+            readings,model=inspect(bars)
+            latest=readings[-1] if readings else None
+            with lock:
+                snapshot.update(connection='connected',last_error=None,account=status,
+                                bars=len(bars),last_close=bars[-1].close if bars else None,
+                                last_bar=bars[-1].time if bars else None,model=model,
+                                reading=vars(latest) if latest else None)
+                account_id=f"{status['server']}:{status['account']}:{symbol}"
+                if state['last_account']!=account_id:
+                    state['armed']=False
+                    state['last_account']=account_id
+                    state['last_bar']=bars[-1].time if bars else None
+                    write_state()
+                    log('account','Account detected or changed. Bot disarmed.')
+                elif bars and state['last_bar']!=bars[-1].time:
+                    # Commit the evaluated bar before any broker action to avoid duplicate orders after a crash.
+                    state['last_bar']=bars[-1].time
+                    write_state()
+                    allowed,reason=trade_candidate(latest,bars)
+                    if state['armed'] and allowed:
+                        try:
+                            result=broker.execute(latest.direction,latest.atr,state['risk_percent'],
+                               state['daily_limit'],state['max_lots'],state['magic'],dry_run=not state['live'])
+                            log('order',result)
+                        except Exception as exc:log('blocked',str(exc))
+                    else:log('decision',reason if state['armed'] else 'Bot disarmed.')
+        except Exception as exc:
+            with lock:snapshot.update(connection='error',last_error=str(exc))
+            if broker is not None:
+                try:broker.close()
+                except Exception:pass
+                broker=None
+        time.sleep(15)
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self,status,payload):
+        body=json.dumps(payload,default=str).encode()
+        self.send_response(status);self.send_header('Content-Type','application/json; charset=utf-8')
+        self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)))
+        self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(body)
+    def authorized(self):
+        return TOKEN and hmac.compare_digest(self.headers.get('X-Admin-Token',''),TOKEN)
+    def json_body(self):
+        length=int(self.headers.get('Content-Length','0'))
+        if length>16384:raise ValueError('Request too large.')
+        return json.loads(self.rfile.read(length))
+    def do_GET(self):
+        path=urlparse(self.path).path
+        if path=='/dashboard.js':
+            body=(ROOT/'dashboard.js').read_bytes()
+            self.send_response(200);self.send_header('Content-Type','text/javascript; charset=utf-8')
+            self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)))
+            self.end_headers();self.wfile.write(body);return
+        if path=='/':
+            body=(ROOT/'dashboard.html').read_bytes()
+            self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8')
+            self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)))
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
+            self.end_headers();self.wfile.write(body);return
+        if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
+        with lock:
+            if path=='/api/status':self.reply(200,{'runtime':snapshot,'settings':state});return
+            if path=='/api/events':
+                if LOG_FILE.exists():
+                    lines=LOG_FILE.read_text(encoding='utf8').splitlines()[-100:]
+                    self.reply(200,[json.loads(line) for line in reversed(lines)])
+                else:self.reply(200,[])
+                return
+            if path=='/api/updates':
+                try:
+                    remote=subprocess.run(['git','remote','get-url','origin'],cwd=ROOT,capture_output=True,text=True,timeout=5)
+                    self.reply(200,{'version':VERSION,'configured':remote.returncode==0})
+                except (FileNotFoundError,subprocess.TimeoutExpired):
+                    self.reply(200,{'version':VERSION,'configured':False})
+                return
+        self.reply(404,{'error':'Unknown route.'})
+    def do_POST(self):
+        if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
+        try:
+            body=self.json_body()
+            if self.path=='/api/settings':
+                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots'}:raise ValueError('Unknown setting.')
+                with lock:
+                    changes={}
+                    for key in ('risk_percent','daily_limit','max_lots'):
+                        if key in body:
+                            value=float(body[key])
+                            limit=1 if key!='max_lots' else 100
+                            if not 0<value<=limit:raise ValueError(key+' must be greater than zero and at most '+str(limit)+'.')
+                            changes[key]=value
+                    for key in ('armed','live'):
+                        if key in body:
+                            if not isinstance(body[key],bool):raise ValueError('Expected true or false.')
+                            if key=='live' and body[key] and not snapshot.get('account',{}).get('trade_allowed'):
+                                raise ValueError('MT5 terminal is not ready to trade.')
+                            changes[key]=body[key]
+                    state.update(changes)
+                    write_state();log('settings',{k:state[k] for k in body})
+                    self.reply(200,{'settings':state})
+                return
+            if self.path=='/api/updates':
+                with lock:
+                    if state['armed']:raise ValueError('Disarm before updating.')
+                remote=subprocess.run(['git','remote','get-url','origin'],cwd=ROOT,capture_output=True,text=True,timeout=5)
+                if remote.returncode:raise ValueError('Add a Git origin to this source directory first.')
+                subprocess.run(['git','fetch','origin'],cwd=ROOT,check=True,timeout=90)
+                old=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+                branch=subprocess.check_output(['git','branch','--show-current'],cwd=ROOT,text=True).strip()
+                if not branch:raise ValueError('Check out a branch before updating.')
+                target=subprocess.check_output(['git','rev-parse','origin/'+branch],cwd=ROOT,text=True).strip()
+                if old==target:self.reply(200,{'message':'Already current.','version':VERSION});return
+                # Only a clean fast-forward is accepted. Private state lives outside tracked source.
+                dirty=subprocess.check_output(['git','status','--porcelain','--untracked-files=no'],cwd=ROOT,text=True).strip()
+                if dirty:raise ValueError('Source has local edits. Review them before updating.')
+                subprocess.run(['git','merge','--ff-only',target],cwd=ROOT,check=True,timeout=30)
+                log('update',{'from':old,'to':target})
+                self.reply(200,{'message':'Update downloaded. Restart the bot to load the new code.','from':old,'to':target})
+                return
+            self.reply(404,{'error':'Unknown route.'})
+        except Exception as exc:self.reply(400,{'error':str(exc)})
+    def log_message(self,*args):pass
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--host',default='127.0.0.1',help='Bind to your private network address for phone access.')
+    parser.add_argument('--port',type=int,default=8765)
+    parser.add_argument('--symbol',default='XAUUSD',help='Exact broker gold symbol.')
+    args=parser.parse_args()
+    if len(TOKEN)<24:raise SystemExit('Set AURUM_ADMIN_TOKEN to a unique value of at least 24 characters.')
+    threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
+    print(f'Aurum {VERSION} dashboard listening on http://{args.host}:{args.port}')
+    ThreadingHTTPServer((args.host,args.port),Handler).serve_forever()
+if __name__=='__main__':main()
