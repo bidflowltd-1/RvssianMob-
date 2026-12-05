@@ -1,18 +1,25 @@
 @echo off
+setlocal
 cd /d "%~dp0"
-where py >nul 2>nul
-if errorlevel 1 (
-  echo Install Python 3.11 or 3.12 from python.org and enable the py launcher.
+if not exist ".venv\Scripts\python.exe" (
+  where py >nul 2>nul
+  if not errorlevel 1 py -3 -m venv ".venv"
+)
+if not exist ".venv\Scripts\python.exe" (
+  where python >nul 2>nul
+  if not errorlevel 1 python -m venv ".venv"
+)
+if not exist ".venv\Scripts\python.exe" (
+  echo Could not create the Python virtual environment.
+  echo Installed Python versions:
+  py -0p
+  echo Install a supported 64-bit Python 3 release, then run this file again.
   pause
   exit /b 1
 )
-if not exist ".venv\Scripts\python.exe" (
-  py -3.11 -m venv .venv
-  if errorlevel 1 py -3.12 -m venv .venv
-)
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt
 if errorlevel 1 (
-  echo Python package installation failed.
+  echo Python package installation failed. Check the Python version and pip error above.
   pause
   exit /b 1
 )
