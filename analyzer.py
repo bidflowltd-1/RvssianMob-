@@ -1,5 +1,7 @@
 """Compare setups on closed M15 candles with H1 and H4 context."""
 from bisect import bisect_right
+from collections import defaultdict
+from personal_strategy import evaluate as evaluate_personal
 from collections import namedtuple
 from math import isfinite
 from core import inspect, validated
@@ -190,7 +192,7 @@ def rejection_report(candles, candidates, setups, forecasts, start):
                 candidates=sum(group['setups'] for group in groups.values()))
 
 
-def analyze(candles, hourly, four_hourly):
+def analyze(candles, hourly, four_hourly, *, personal_test_time=None, personal_ledger=None):
     if len(hourly) < 20 or len(four_hourly) < 20:
         raise ValueError('Waiting for at least 20 closed candles on both H1 and H4.')
     common_start = max(hourly[19].time+3600, four_hourly[19].time+14400)
@@ -204,6 +206,7 @@ def analyze(candles, hourly, four_hourly):
     _, model = inspect(candles)
     split = len(candles)*3//4
     strategies = []
+    personal_candidates = defaultdict(list)
     breakouts = [signal(candles[i-LOOKBACK:i], candles[i], SETUPS[0])
                  for i in range(LOOKBACK,len(candles))]
     for name in SETUPS:
@@ -227,6 +230,8 @@ def analyze(candles, hourly, four_hourly):
             direction = setup.get('direction')
             forecast = forecasts[j]
             if direction is not None:
+                personal_candidates[i].append((name, setup, forecast.get('probability')
+                                               if forecast['qualified'] else None))
                 if not forecast['qualified']:
                     setup = {'side': 'WAIT', 'why': setup['why']+' '+forecast['reason']}
                 else:
@@ -251,7 +256,12 @@ def analyze(candles, hourly, four_hourly):
                                    for k in range(4)],
                                history=replay(candles, signals, LOOKBACK, split),
                                holdout=replay(candles, signals, split, len(candles))))
-    return dict(first=candles[0].time, last=candles[-1].time, split=candles[split].time,
+    start = split if personal_test_time is None else next(
+        i for i, bar in enumerate(candles) if bar.time+M15 >= personal_test_time)
+    personal, trades = evaluate_personal(candles, personal_candidates, start)
+    if personal_ledger is not None:
+        personal_ledger.update(trades)
+    return dict(personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
                 candles=len(candles), strategies=strategies, model=model,
                 context={'H4': h4[-1], 'H1': h1[-1]},
                 coverage={name: {'count': len(bars), 'first': bars[0].time if bars else None}
