@@ -5,6 +5,7 @@ from math import isfinite
 from time import time
 from core import inspect, validated
 from outcome_model import trade_outcome, learn_setups, EXTRA_COST_R
+from patterns import wilson_interval
 
 Candle = namedtuple('Candle', 'time open high low close spread')
 SETUPS = ('Range breakout', 'Liquidity sweep')
@@ -29,6 +30,17 @@ def signal(history, bar, strategy):
         why = 'M15 swept a range boundary and closed back through it.'
     if not side:
         return {'side': 'WAIT', 'why': 'No qualifying setup at the last M15 close.'}
+    width=max(bar.high-bar.low,1e-12)
+    if strategy == SETUPS[0]:
+        boundary=high if side>0 else low
+        rejection=(bar.high-bar.close if side>0 else bar.close-bar.low)/width
+        if (side*(bar.close-boundary)<.1*atr or side*(bar.close-bar.open)<.35*width
+                or rejection>.3):
+            return {'side':'WAIT','why':'Breakout rejected: shallow break, weak candle body or long rejection wick.'}
+    else:
+        boundary=low if side>0 else high
+        if side*(bar.close-boundary)<.15*atr or side*(bar.close-(bar.high+bar.low)/2)<=0:
+            return {'side':'WAIT','why':'Sweep rejected: insufficient reclaim or weak closing location.'}
     stop = (min(bar.low, bar.close-atr) if side > 0 else max(bar.high, bar.close+atr))
     risk = abs(bar.close-stop)
     return {'side': 'BUY' if side > 0 else 'SELL', 'why': why, 'direction': side,
@@ -38,6 +50,7 @@ def signal(history, bar, strategy):
 
 def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R):
     results = []
+    target_hits=0
     next_signal = start
     for i in range(max(start, LOOKBACK), end-1):
         setup = signals[i-LOOKBACK]
@@ -46,6 +59,7 @@ def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R):
         outcome = trade_outcome(candles, i, setup, end, extra_cost_r)
         if outcome:
             results.append(outcome['net_r'])
+            target_hits+=outcome['target_first']
             next_signal = outcome['exit_index']+1
     wins = [r for r in results if r > 0]
     losses = [r for r in results if r < 0]
@@ -55,7 +69,9 @@ def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R):
         peak = max(peak, equity)
         drawdown = max(drawdown, peak-equity)
     n = len(results)
-    return dict(trades=n, wins=len(wins), losses=len(losses), flat=n-len(wins)-len(losses),
+    return dict(trades=n, target_hits=target_hits, target_rate=target_hits/n if n else None,
+                target_interval=wilson_interval(target_hits,n),
+                wins=len(wins), losses=len(losses), flat=n-len(wins)-len(losses),
                 win_rate=len(wins)/n if n else None, net_r=equity,
                 expectancy_r=equity/n if n else None, max_drawdown_r=drawdown,
                 profit_factor=sum(wins)/-sum(losses) if losses else None)
@@ -118,7 +134,8 @@ def analyze(candles, hourly, four_hourly):
             signals.append(setup)
         latest = signals[-1]
         if not M15 <= time()-candles[-1].time < 2*M15:
-            latest = {'side': 'WAIT', 'why': 'The last closed M15 candle is stale or the market is closed.'}
+            latest = {'side': 'WAIT', 'why': 'The last closed M15 candle is stale or the market is closed.',
+                      'assessment':latest.get('assessment'), 'confidence':latest.get('confidence')}
         strategies.append(dict(name=name, signal=latest,
                                outcome_model=outcome_model,
                                raw_holdout=replay(candles, setups, split, len(candles)),

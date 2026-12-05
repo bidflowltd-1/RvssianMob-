@@ -16,7 +16,7 @@ from analyzer import Candle, analyze
 from code_updates import update_code
 from training import train_hourly,closed_rates
 
-VERSION='0.7.0'
+VERSION='0.8.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)

@@ -1,5 +1,6 @@
 """Learn target-before-stop probabilities only after trade outcomes mature."""
 from math import exp, log, sqrt
+from patterns import PatternMemory,candle_shape
 
 MAX_HOLD = 24
 EXTRA_COST_R = .02
@@ -68,9 +69,10 @@ def learn_setups(candles, setups, lookback):
     scored = []
     periods = [[] for _ in range(4)]
     forecasts = []
+    memory = PatternMemory()
     for index in range(lookback, len(candles)):
         # Each outcome is available after this candle closes, before the new forecast.
-        for x, probability, baseline, outcome in pending.pop(index, []):
+        for x, probability, baseline, outcome, shape, origin in pending.pop(index, []):
             y = outcome['target_first']
             row = (probability, baseline, y, outcome['net_r'])
             if resolved >= 40:
@@ -81,11 +83,14 @@ def learn_setups(candles, setups, lookback):
                 weights[j] += rate*((y-probability)*x[j]-.01*weights[j])
             resolved += 1
             wins += y
+            memory.add(origin,shape,outcome,candles[origin].time)
         setup = setups[index-lookback]
         if 'direction' not in setup:
             forecasts.append(dict(qualified=False, reason=setup['why']))
             continue
         x = features(candles, index, setup)
+        shape = candle_shape(candles,index,setup['direction'])
+        pattern = memory.search(shape,index)
         baseline = (wins+1)/(resolved+2)
         contributions = [w*v for w,v in zip(weights,x)]
         odds = log(baseline/(1-baseline))+sum(contributions)
@@ -100,15 +105,18 @@ def learn_setups(candles, setups, lookback):
             reason = 'Recent raw setups have non-positive average return after assumed costs.'
         elif probability < .45:
             reason = 'Target-before-stop probability is below 45%.'
+        elif not pattern['qualified']:
+            reason = pattern['reason']
         forecasts.append(dict(probability=probability, baseline=baseline, resolved=resolved,
                               qualified=reason=='Target-before-stop model qualifies this setup.',
                               reason=reason, recent=stats,
+                              pattern=pattern,
                               factors=list(zip(FEATURE_NAMES, contributions))))
         # This future outcome only enters training once its exit candle is closed.
         outcome = trade_outcome(candles, index, setup, len(candles))
         if outcome:
-            pending.setdefault(outcome['exit_index'], []).append((x,probability,baseline,outcome))
-    return forecasts, dict(version='target-before-stop-v1', resolved=resolved, target_hits=wins, **score_rows(scored),
+            pending.setdefault(outcome['exit_index'], []).append((x,probability,baseline,outcome,shape,index))
+    return forecasts, dict(version='target-before-stop-pattern-v2', resolved=resolved, target_hits=wins, **score_rows(scored),
                            recent=score_rows(scored[-200:]),
                            periods=[score_rows(rows) for rows in periods],
                            weights=weights, extra_cost_r=EXTRA_COST_R,

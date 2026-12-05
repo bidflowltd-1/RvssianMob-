@@ -34,6 +34,12 @@ Position size uses the broker's order profit calculation from entry to the two-A
 
 ## Market analyzer
 
+Version 0.8.0 adds eight-candle pattern matching. It normalizes the open, high, low and close geometry by local candle range and setup direction, allowing similar shapes at different price levels to be compared. The dashboard draws the current shape alongside up to three historical examples with dates, distances and outcomes.
+
+Each market and setup has a separate memory of up to 4,096 resolved patterns. A bounded approximate search checks up to 512 recent nearby candidates and chooses up to 30 close matches. Overlapping examples and examples whose outcomes touch the current eight-candle window are excluded. At least 20 matches, a historical target-hit rate of 70%, and positive average net return are required, alongside the outcome model's existing gates. The historical match rate describes those examples. The latest test reports performance on subsequent selected setups, target hits, sample size and an approximate Wilson 95% interval. No achieved 70% future accuracy is claimed.
+
+Entry filters reject shallow breakouts, weak directional candle bodies and large rejection wicks. Sweeps require a meaningful reclaim and a close in the favorable half of the candle. These rules reduce exposure to some failed breaks but can also reject profitable trades. They require testing on your Exness history.
+
 The admin dashboard compares M15 range breakouts and liquidity sweeps for both `BTCUSDm` and `XAUUSDm`, even when the trading bot is set to just one market. Confirmed H4 and H1 structure must agree with the M15 setup. Version 0.7.0 trains a separate target-before-stop model for each market and setup. The label is whether a 2R target is hit before the stop within 24 M15 candles. Timeouts count as no target. A fresh quote must be inside the entry zone for a BUY or SELL indication. These analyzer signals are separate from the trading bot's H1 execution strategy.
 
 Each outcome model learns only when a simulated trade's exit candle has closed. It needs 100 resolved setups and 40 scored forecasts. Its most recent 200 scored outcomes must beat the setup's running target-hit baseline and have a positive average net result before the model can qualify a signal with at least 45% estimated target-hit probability. Input features include directional candle body, close location, momentum, spread and stop distance. These estimates require verification against new data.

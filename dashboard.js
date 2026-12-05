@@ -119,6 +119,20 @@ function renderMarketReports(reports) {
       add('h4', `${strategy.name} · ${action}`);
       add('p', signal.why + (signal.zone && !inside ? (fresh ? ' Quote is outside the entry zone.' : ' Waiting for a fresh quote.') : ''));
       if (signal.confidence != null) add('small', `Estimated probability of target before stop · ${pct(signal.confidence)}`);
+      const pattern=signal.assessment?.pattern;
+      if(pattern){
+        add('p',`Similar candle patterns · ${pattern.matches} independent matches · ${pct(pattern.target_rate)} reached target first · filter requires 70%.`);
+        if(pattern.interval)add('small',`Historical match rate interval · ${pattern.interval.map(pct).join('–')} (approximate 95%)`);
+        const examples=add('details','');
+        add('summary','Compare candle patterns',examples);
+        add('p','Current eight-candle shape, oriented toward the setup direction',examples);
+        drawCandlePattern(pattern.shape,examples);
+        for(const example of pattern.examples||[]){
+          add('p',`${stamp(example.time)} · ${example.outcome} · ${num(example.net_r)} R · shape distance ${example.distance.toFixed(3)}`,examples);
+          drawCandlePattern(example.shape,examples);
+        }
+        add('p',pattern.reason,examples);
+      }
       const model=strategy.outcome_model;
       if(model){
         add('p', `${model.resolved} resolved setups · recent Brier ${model.recent.brier?.toFixed(5)??'—'} · baseline ${model.recent.baseline_brier?.toFixed(5)??'—'}`);
@@ -126,6 +140,9 @@ function renderMarketReports(reports) {
       if (signal.zone) add('p', `${signal.side} setup · zone ${signal.zone.map(num).join('–')} · stop ${num(signal.stop)} · target ${num(signal.target)}`);
       const details = add('details', '');
       add('summary', `Recent test · ${pct(strategy.holdout.win_rate)} wins · ${strategy.holdout.trades} trades`, details);
+      const h=strategy.holdout;
+      add('p',`70% target evaluation · ${h.target_hits??0} targets / ${h.trades} selected trades · ${pct(h.target_rate)} observed target-hit rate. ${h.trades<100?'Fewer than 100 selected trades.':h.target_rate>=.7?'Observed rate meets 70% in this test.':'Observed rate is below 70%.'}`,details);
+      if(h.target_interval)add('p',`Approximate 95% interval · ${h.target_interval.map(pct).join('–')}. Actual future performance can differ.`,details);
       for (const [label, result] of [['Earlier history',strategy.history], ['Recent test',strategy.holdout]]) {
         add('strong', label, details);
         add('p', `${result.trades} trades · ${result.wins} wins · ${result.losses} losses · ${result.flat} flat · ${pct(result.win_rate)} win rate · net ${num(result.net_r)} R · average ${num(result.expectancy_r)} R · max drawdown ${num(result.max_drawdown_r)} R · profit factor ${num(result.profit_factor)}`, details);
@@ -144,6 +161,26 @@ function renderMarketReports(reports) {
   const expanded = Array.from(host.querySelectorAll('details'), item => item.open);
   host.replaceChildren(...markets);
   host.querySelectorAll('details').forEach((item, index) => { item.open = expanded[index] || false; });
+}
+function drawCandlePattern(shape,parent){
+  if(!shape?.length)return;
+  const canvas=document.createElement('canvas');
+  canvas.width=360;canvas.height=140;
+  canvas.style.cssText='width:100%;max-width:360px;height:auto;border-radius:6px;background:#f4f5ef';
+  canvas.setAttribute('role','img');
+  canvas.setAttribute('aria-label','Eight normalized candles showing bodies and wicks');
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return;
+  const low=Math.min(...shape), high=Math.max(...shape);
+  const y=value=>125-(value-low)/Math.max(high-low,.001)*110;
+  for(let i=0;i<shape.length/4;i++){
+    const [open,top,bottom,close]=shape.slice(i*4,i*4+4);
+    const x=25+i*44;
+    ctx.strokeStyle=ctx.fillStyle=close>=open?'#235b46':'#974d3b';
+    ctx.beginPath();ctx.moveTo(x,y(top));ctx.lineTo(x,y(bottom));ctx.stroke();
+    ctx.fillRect(x-9,Math.min(y(open),y(close)),18,Math.max(2,Math.abs(y(open)-y(close))));
+  }
+  parent.append(canvas);
 }
 let renderedStrategy = '';
 let strategyBusy = false;
