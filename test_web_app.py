@@ -49,6 +49,15 @@ class WebAppTests(unittest.TestCase):
             self.assertIsInstance(json.load(response),dict)
             self.assertEqual(response.headers['Cache-Control'],'no-store')
 
+    def test_live_prices_respond_while_training_lock_is_held(self):
+        request=Request(self.url+'/api/live',headers={'X-Admin-Token':server.TOKEN})
+        with server.lock:
+            with urlopen(request,timeout=1) as response:
+                self.assertIsInstance(json.load(response),dict)
+        with self.assertRaises(HTTPError) as error:
+            urlopen(self.url+'/api/live')
+        self.assertEqual(error.exception.code,401)
+
 
 if __name__=='__main__':
     unittest.main()

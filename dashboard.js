@@ -2,8 +2,8 @@ const $=id=>document.getElementById(id);
 let token='';
 const sessionKey='aurum-admin-session';
 try { token=sessionStorage.getItem(sessionKey)||''; } catch {}
-async function api(path,body){
-  const res=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'X-Admin-Token':token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});
+async function api(path,body,signal){
+  const res=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'X-Admin-Token':token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',signal});
   const data=await res.json();
   if(!res.ok)throw Object.assign(Error(data.error||'Request failed.'),{status:res.status});
   return data;
@@ -11,6 +11,95 @@ async function api(path,body){
 const stamp=t=>t?new Date(t*1000).toLocaleString():'—';
 function notice(text){$('notice').textContent=text}
 function setText(id,text){$(id).textContent=text}
+let liveData=null,liveReceived=0,liveTimer=null,liveRequest=null;
+let expectedAccount=null;
+let signalNodes=[];
+const quoteContainers=[];
+function priceText(symbol,value){
+  if(value==null||!Number.isFinite(value))return '—';
+  const digits=liveData?.quotes?.[symbol]?.digits;
+  return Number.isInteger(digits)&&digits>=0&&digits<=10?value.toFixed(digits):String(value);
+}
+function liveClock(){
+  return liveData?.server_time+(performance.now()-liveReceived)/1000;
+}
+function currentQuote(symbol){
+  const quote=liveData?.quotes?.[symbol];
+  if(!quote||quote.error)return null;
+  return quote;
+}
+function feedFresh(){
+  const accountMatches=!expectedAccount||(liveData?.account===expectedAccount.account&&liveData?.server===expectedAccount.server);
+  return accountMatches&&liveData&&!liveData.error&&!liveData.stale&&liveData.reader_running&&performance.now()-liveReceived<3500;
+}
+function quoteFresh(symbol){
+  const quote=currentQuote(symbol);
+  const age=quote?(liveClock()-quote.time_msc/1000):Infinity;
+  return feedFresh()&&age>=-2&&age<30;
+}
+function mountQuotes(parent){
+  const panel=document.createElement('article');
+  panel.className='live-quotes';
+  panel.innerHTML='<h2>Market prices</h2><p class="quote-status" role="status">Connecting to live MT5 feed…</p><div class="quote-grid"></div>';
+  parent.append(panel);
+  quoteContainers.push(panel);
+}
+function updateLiveViews(){
+  for(const panel of quoteContainers){
+    panel.querySelector('.quote-status').textContent=liveData?.error||
+      (!feedFresh()?'Live reader delayed, unavailable or waiting for account sync.':'MT5 account '+liveData.account+' · feed updated independently of training');
+    const grid=panel.querySelector('.quote-grid');
+    for(const symbol of ['XAUUSDm','BTCUSDm']){
+      let row=grid.querySelector('[data-symbol="'+symbol+'"]');
+      if(!row){
+        row=document.createElement('div');row.dataset.symbol=symbol;
+        row.innerHTML='<strong></strong><div class="quote-prices"><span class="bid"></span><span class="ask"></span></div><small></small>';
+        row.querySelector('strong').textContent=symbol;grid.append(row);
+      }
+      const quote=currentQuote(symbol);
+      row.querySelector('.bid').textContent='Bid '+priceText(symbol,quote?.bid);
+      row.querySelector('.ask').textContent='Ask '+priceText(symbol,quote?.ask);
+      const age=quote?Math.max(0,liveClock()-quote.time_msc/1000):null;
+      row.querySelector('small').textContent=quote?
+        (quoteFresh(symbol)?'Fresh quote':'No recent tick')+' · last tick '+(age<60?age.toFixed(1)+'s ago':stamp(quote.time_msc/1000))+
+        (feedFresh()?'':' · feed delayed'):(liveData?.quotes?.[symbol]?.error||'Waiting for MT5');
+    }
+  }
+  for(const node of signalNodes){
+    const {symbol,strategy,report,heading,reason,quoteLine}=node;
+    const quote=currentQuote(symbol);
+    const signal=strategy.signal;
+    const fresh=quoteFresh(symbol)&&report.account===liveData.account&&report.server===liveData.server&&
+      liveClock()-report.last>=900&&liveClock()-report.last<1800;
+    const price=signal.side==='BUY'?quote?.ask:quote?.bid;
+    const inside=fresh&&signal.zone&&price>=signal.zone[0]&&price<=signal.zone[1];
+    heading.textContent=strategy.name+' · '+(inside?signal.side:'WAIT');
+    reason.textContent=signal.why+(signal.zone&&!inside?(fresh?' Quote is outside the entry zone.':' Waiting for fresh prices and a current closed M15 candle.'):'');
+    quoteLine.textContent=quote?'Bid '+priceText(symbol,quote.bid)+' · Ask '+priceText(symbol,quote.ask)+' · live tick '+stamp(quote.time_msc/1000):'Live quote unavailable';
+  }
+}
+async function pollLive(){
+  clearTimeout(liveTimer);
+  if(!token||document.hidden||liveRequest)return;
+  const requestedToken=token;
+  const controller=new AbortController();
+  liveRequest=controller;
+  const timeout=setTimeout(()=>controller.abort(),4000);
+  try{
+    const data=await api('live',undefined,controller.signal);
+    if(token!==requestedToken)return;
+    liveData=data;liveReceived=performance.now();
+    updateLiveViews();
+    if(lastTrades&&!lastTrades.error)renderTrades(lastTrades);
+  }catch(err){
+    if(token!==requestedToken)return;
+    if(err.status===401)clearSession();
+    else{liveData={error:'Live feed unreachable. Reconnecting…'};updateLiveViews();}
+  }finally{
+    clearTimeout(timeout);liveRequest=null;
+    if(token&&!document.hidden)liveTimer=setTimeout(pollLive,500);
+  }
+}
 const tradePanel=document.createElement('article');
 tradePanel.id='accountTrades';
 tradePanel.innerHTML=`
@@ -25,6 +114,7 @@ tradePanel.innerHTML=`
   <p class="training-note">Account records come from MT5. History lists executions, including partial fills and exits. Aurum identifies its orders by their magic number.</p>`;
 $('learning').parentElement.before(tradePanel);
 let lastTrades=null;
+let historySignature='',ordersSignature='';
 $('tradeMarket').onchange=$('tradeSource').onchange=()=>{if(lastTrades)renderTrades(lastTrades);};
 function tradeTable(parent,caption,headings,rows){
   const wrapper=document.createElement('div');
@@ -43,20 +133,26 @@ function tradeTable(parent,caption,headings,rows){
   table.append(body);wrapper.append(table);parent.append(wrapper);
 }
 function renderTrades(data){
+  if(!data.error&&liveData?.account===data.account&&liveData?.server===data.server&&feedFresh()&&Array.isArray(liveData.positions)){
+    data={...data,positions:liveData.positions.map(p=>({...p,source:p.magic===liveData.bot_magic?'Aurum':'Other / manual'})),
+      positions_updated_at:liveData.sampled_at};
+  }
   lastTrades=data;
-  for(const id of ['runningTrades','pendingTrades','executedTrades'])$(id).replaceChildren();
+  $('runningTrades').replaceChildren();
   if(data.error){
+    $('pendingTrades').replaceChildren();$('executedTrades').replaceChildren();
+    historySignature=ordersSignature='';
     setText('tradeAccountStatus',data.error);setText('tradeHistoryCoverage','');
     setText('botPositionSummary','Account positions unavailable.');
     return;
   }
-  const stale=Date.now()/1000-data.updated_at>60;
-  setText('tradeAccountStatus',`${data.server} · account ${data.account} · updated ${stamp(data.updated_at)}${stale?' · stale while MT5 is busy or disconnected':''}`);
+  const stale=(liveClock()||Date.now()/1000)-(data.positions_updated_at||data.updated_at)>5;
+  setText('tradeAccountStatus',`${data.server} · account ${data.account} · positions ${stamp(data.positions_updated_at||data.updated_at)} · history ${stamp(data.updated_at)}${stale?' · positions delayed':''}`);
   const market=$('tradeMarket').value,source=$('tradeSource').value;
   const include=row=>(!market||row.symbol===market)&&(!source||row.source===source);
   const number=value=>new Intl.NumberFormat(undefined,{maximumFractionDigits:8}).format(value);
   const money=value=>new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}).format(value)+' '+data.currency;
-  const price=value=>value?number(value):'—';
+  const price=(symbol,value)=>value?priceText(symbol,value):'—';
   const positions=data.positions.filter(include),orders=data.orders.filter(include),deals=data.deals.filter(include);
   setText('botPositionSummary',`${data.positions.length} open positions · ${data.orders.length} pending · floating ${money(data.positions.reduce((total,p)=>total+p.profit+p.swap,0))}${stale?' · stale':''}`);
   const add=(parent,tag,text)=>{const item=document.createElement(tag);item.textContent=text;parent.append(item);return item;};
@@ -69,19 +165,26 @@ function renderTrades(data){
       add(card,'h4',`${p.symbol} · ${p.side} · ${number(p.volume)} lots`);
       const profit=add(card,'strong',money(p.profit+p.swap));
       profit.className=p.profit+p.swap>=0?'positive':'negative';
-      add(card,'p',`Entry ${price(p.entry)} · current ${price(p.current)} · stop ${price(p.stop)} · target ${price(p.target)}`);
+      add(card,'p',`Entry ${price(p.symbol,p.entry)} · current ${price(p.symbol,p.current)} · stop ${price(p.symbol,p.stop)} · target ${price(p.symbol,p.target)}`);
       add(card,'p',`Ticket ${p.ticket} · opened ${stamp(p.opened)} · ${p.source} · swap ${money(p.swap)}`);
     }
   }
-  add($('pendingTrades'),'h3',`Pending orders · ${orders.length}`);
-  if(!orders.length)add($('pendingTrades'),'p','No pending orders for this selection.');
-  else tradeTable($('pendingTrades'),'Pending orders',['Ticket','Market','Order','Lots','Entry','SL','TP','Source'],
-    orders.map(o=>[o.ticket,o.symbol,o.side,number(o.volume),price(o.entry),price(o.stop),price(o.target),o.source]));
+  const nextOrders=JSON.stringify([market,source,orders,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
+  if(nextOrders!==ordersSignature){
+    ordersSignature=nextOrders;$('pendingTrades').replaceChildren();
+    add($('pendingTrades'),'h3',`Pending orders · ${orders.length}`);
+    if(!orders.length)add($('pendingTrades'),'p','No pending orders for this selection.');
+    else tradeTable($('pendingTrades'),'Pending orders',['Ticket','Market','Order','Lots','Entry','SL','TP','Source'],
+      orders.map(o=>[o.ticket,o.symbol,o.side,number(o.volume),price(o.symbol,o.entry),price(o.symbol,o.stop),price(o.symbol,o.target),o.source]));
+  }
   setText('tradeHistoryCoverage',`Last 90 days from ${stamp(data.history_from)} · showing ${deals.length} filtered executions from the latest ${data.deals.length} of ${data.history_total} records for both markets. Net includes recorded profit, commission, swap and fee on each execution.`);
+  const nextHistory=JSON.stringify([data.account,data.server,market,source,deals,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
+  if(nextHistory===historySignature)return;
+  historySignature=nextHistory;$('executedTrades').replaceChildren();
   if(!deals.length)add($('executedTrades'),'p','No executions found for this selection.');
   else tradeTable($('executedTrades'),'MT5 execution history',
     ['Time','Market','Execution','Lots','Fill','Net','Commission','Swap','Fee','Deal','Position','Source'],
-    deals.map(d=>[stamp(d.time),d.symbol,d.side+' · '+d.event,number(d.volume),price(d.price),
+    deals.map(d=>[stamp(d.time),d.symbol,d.side+' · '+d.event,number(d.volume),price(d.symbol,d.price),
       money(d.net),money(d.commission),money(d.swap),money(d.fee),d.ticket,d.position_id,d.source]));
 }
 const trainingPanel=document.createElement('div');
@@ -152,9 +255,9 @@ analyzerPanel.innerHTML = `
 strategyPanel.before(analyzerPanel);
 
 function renderMarketReports(reports) {
+  signalNodes=[];
   const pct = value => value == null ? '—' : (value*100).toFixed(1)+'%';
   const num = value => value == null ? '—' : value.toFixed(2);
-  const now = Date.now()/1000;
   const markets = ['XAUUSDm', 'BTCUSDm'].map(symbol => {
     const card = document.createElement('section');
     const add = (tag, value, parent = card) => {
@@ -169,9 +272,7 @@ function renderMarketReports(reports) {
       add('p', report?.error || (report ? 'Restart Aurum to load the H4, H1 and M15 report.' : 'Waiting for Exness MT5 history.'));
       return card;
     }
-    const q = report.quote;
-    const fresh = q && now-q.time >= 0 && now-q.time < 120 && now-report.last < 1800;
-    add('p', q ? `Bid ${num(q.bid)} · Ask ${num(q.ask)} · ${stamp(q.time)}${fresh?'':' · stale'}` : 'Quote unavailable');
+    const quoteLine=add('p','Waiting for independent live prices.');
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
     const context = add('div', '');
     context.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px';
@@ -188,11 +289,9 @@ function renderMarketReports(reports) {
     add('p', `${report.candles.toLocaleString()} M15 candles · ${stamp(report.first)} to ${stamp(report.last)} · recent test starts ${stamp(report.split)}`);
     for (const strategy of report.strategies) {
       const signal = strategy.signal;
-      const price = signal.side === 'BUY' ? q?.ask : q?.bid;
-      const inside = fresh && signal.zone && price >= signal.zone[0] && price <= signal.zone[1];
-      const action = inside ? signal.side : 'WAIT';
-      add('h4', `${strategy.name} · ${action}`);
-      add('p', signal.why + (signal.zone && !inside ? (fresh ? ' Quote is outside the entry zone.' : ' Waiting for a fresh quote.') : ''));
+      const heading=add('h4', `${strategy.name} · WAIT`);
+      const reason=add('p',signal.why);
+      signalNodes.push({symbol,strategy,report,heading,reason,quoteLine});
       if (signal.confidence != null) add('small', `Estimated probability of target before stop · ${pct(signal.confidence)}`);
       const pattern=signal.assessment?.pattern;
       if(pattern){
@@ -212,7 +311,7 @@ function renderMarketReports(reports) {
       if(model){
         add('p', `${model.resolved} resolved setups · recent Brier ${model.recent.brier?.toFixed(5)??'—'} · baseline ${model.recent.baseline_brier?.toFixed(5)??'—'}`);
       }
-      if (signal.zone) add('p', `${signal.side} setup · zone ${signal.zone.map(num).join('–')} · stop ${num(signal.stop)} · target ${num(signal.target)}`);
+      if (signal.zone) add('p', `${signal.side} setup · zone ${signal.zone.map(value=>priceText(symbol,value)).join('–')} · stop ${priceText(symbol,signal.stop)} · target ${priceText(symbol,signal.target)}`);
       const details = add('details', '');
       add('summary', `Recent test · ${pct(strategy.holdout.win_rate)} wins · ${strategy.holdout.trades} trades`, details);
       const h=strategy.holdout;
@@ -252,6 +351,7 @@ function renderMarketReports(reports) {
   const expanded = Array.from(host.querySelectorAll('details'), item => item.open);
   host.replaceChildren(...markets);
   host.querySelectorAll('details').forEach((item, index) => { item.open = expanded[index] || false; });
+  updateLiveViews();
 }
 function drawCandlePattern(shape,parent){
   if(!shape?.length)return;
@@ -332,14 +432,16 @@ async function refresh(){
   if(token!==requestedToken)return;
   $('login').hidden=true;$('workspace').hidden=false;
   signOut.hidden=false;
+  if(!liveRequest&&!liveTimer)pollLive();
   try { sessionStorage.setItem(sessionKey,token); } catch {}
   const r=data.runtime,s=data.settings,m=r.model||{};
+  expectedAccount=r.account?{account:r.account.account,server:r.account.server}:null;
   setText('connection',r.connection);
   $('connection').dataset.connected=String(r.connection==='connected');
   setText('account',r.account?r.account.server+' · account '+r.account.account+' · '+r.account.symbol+' · equity '+r.account.currency+' '+r.account.equity.toFixed(2):r.last_error||'Waiting for terminal');
   setText('mode',!s.armed?'Disarmed':s.live?'Live':'Paper');
   $('mode').dataset.mode=!s.armed?'Disarmed':s.live?'Live':'Paper';
-  setText('bar',r.symbol+' · '+(r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · '+r.last_close:'Waiting for closed candles'));
+  setText('bar',r.symbol+' · '+(r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · '+priceText(r.symbol,r.last_close):'Waiting for closed candles'));
   setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
   $('live').checked=s.live;
   const ready=r.connection==='connected' && r.account?.connected && r.bars>0;
@@ -429,6 +531,11 @@ function renderEvents(events){
   }));
 }
 function clearSession(){
+  clearTimeout(liveTimer);liveTimer=null;
+  if(liveRequest)liveRequest.abort();
+  liveData=null;lastTrades=null;
+  expectedAccount=null;
+  updateLiveViews();
   token='';
   try { sessionStorage.removeItem(sessionKey); } catch {}
   $('workspace').hidden=true;
@@ -482,6 +589,7 @@ for(const view of appViews){
   section.className='view';
   section.id=view.key==='settings'?'settings':'view-'+view.key;
   section.setAttribute('aria-label',view.title);
+  if(['trading','analyzer'].includes(view.key))mountQuotes(section);
   section.append(...view.elements);
   $('workspace').append(section);
   view.section=section;
@@ -531,4 +639,9 @@ if('serviceWorker' in navigator && window.isSecureContext){
   navigator.serviceWorker.register('/service-worker.js').catch(()=>{});
 }
 setInterval(()=>{if(token&&!document.hidden)refresh()},15000);
+document.addEventListener('visibilitychange',()=>{
+  clearTimeout(liveTimer);liveTimer=null;
+  if(document.hidden){if(liveRequest)liveRequest.abort();}
+  else if(token){pollLive();refresh();}
+});
 if(token)refresh();

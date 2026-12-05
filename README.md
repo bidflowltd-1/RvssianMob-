@@ -22,6 +22,10 @@ The bot does not trade retroactively when first started. It waits for a new comp
 
 ## Android app
 
+Version 0.11.0 adds **Market prices** cards on Bot and Signals. A separate read-only Windows process samples the Exness MT5 quotes and positions at a target interval of 500 milliseconds. The visible app requests the latest sample every 500 milliseconds, with one request in flight at a time. Training and backtests run independently. Actual update speed depends on MT5, Windows, Tailscale and the phone connection. Backgrounded Android apps pause polling and reconnect when opened.
+
+Prices use the symbol's broker-reported decimal precision and tick timestamp. Open-position prices and floating profit/loss also refresh through this feed, while pending orders and execution history retain their own slower snapshot. The app marks delayed feeds and old ticks. **Last closed H1 bar** continues to show a completed candle, while **Market prices** shows current bid/ask.
+
 Version 0.10.0 has separate Bot, Trades, Signals, Learning and Settings screens. Android uses bottom navigation, while desktop uses a sidebar. The Bot screen shows execution status, controls, account exposure and the decision log.
 
 1. Install Tailscale on Windows and Android, sign in to the same account, and connect both devices.

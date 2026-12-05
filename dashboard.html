@@ -63,6 +63,10 @@
     .view .grid,.view .top{gap:18px}main{padding-top:28px}.page-head{margin-bottom:24px}
     .page-head>div{flex:1}.page-head small{display:none}
     .value{font:600 27px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:-1px}
+    .quote-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    .quote-grid>div{border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}
+    .quote-grid strong{font-size:12px}.quote-prices{display:grid;gap:4px;margin:8px 0;font:600 clamp(14px,1.4vw,20px) ui-monospace,Consolas,monospace}
+    .quote-grid small{display:block;overflow-wrap:anywhere;font-size:11px}.quote-status{font-size:12px}
     #mode[data-mode=Live]{color:var(--green)}#mode[data-mode=Paper]{color:#f0d58d}
     #connection[data-connected=true]{color:var(--green)}
     input,select{background:#101d19;border-color:#344b41;color:var(--ink)}

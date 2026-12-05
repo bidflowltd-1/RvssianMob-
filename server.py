@@ -16,8 +16,9 @@ from analyzer import Candle, analyze
 from code_updates import update_code
 from training import train_hourly,closed_rates
 from account_trades import trade_snapshot
+from live_feed import LiveFeed
 
-VERSION='0.10.0'
+VERSION='0.11.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -30,6 +31,7 @@ state=DEFAULT.copy()
 strategy_book=None
 snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{},'reading':None,'last_action':None}
 broker=None
+live_feed=None
 market_reports={}
 account_trades={'error':'Waiting for MT5 account trades.'}
 update_lock=threading.Lock()
@@ -79,6 +81,9 @@ def refresh_market_reports(mt5, force=False):
 
     for symbol in SUPPORTED_SYMBOLS:
         try:
+            report_account=mt5.account_info()
+            if not report_account:
+                raise RuntimeError('MT5 account is unavailable.')
             info = mt5.symbol_info(symbol)
             if not info or not info.point or not mt5.symbol_select(symbol, True):
                 raise RuntimeError(f'{symbol} is unavailable on this account.')
@@ -87,13 +92,15 @@ def refresh_market_reports(mt5, force=False):
                 raise RuntimeError(f'Waiting for {symbol} M15 history from MT5.')
             last = int(recent[0]['time'])
             previous = market_reports.get(symbol, {})
-            if not force and previous.get('last') == last and time.time()-previous['built_at'] < 900:
+            if (not force and previous.get('last') == last and time.time()-previous['built_at'] < 900
+                    and previous.get('account')==report_account.login and previous.get('server')==report_account.server):
                 report = previous.copy()
             else:
                 candles = load_candles(symbol, mt5.TIMEFRAME_M15, 175392, info.point)
                 hourly = load_candles(symbol, mt5.TIMEFRAME_H1, 43848, info.point)
                 four_hourly = load_candles(symbol, mt5.TIMEFRAME_H4, 11040, info.point)
                 report = analyze(candles, hourly, four_hourly)
+                report.update(account=int(report_account.login),server=report_account.server)
                 report['built_at'] = time.time()
                 folder=DATA/'training'
                 folder.mkdir(exist_ok=True)
@@ -261,6 +268,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
             self.end_headers();self.wfile.write(body);return
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
+        if path=='/api/live':
+            self.reply(200,{**live_feed.read(),'bot_magic':state['magic']} if live_feed else {'error':'Live reader is starting.'})
+            return
         if path=='/api/updates':
             try:self.reply(200,run_update())
             except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
@@ -368,6 +378,9 @@ def load_market(symbol):
     snapshot['symbol']=symbol
 
 def main():
+    global live_feed
+    import multiprocessing
+    multiprocessing.freeze_support()
     parser=argparse.ArgumentParser()
     parser.add_argument('--host',default='127.0.0.1',help='Bind to your private network address for phone access.')
     parser.add_argument('--port',type=int,default=8765)
@@ -376,7 +389,12 @@ def main():
     if len(TOKEN)<24:raise SystemExit('Set AURUM_ADMIN_TOKEN to a unique value of at least 24 characters.')
     with ThreadingHTTPServer((args.host,args.port),Handler) as http:
         load_market(args.symbol)
-        threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
-        print(f'Aurum {VERSION} dashboard for {args.symbol} listening on http://{args.host}:{args.port}')
-        http.serve_forever()
+        live_feed=LiveFeed()
+        live_feed.start()
+        try:
+            threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
+            print(f'Aurum {VERSION} dashboard for {args.symbol} listening on http://{args.host}:{args.port}')
+            http.serve_forever()
+        finally:
+            live_feed.close()
 if __name__=='__main__':main()
