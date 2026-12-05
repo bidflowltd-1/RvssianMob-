@@ -11,6 +11,35 @@ async function api(path,body){
 const stamp=t=>t?new Date(t*1000).toLocaleString():'—';
 function notice(text){$('notice').textContent=text}
 function setText(id,text){$(id).textContent=text}
+const trainingPanel=document.createElement('div');
+trainingPanel.innerHTML='<button id="trainMore">Retrain both markets</button><p id="trainingStatus" role="status"></p><div id="trainingResults"></div>';
+$('learning').after(trainingPanel);
+$('trainMore').onclick=async()=>{
+  $('trainMore').disabled=true;
+  try{renderTraining(await api('training',{}));await refresh();}
+  catch(err){setText('trainingStatus',err.message);$('trainMore').disabled=false;}
+};
+function renderTraining(data){
+  $('trainMore').disabled=['queued','running'].includes(data.status);
+  setText('trainingStatus',data.message);
+  const score=value=>value==null?'—':value.toFixed(3);
+  $('trainingResults').replaceChildren(...Object.entries(data.results||{}).map(([symbol,result])=>{
+    const section=document.createElement('div');
+    const add=text=>{const p=document.createElement('p');p.textContent=text;section.append(p);};
+    if(result.error)add(symbol+' · '+result.error);
+    else{
+      add(`${symbol} · ${result.candles.toLocaleString()} / ${result.requested.toLocaleString()} requested H1 candles · ${stamp(result.first)} to ${stamp(result.last)}`);
+      add(`H1 Brier ${score(result.model.brier)} · baseline ${score(result.model.baseline_brier)}`);
+      if(result.previous)add(`Previous run · ${result.previous.candles.toLocaleString()} candles · Brier ${score(result.previous.model?.brier)}. Scores may cover different dates.`);
+      if(result.candles<result.requested)add('History is limited by Exness availability or MT5 Max bars in chart.');
+    }
+    if(result.analyzer){
+      const a=result.analyzer;
+      add(a.error?'M15 training · '+a.error:`M15 · ${a.candles.toLocaleString()} candles · Brier ${score(a.model?.brier)} · baseline ${score(a.model?.baseline_brier)}`);
+    }
+    return section;
+  }));
+}
 const strategyFields = [
   ['min_confidence', 'Minimum confidence (%)', 55, 80, 100],
   ['stop_atr', 'Stop distance (× ATR)', 1, 4, 1],
@@ -192,10 +221,12 @@ async function refresh(){
     api('strategies').then(renderStrategies),
     api('analyzer').then(renderMarketReports),
     api('events').then(renderEvents),
+    api('training').then(renderTraining),
   ]);
   if(panels[0].status==='rejected')setText('strategyNotice','Strategy history is temporarily unavailable.');
   if(panels[1].status==='rejected')setText('marketReports','Market analysis is temporarily unavailable.');
   if(panels[2].status==='rejected')setText('events','The decision log is temporarily unavailable.');
+  if(panels[3].status==='rejected')setText('trainingStatus','Training status is unavailable. Restart Aurum after updating.');
  }catch(err){
    if(token!==requestedToken)return;
    if(err.status===401)clearSession();

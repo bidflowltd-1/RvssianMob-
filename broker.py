@@ -2,6 +2,7 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 from core import Bar
+from training import closed_rates,H1_HISTORY
 
 SUPPORTED_SYMBOLS = {'XAUUSDm': 'XAU', 'BTCUSDm': 'BTC'}
 
@@ -25,9 +26,8 @@ class MT5Broker:
             raise RuntimeError(f'Cannot select {symbol} in MT5 Market Watch.')
         self.symbol=symbol
     def close(self):self.mt5.shutdown()
-    def bars(self,count=5000):
-        rates=self.mt5.copy_rates_from_pos(self.symbol,self.mt5.TIMEFRAME_H1,1,count)
-        if rates is None:raise RuntimeError(f'MT5 history error: {self.mt5.last_error()}')
+    def bars(self,count=H1_HISTORY):
+        rates=closed_rates(self.mt5,self.symbol,self.mt5.TIMEFRAME_H1,count)
         return [Bar(int(r['time']),float(r['open']),float(r['high']),float(r['low']),float(r['close']))
                 for r in sorted(rates,key=lambda r:r['time'])]
     def status(self):

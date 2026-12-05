@@ -22,6 +22,10 @@ The bot does not trade retroactively when first started. It waits for a new comp
 
 ## Model and trade rules
 
+Version 0.6.0 requests up to 43,848 closed H1 candles for the automatic trader, replacing the previous 5,000-candle limit. On startup it trains both symbols and rebuilds their M15 analysis using H1/H4 context. In Learning status, **Retrain both markets** repeats this process and disarms the bot. The report shows actual dates, sample counts, scores and the previous H1 run. MT5 and the broker may supply fewer candles than requested.
+
+H1 model snapshots and coverage are saved in `private/training/`. Each run learns chronologically from the available history, scoring predictions before learning their outcomes. Repeating the same candles produces the same scores. More data can improve or worsen results. Increase MT5's **Max bars in chart** and load older chart history if the report shows limited coverage.
+
 A swing high or low is confirmed only after two later H1 candles close. A close above a confirmed swing high or below a confirmed swing low creates BOS or CHoCH. Wick sweeps are recorded but do not initiate orders. Seven causal features include candle body, close location, short and medium momentum, current structure direction and recent event direction.
 
 Online logistic regression predicts whether the close eight completed H1 bars later will be higher. Each prediction is stored in memory until its eight-bar label matures, then scored and used for training. Rebuilding from broker history on each new bar produces the same state without needing a separate model file. The bot needs at least 150 matured labels. It also requires its walk-forward Brier score to beat an up-frequency baseline before a trade is eligible. A bullish structure event requires a higher-close probability of 58% or more. A bearish event requires a higher-close probability of 42% or less. These gates can result in long periods without trades. The score is a price direction metric, not a trading performance result. When the model Brier score is above the baseline, the bot skips trading events in both paper and live modes and logs that reason.

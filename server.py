@@ -14,8 +14,9 @@ from broker import MT5Broker,SUPPORTED_SYMBOLS
 from strategies import StrategyBook
 from analyzer import Candle, analyze
 from code_updates import update_code
+from training import train_hourly,closed_rates
 
-VERSION='0.5.1'
+VERSION='0.6.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -31,6 +32,7 @@ broker=None
 market_reports={}
 update_lock=threading.Lock()
 restart_required=False
+training_status={'status':'queued','message':'Expanded training will start when MT5 connects.','results':{}}
 TOKEN=os.environ.get('AURUM_ADMIN_TOKEN','')
 if not TOKEN and (DATA/'admin_token.txt').exists():
     TOKEN=(DATA/'admin_token.txt').read_text().strip()
@@ -55,6 +57,8 @@ def run_update(pull=False):
                 return {'message':'Code was updated. Restart Aurum to load it.'}
             if pull and state['armed']:
                 raise ValueError('Disarm the bot before pulling code.')
+            if pull and training_status['status'] in ('queued','running'):
+                raise ValueError('Wait for training to finish before pulling code.')
         result=update_code(ROOT,pull)
         if 'to' in result:
             with lock:
@@ -64,17 +68,9 @@ def run_update(pull=False):
     finally:
         update_lock.release()
 
-def refresh_market_reports(mt5):
-    terminal = mt5.terminal_info()
-    max_bars = int(getattr(terminal, 'maxbars', 5000))
-
+def refresh_market_reports(mt5, force=False):
     def load_candles(symbol, frame, requested, point):
-        count = min(requested, max(1, max_bars-1))
-        rates = mt5.copy_rates_from_pos(symbol, frame, 1, count)
-        if rates is None and count > 5000:
-            rates = mt5.copy_rates_from_pos(symbol, frame, 1, 5000)
-        if rates is None:
-            raise RuntimeError(f'MT5 history is unavailable for {symbol}.')
+        rates = closed_rates(mt5,symbol,frame,requested)
         return [Candle(int(r['time']), float(r['open']), float(r['high']),
                        float(r['low']), float(r['close']), float(r['spread'])*point)
                 for r in sorted(rates, key=lambda row: row['time'])]
@@ -89,7 +85,7 @@ def refresh_market_reports(mt5):
                 raise RuntimeError(f'Waiting for {symbol} M15 history from MT5.')
             last = int(recent[0]['time'])
             previous = market_reports.get(symbol, {})
-            if previous.get('last') == last and time.time()-previous['built_at'] < 900:
+            if not force and previous.get('last') == last and time.time()-previous['built_at'] < 900:
                 report = previous.copy()
             else:
                 candles = load_candles(symbol, mt5.TIMEFRAME_M15, 175392, info.point)
@@ -104,6 +100,36 @@ def refresh_market_reports(mt5):
         with lock:
             market_reports[symbol] = report
 
+def run_training(mt5):
+    with lock:
+        if training_status['status']!='queued':
+            return
+        training_status.update(status='running',message='Loading Exness history.',results={})
+    failures=[]
+    for symbol in SUPPORTED_SYMBOLS:
+        with lock:
+            training_status['message']=f'Training {symbol} on available H1 history.'
+        try:
+            report=train_hourly(mt5,symbol,DATA/'training')
+        except Exception as exc:
+            report={'error':str(exc)}
+            failures.append(symbol)
+        with lock:
+            training_status['results'][symbol]=report
+    with lock:
+        training_status['message']='Rebuilding M15 models with H1 and H4 context.'
+    refresh_market_reports(mt5,force=True)
+    with lock:
+        for symbol, report in market_reports.items():
+            training_status['results'][symbol]['analyzer']={
+                key:report.get(key) for key in ('error','candles','first','last','model')
+            }
+            if report.get('error') and symbol not in failures:
+                failures.append(symbol)
+        training_status.update(status='partial' if failures else 'completed',finished_at=time.time(),
+                               message='Some training failed. Review each market below.' if failures
+                               else 'Training completed using available Exness candles.')
+
 def worker(symbol):
     global broker
     while True:
@@ -112,6 +138,7 @@ def worker(symbol):
             status=broker.status()
             if not status['connected']:
                 raise RuntimeError('MT5 terminal is disconnected.')
+            run_training(broker.mt5)
             bars=broker.bars()
             readings,model=inspect(bars)
             latest=readings[-1] if readings else None
@@ -162,6 +189,8 @@ def worker(symbol):
                     state['live']=False
                     write_state()
                 snapshot.update(connection='error',last_error=str(exc),account=None,decision=None,reading=None)
+                if training_status['status']=='running':
+                    training_status.update(status='failed',message=str(exc))
                 market_reports.clear()
             if broker is not None:
                 try:broker.close()
@@ -202,6 +231,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         with lock:
             if path=='/api/status':self.reply(200,{'runtime':snapshot,'settings':state});return
+            if path=='/api/training':self.reply(200,training_status);return
             if path=='/api/analyzer':self.reply(200,market_reports);return
             if path=='/api/strategies':
                 self.reply(200,strategy_book.snapshot());return
@@ -216,10 +246,23 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         try:
             body=self.json_body()
+            if self.path=='/api/training':
+                with lock:
+                    if update_lock.locked() or restart_required:
+                        raise ValueError('Finish the code update and restart Aurum before training.')
+                    if training_status['status'] in ('queued','running'):
+                        raise ValueError('Training is already queued or running.')
+                    state.update(armed=False,live=False)
+                    write_state()
+                    training_status.update(status='queued',message='Training queued. Bot disarmed.')
+                    self.reply(202,training_status)
+                return
             if self.path=='/api/settings':
                 if set(body)-{'armed','live','risk_percent','daily_limit','max_lots'}:raise ValueError('Unknown setting.')
                 with lock:
                     changes={}
+                    if body.get('armed') and training_status['status'] in ('queued','running'):
+                        raise ValueError('Training is in progress. Review its results before starting the bot.')
                     if body.get('armed') and (update_lock.locked() or restart_required):
                         raise ValueError('Wait for the GitHub operation to finish. Restart Aurum if code was updated.')
                     for key in ('risk_percent','daily_limit','max_lots'):
