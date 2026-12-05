@@ -55,9 +55,10 @@ def worker(symbol):
                                 bars=len(bars),last_close=bars[-1].close if bars else None,
                                 last_bar=bars[-1].time if bars else None,model=model,
                                 reading=vars(latest) if latest else None)
-                account_id=f"{status['server']}:{status['account']}:{symbol}"
+                account_id=f"{status['server']}:{status['account']}:{status['symbol']}"
                 if state['last_account']!=account_id:
                     state['armed']=False
+                    state['live']=False
                     state['last_account']=account_id
                     state['last_bar']=bars[-1].time if bars else None
                     write_state()
@@ -75,7 +76,12 @@ def worker(symbol):
                         except Exception as exc:log('blocked',str(exc))
                     else:log('decision',reason if state['armed'] else 'Bot disarmed.')
         except Exception as exc:
-            with lock:snapshot.update(connection='error',last_error=str(exc))
+            with lock:
+                if state['armed'] or state['live']:
+                    state['armed']=False
+                    state['live']=False
+                    write_state()
+                snapshot.update(connection='error',last_error=str(exc),account=None)
             if broker is not None:
                 try:broker.close()
                 except Exception:pass
@@ -142,8 +148,10 @@ class Handler(BaseHTTPRequestHandler):
                     for key in ('armed','live'):
                         if key in body:
                             if not isinstance(body[key],bool):raise ValueError('Expected true or false.')
-                            if key=='live' and body[key] and not snapshot.get('account',{}).get('trade_allowed'):
-                                raise ValueError('MT5 terminal is not ready to trade.')
+                            if body[key] and key in ('armed','live'):
+                                account=snapshot.get('account') or {}
+                                if snapshot['connection']!='connected' or not account.get('trade_allowed') or not snapshot.get('bars'):
+                                    raise ValueError('Connect a trade-enabled MT5 account and load gold history before starting the bot.')
                             changes[key]=body[key]
                     state.update(changes)
                     write_state();log('settings',{k:state[k] for k in body})
