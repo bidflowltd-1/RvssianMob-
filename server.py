@@ -15,7 +15,7 @@ from broker import MT5Broker,SUPPORTED_SYMBOLS
 from strategies import StrategyBook
 from analyzer import Candle, analyze
 
-VERSION='0.4.0'
+VERSION='0.4.1'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)

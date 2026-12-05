@@ -1,9 +1,11 @@
 const $=id=>document.getElementById(id);
 let token='';
+const sessionKey='aurum-admin-session';
+try { token=sessionStorage.getItem(sessionKey)||''; } catch {}
 async function api(path,body){
   const res=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'X-Admin-Token':token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});
   const data=await res.json();
-  if(!res.ok)throw Error(data.error||'Request failed.');
+  if(!res.ok)throw Object.assign(Error(data.error||'Request failed.'),{status:res.status});
   return data;
 }
 const stamp=t=>t?new Date(t*1000).toLocaleString():'—';
@@ -56,8 +58,8 @@ function renderMarketReports(reports) {
     };
     add('h3', symbol);
     const report = reports[symbol];
-    if (!report || report.error) {
-      add('p', report?.error || 'Waiting for Exness MT5 history.');
+    if (!report || report.error || !report.context || !report.model || !Array.isArray(report.strategies)) {
+      add('p', report?.error || (report ? 'Restart Aurum to load the H4, H1 and M15 report.' : 'Waiting for Exness MT5 history.'));
       return card;
     }
     const q = report.quote;
@@ -153,11 +155,12 @@ $('strategyForm').onsubmit = event => {
   changeStrategy('strategies', {name: fields.get('name'), rules});
 };
 async function refresh(){
+ const requestedToken=token;
  try{
-  const [data,events,strategies,reports]=await Promise.all([api('status'),api('events'),api('strategies'),api('analyzer')]);
-  renderStrategies(strategies);
-  renderMarketReports(reports);
+  const data=await api('status');
+  if(token!==requestedToken)return;
   $('login').hidden=true;$('workspace').hidden=false;
+  try { sessionStorage.setItem(sessionKey,token); } catch {}
   const r=data.runtime,s=data.settings,m=r.model||{};
   setText('connection',r.connection);
   setText('account',r.account?r.account.server+' · account '+r.account.account+' · '+r.account.symbol+' · equity '+r.account.currency+' '+r.account.equity.toFixed(2):r.last_error||'Waiting for terminal');
@@ -179,15 +182,46 @@ async function refresh(){
   if(document.activeElement!==$('lots'))$('lots').value=s.max_lots;
   setText('learning',(m.resolved||0)+' labels learned · '+(m.scored||0)+' walk-forward forecasts scored · model Brier '+(m.brier?.toFixed(3)||'—')+' · baseline '+(m.baseline_brier?.toFixed(3)||'—'));
   setText('version','Running version '+r.version);
+  const panels=await Promise.allSettled([
+    api('strategies').then(renderStrategies),
+    api('analyzer').then(renderMarketReports),
+    api('events').then(renderEvents),
+  ]);
+  if(panels[0].status==='rejected')setText('strategyNotice','Strategy history is temporarily unavailable.');
+  if(panels[1].status==='rejected')setText('marketReports','Market analysis is temporarily unavailable.');
+  if(panels[2].status==='rejected')setText('events','The decision log is temporarily unavailable.');
+ }catch(err){
+   if(token!==requestedToken)return;
+   if(err.status===401)clearSession();
+   notice(err.status===401?'The running Aurum server rejected this token. Use private/admin_token.txt from the folder you launched.':err.message);
+ }
+}
+function renderEvents(events){
   $('events').replaceChildren(...events.map(e=>{
     const div=document.createElement('div');div.className='event';
     const title=document.createElement('strong'),detail=document.createElement('div'),time=document.createElement('small');
     title.textContent=e.kind;detail.textContent=typeof e.detail==='string'?e.detail:JSON.stringify(e.detail);
     time.textContent=stamp(e.time);div.append(title,detail,time);return div;
   }));
- }catch(err){notice(err.message)}
 }
-$('connect').onclick=async()=>{token=$('token').value.trim();$('token').value='';await refresh()};
+function clearSession(){
+  token='';
+  try { sessionStorage.removeItem(sessionKey); } catch {}
+  $('workspace').hidden=true;
+  $('login').hidden=false;
+}
+const signOut=document.createElement('button');
+signOut.textContent='Sign out';
+signOut.onclick=()=>{clearSession();notice('Signed out.');};
+$('workspace').prepend(signOut);
+$('connect').onclick=async()=>{
+  token=$('token').value.trim();
+  $('token').value='';
+  notice('');
+  if(token)await refresh();
+  else notice('Enter your admin token.');
+};
+$('token').onkeydown=event=>{if(event.key==='Enter')$('connect').click();};
 $('arm').onclick=async()=>{try{await api('settings',{armed:true});notice('Bot armed.');await refresh()}catch(err){notice(err.message)}};
 $('stop').onclick=async()=>{try{await api('settings',{armed:false});notice('Bot disarmed.');await refresh()}catch(err){notice(err.message)}};
 $('live').onchange=async e=>{try{await api('settings',{live:e.target.checked});notice(e.target.checked?'Live orders enabled.':'Paper mode enabled.');await refresh()}catch(err){notice(err.message);await refresh()}};
@@ -195,3 +229,4 @@ $('save').onclick=async()=>{try{await api('settings',{risk_percent:+$('risk').va
 $('check').onclick=async()=>{try{const r=await api('updates');notice(r.configured?'Git origin is configured. Disarm before pulling updates.':'No Git origin configured yet.')}catch(err){notice(err.message)}};
 $('update').onclick=async()=>{try{const r=await api('updates',{});notice(r.message)}catch(err){notice(err.message)}};
 setInterval(()=>{if(token&&!document.hidden)refresh()},15000);
+if(token)refresh();
