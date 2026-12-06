@@ -22,7 +22,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.21.0'
+VERSION='0.22.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -37,6 +37,7 @@ snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{}
           'background':os.environ.get('AURUM_BACKGROUND')=='1'}
 broker=None
 live_feed=None
+uno_process=None
 market_reports={}
 account_trades={'error':'Waiting for MT5 account trades.'}
 update_lock=threading.Lock()
@@ -371,7 +372,9 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
             return
         with lock:
-            if path=='/api/status':self.reply(200,{'runtime':snapshot,'settings':state});return
+            if path=='/api/status':
+                self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status()),'settings':state})
+                return
             if path=='/api/training':self.reply(200,training_status);return
             if path=='/api/trades':self.reply(200,account_trades);return
             if path=='/api/analyzer':
@@ -493,8 +496,41 @@ def load_market(symbol):
         write_state()
     snapshot['symbol']=symbol
 
+def uno_paper_status():
+    if uno_process is not None and uno_process.exitcode is not None:
+        return {'message':'Paper monitor stopped. Restart Aurum to reconnect.'}
+    try:
+        data=json.loads((DATA/'uno-deeper-forward.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {'message':'Waiting for the BTC paper monitor.'}
+    if time.time()-data.get('heartbeat',0)>30:
+        return {'message':'Waiting for a fresh BTC paper update.'}
+    if not data.get('feed_ready', data.get('status','').startswith('Quotes, closed M15')):
+        return {'message':data.get('status') or 'Waiting for MT5.'}
+    opened=data.get('open',{}).get('deeper_close')
+    if opened:
+        return {'message':'Paper position open','entry':opened['entry']}
+    pending=data.get('pending')
+    if pending and time.time()<=pending['due']:
+        return {'message':'Waiting for a deeper M15 close','low':pending['low'],
+                'high':pending['high'],'due':pending['due']}
+    last=data['decisions'][-1] if data.get('decisions') else {}
+    if last.get('decision')=='Wait' and last.get('h1')!=last.get('h4'):
+        return {'message':'Waiting for H1 and H4 to agree.'}
+    return {'message':last.get('decision') if last.get('decision') not in (None,'Wait')
+            else 'Watching for a confirmed M15 setup.'}
+
+
+def run_uno_paper(stop):
+    import uno_forward
+    try:
+        uno_forward.main(stop)
+    finally:
+        uno_forward.mt5.shutdown()
+
+
 def main():
-    global live_feed
+    global live_feed,uno_process
     import multiprocessing
     multiprocessing.freeze_support()
     parser=argparse.ArgumentParser()
@@ -506,11 +542,21 @@ def main():
     with ThreadingHTTPServer((args.host,args.port),Handler) as http:
         load_market(args.symbol)
         live_feed=LiveFeed()
+        context=multiprocessing.get_context('spawn')
+        uno_stop=context.Event()
+        uno_process=context.Process(target=run_uno_paper,args=(uno_stop,),daemon=True)
         live_feed.start()
         try:
+            uno_process.start()
             threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
             print(f'Aurum {VERSION} dashboard for {args.symbol} listening on http://{args.host}:{args.port}')
             http.serve_forever()
         finally:
+            uno_stop.set()
+            if uno_process.pid is not None:
+                uno_process.join(timeout=5)
+                if uno_process.is_alive():
+                    uno_process.terminate()
+                    uno_process.join(timeout=2)
             live_feed.close()
 if __name__=='__main__':main()

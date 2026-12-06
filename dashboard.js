@@ -631,6 +631,11 @@ async function refresh(){
   setText('engineSummary',patterns?'Executing M15 patterns with H1/H4 confirmation · '+(r.execution_symbols||[]).join(' + '):'Executing the previous H1 structure strategy');
   if(patterns)setText('bar',r.execution_bar?'Latest evaluated M15 candle · '+stamp(r.execution_bar):'Waiting for current M15 analysis');
   setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
+  const uno=r.uno_paper;
+  let paperStatus=uno?.message || 'Waiting for the BTC paper monitor.';
+  if(uno?.due)paperStatus+=' · '+priceText('BTCUSDm',uno.low)+'–'+priceText('BTCUSDm',uno.high)+' until '+stamp(uno.due);
+  if(uno?.entry!=null)paperStatus+=' · Entry '+priceText('BTCUSDm',uno.entry);
+  setText('unoPaper',paperStatus);
   $('live').checked=s.live;
   const ready=r.connection==='connected' && r.account?.connected && r.bars>0;
   const liveReady=ready && r.account.trade_allowed;

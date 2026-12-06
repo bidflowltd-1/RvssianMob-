@@ -4,7 +4,7 @@ A Windows MT5 bot for Exness gold and Bitcoin, controlled through a phone app. T
 
 ## BTC Uno Reverse paper monitor
 
-With MT5 connected and the Windows environment installed, run **Start-Uno-Forward.cmd** to start the BTCUSDm paper monitor. It records simulated trades locally. The dashboard’s order controls operate separately.
+Aurum starts the BTCUSDm paper monitor automatically during normal and background startup. Open **Bot control** to see its current decision, pullback price range and expiry, or open paper entry. It records simulated trades locally.
 
 After an aligned H1/H4 setup confirms on M15, the monitor waits up to four more M15 candles for a better close inside the 61.8%–78.6% Fibonacci zone. A wick touching 100%, a move to the target before entry, or a loss of higher-timeframe alignment cancels the setup. The monitor records a paper entry only if a fresh quote still qualifies. Run **Run-Entry-Study.cmd** to replay the entry comparison on your MT5 history.
 

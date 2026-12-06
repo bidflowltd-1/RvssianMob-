@@ -3,6 +3,7 @@ import json
 import msvcrt
 import os
 import time
+from threading import Event
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -140,26 +141,39 @@ def decide(state, at, point):
                 decision="; ".join(notes) if notes else "Wait")
 
 
-def main():
+def main(stop=None):
+    if stop is None:
+        stop = Event()
     ROOT.mkdir(exist_ok=True)
     with STATE.with_suffix(".lock").open("a+b") as lock:
-        lock.seek(0)
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        if not mt5.initialize() or not mt5.symbol_select(SYMBOL, True):
-            raise SystemExit("MT5 unavailable")
-        info = mt5.account_info()
-        if ORIGINAL_STATE.exists():
-            identity = json.loads(ORIGINAL_STATE.read_text())["account"]
-        elif info:
-            identity = [info.server, info.login]
-        else:
-            raise SystemExit("Waiting for MT5 account")
-        state = json.loads(STATE.read_text()) if STATE.exists() else dict(
-            account=identity, open={}, closed=[], pending=None, swing=None, used=False, decisions=[])
-        while True:
+        while not stop.is_set():
+            lock.seek(0)
             try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except PermissionError:
+                # An existing monitor owns this ledger. Resume when it exits.
+                stop.wait(10)
+        if stop.is_set():
+            return
+        state = json.loads(STATE.read_text()) if STATE.exists() else dict(
+            account=json.loads(ORIGINAL_STATE.read_text())["account"] if ORIGINAL_STATE.exists() else None,
+            open={}, closed=[], pending=None, swing=None, used=False, decisions=[])
+        connected = False
+        while not stop.is_set():
+            state["feed_ready"] = False
+            try:
+                if not connected:
+                    connected = mt5.initialize() and mt5.symbol_select(SYMBOL, True)
+                    if not connected:
+                        raise ValueError("Waiting for MT5 and BTCUSDm")
                 info = mt5.account_info()
-                if not info or [info.server,info.login] != state["account"]:
+                if not info:
+                    connected = False
+                    raise ValueError("Waiting for MT5 account")
+                if state["account"] is None:
+                    state["account"] = [info.server, info.login]
+                if [info.server,info.login] != state["account"]:
                     raise ValueError("Waiting for original MT5 account")
                 clock = read_candle_clock(mt5,SYMBOL)
                 tick = mt5.symbol_info_tick(SYMBOL)
@@ -173,11 +187,12 @@ def main():
                     decision = decide(staged, at, mt5.symbol_info(SYMBOL).point)
                     staged["decisions"].append(decision)
                     state = staged
+                state["feed_ready"] = clock["ready"]
             except Exception as exc:
                 state["status"] = str(exc)
             state["heartbeat"] = time.time()
             save(state)
-            time.sleep(4)
+            stop.wait(4)
 
 
 if __name__ == "__main__":
