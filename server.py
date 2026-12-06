@@ -25,7 +25,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.26.0'
+VERSION='0.26.1'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -122,6 +122,8 @@ def refresh_market_reports(mt5, force=False):
                         report.get('gold_opportunity'),report['timing']['ready'])
                 except (OSError,sqlite3.Error) as exc:
                     report['gold_trial']={'error':str(exc)}
+            if symbol=='XAUUSDm' and 'gold_trial' not in report:
+                report['gold_trial_status']='Connect Windows MT5 to an Exness demo account to run this paper trial.'
             if rebuilt:
                 folder=DATA/'training'
                 folder.mkdir(exist_ok=True)

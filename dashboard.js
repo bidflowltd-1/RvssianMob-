@@ -310,6 +310,7 @@ analyzerPanel.id='analyzer';
 analyzerPanel.innerHTML = `
   <h2>Market analyzer</h2>
   <p>H4 trend · H1 structure · M15 entry. Signals use closed candles and live Exness quotes.</p>
+  <section><h3>Gold breakout forward trial</h3><div id="goldTrialBody" role="status">Waiting for the gold market report.</div></section>
   <div id="marketReports" class="grid"></div>
   <p>Official release calendars · <a href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener noreferrer">Fed decisions</a> · <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">US inflation and jobs</a></p>
   <details><summary>How to read the backtests</summary>
@@ -388,6 +389,21 @@ function renderStrategyComparison(data){
   add(strategyComparison,'p','For a new execution version, open Settings → Strategy. Version selection disarms Aurum and selects paper mode.');
 }
 function renderMarketReports(reports) {
+  const report=reports?.XAUUSDm;
+  const hostTrial=$('goldTrialBody');
+  hostTrial.replaceChildren();
+  const add=(tag,value)=>{const node=document.createElement(tag);node.textContent=value;hostTrial.append(node);};
+    if(report?.gold_trial){
+      const trial=report.gold_trial;
+      if(trial.error)add('p',trial.error);
+      else {
+        add('p',trial.candidate.trades+' / 30 candidate paper closes · '+trial.opportunities+' observed breakouts');
+        for(const [label,stats] of [['After-cost rule',trial.candidate],['Full breakout filters',trial.reference],['Candidate skips',trial.skipped]])
+          add('p',label+' · '+stats.trades+' resolved · '+stats.net_r.toFixed(2)+' R · drawdown '+stats.max_drawdown_r.toFixed(2)+' R');
+        add('p','Demo-feed paper replay · opening spread + 0.02R modeled costs. Skipped opportunities can overlap.');
+      }
+    }
+    else add('p',report?.error || report?.gold_trial_status || 'Waiting for the Exness demo account and gold candle history.');
   comparison.replaceChildren();
   const rows=[];
   for(const [symbol,report] of Object.entries(reports)){
@@ -477,17 +493,6 @@ function renderMarketReports(reports) {
       }
     }
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
-    if(report.gold_trial){
-      const trial=report.gold_trial;
-      add('h3','Gold breakout forward trial');
-      if(trial.error)add('p',trial.error);
-      else {
-        add('p',trial.candidate.trades+' / 30 candidate paper closes · '+trial.opportunities+' observed breakouts');
-        for(const [label,stats] of [['After-cost rule',trial.candidate],['Full breakout filters',trial.reference],['Candidate skips',trial.skipped]])
-          add('p',label+' · '+stats.trades+' resolved · '+stats.net_r.toFixed(2)+' R · drawdown '+stats.max_drawdown_r.toFixed(2)+' R');
-        add('p','Demo-feed paper replay · opening spread + 0.02R modeled costs. Skipped opportunities can overlap.');
-      }
-    }
     if(report.swing_structure){
       const details=add('details','');
       add('summary','Confirmed swing structure · HH / HL / LH / LL',details);
@@ -770,7 +775,7 @@ async function refresh(){
     api('comparison').then(renderStrategyComparison).catch(()=>{comparisonSignature='';strategyComparison.textContent='Strategy comparison is temporarily unavailable. Retrying on the next refresh.';}),
   ]);
   if(panels[0].status==='rejected')setText('strategyNotice','Strategy history is temporarily unavailable.');
-  if(panels[1].status==='rejected')setText('marketReports','Market analysis is temporarily unavailable.');
+  if(panels[1].status==='rejected'){setText('marketReports','Market analysis is temporarily unavailable.');setText('goldTrialBody','Gold trial status unavailable. Reconnecting to Aurum.');}
   if(panels[2].status==='rejected')setText('events','The decision log is temporarily unavailable.');
   if(panels[3].status==='rejected')setText('trainingStatus','Training status is unavailable. Restart Aurum after updating.');
   if(panels[4].status==='rejected')setText('tradeAccountStatus','Account trades are unavailable. Restart Aurum after updating.');
