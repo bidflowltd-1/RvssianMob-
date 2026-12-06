@@ -477,6 +477,17 @@ function renderMarketReports(reports) {
       }
     }
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
+    if(report.gold_trial){
+      const trial=report.gold_trial;
+      add('h3','Gold breakout forward trial');
+      if(trial.error)add('p',trial.error);
+      else {
+        add('p',trial.candidate.trades+' / 30 candidate paper closes · '+trial.opportunities+' observed breakouts');
+        for(const [label,stats] of [['After-cost rule',trial.candidate],['Full breakout filters',trial.reference],['Candidate skips',trial.skipped]])
+          add('p',label+' · '+stats.trades+' resolved · '+stats.net_r.toFixed(2)+' R · drawdown '+stats.max_drawdown_r.toFixed(2)+' R');
+        add('p','Demo-feed paper replay · opening spread + 0.02R modeled costs. Skipped opportunities can overlap.');
+      }
+    }
     if(report.swing_structure){
       const details=add('details','');
       add('summary','Confirmed swing structure · HH / HL / LH / LL',details);
@@ -991,3 +1002,4 @@ document.addEventListener('visibilitychange',()=>{
   else if(token){pollLive();refresh();}
 });
 if(token)refresh();
+

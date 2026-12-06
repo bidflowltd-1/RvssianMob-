@@ -1,6 +1,7 @@
 """Local MT5 worker and mobile admin dashboard. Run on the same Windows PC as MT5."""
 from __future__ import annotations
 import argparse
+import sqlite3
 import hmac
 import json
 import os
@@ -14,6 +15,7 @@ from broker import MT5Broker,SUPPORTED_SYMBOLS
 from strategies import StrategyBook
 from strategy_comparison import build_comparison
 from analyzer import Candle, analyze
+from gold_trial import observe
 from code_updates import update_code
 from training import train_hourly,closed_rates
 from account_trades import trade_snapshot
@@ -23,7 +25,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.25.0'
+VERSION='0.26.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -114,6 +116,12 @@ def refresh_market_reports(mt5, force=False):
             if not after or (after.login,after.server)!=(report_account.login,report_account.server):
                 raise RuntimeError('MT5 account changed during candle analysis.')
             report['timing']=read_candle_clock(mt5,symbol,report['last'])
+            if rebuilt and symbol=='XAUUSDm' and getattr(after,'trade_mode',None)==getattr(mt5,'ACCOUNT_TRADE_MODE_DEMO',0):
+                try:
+                    report['gold_trial']=observe(DATA/'gold-forward.sqlite',int(after.login),after.server,candles,
+                        report.get('gold_opportunity'),report['timing']['ready'])
+                except (OSError,sqlite3.Error) as exc:
+                    report['gold_trial']={'error':str(exc)}
             if rebuilt:
                 folder=DATA/'training'
                 folder.mkdir(exist_ok=True)

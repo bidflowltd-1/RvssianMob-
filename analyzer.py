@@ -227,6 +227,7 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
     h4 = structure_context(four_hourly, 14400, decisions)
     _, model = inspect(candles)
     split = len(candles)*3//4
+    gold_opportunity = None
     strategies = []
     personal_candidates = defaultdict(list)
     breakouts = [signal(candles[i-LOOKBACK:i], candles[i], SETUPS[0])
@@ -263,6 +264,9 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
             if 'retest' in candidates[j]:
                 setup['retest'] = candidates[j]['retest']
             signals.append(setup)
+        if symbol=='XAUUSDm' and name==SETUPS[0] and setups[-1].get('direction'):
+            gold_opportunity=dict(plan=setups[-1],candidate=forecasts[-1]['checks']['costs'],
+                                  reference=forecasts[-1]['qualified'])
         latest = signals[-1]
         strategies.append(dict(name=name, signal=latest,
                                diagnostics=rejection_report(candles,candidates,setups,forecasts,split),
@@ -283,8 +287,9 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
     personal, trades = evaluate_personal(candles, personal_candidates, start)
     if personal_ledger is not None:
         personal_ledger.update(trades)
-    return dict(swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
+    return dict(gold_opportunity=gold_opportunity,swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
                 candles=len(candles), strategies=strategies, model=model, reaction=market_reaction(candles),
                 context={'H4': h4[-1], 'H1': h1[-1]},
                 coverage={name: {'count': len(bars), 'first': bars[0].time if bars else None}
                           for name, bars in [('H4', four_hourly), ('H1', hourly), ('M15', candles)]})
+
