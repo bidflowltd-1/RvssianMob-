@@ -11,18 +11,18 @@ RETEST_FEATURES = ('Breakout distance in ATR', 'Time to retest', 'Touch relative
                    'Reclaim distance in ATR', 'Pre-break directional efficiency')
 
 
-def trade_outcome(candles, index, setup, end, extra_cost_r=EXTRA_COST_R):
+def trade_outcome(candles, index, setup, end, extra_cost_r=EXTRA_COST_R, *, period=900, max_hold=MAX_HOLD):
     if index+1 >= end or 'direction' not in setup:
         return None
     first = candles[index+1]
-    if first.time-candles[index].time != 900:
+    if first.time-candles[index].time != period:
         return None
     side = setup['direction']
     entry = first.open+(first.spread if side > 0 else 0)
     risk = side*(entry-setup['stop'])
     if not setup['zone'][0] <= entry <= setup['zone'][1] or risk <= 0 or side*(setup['target']-entry) <= 0:
         return None
-    deadline = index+MAX_HOLD
+    deadline = index+max_hold
     for j in range(index+1, min(deadline+1, end)):
         bar = candles[j]
         offset = bar.spread if side < 0 else 0

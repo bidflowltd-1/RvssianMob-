@@ -1,0 +1,92 @@
+{
+  "symbol": "BTCUSDm",
+  "first": 1792309500,
+  "split": 1795508100,
+  "last": 1796573700,
+  "results": {
+    "earlier": {
+      "confirmed": 10,
+      "adaptive_wait": 10,
+      "strategies": {
+        "immediate": {
+          "trades": 10,
+          "wins": 4,
+          "win_rate": 0.4,
+          "interval": [
+            0.16817758120350967,
+            0.6873304525498135
+          ],
+          "net_r": -3.333032099309573,
+          "mean_r": -0.3333032099309573,
+          "max_drawdown_r": 3.777367189934137
+        },
+        "deeper_close": {
+          "trades": 4,
+          "wins": 3,
+          "win_rate": 0.75,
+          "interval": [
+            0.3006360524426366,
+            0.9544139373553637
+          ],
+          "net_r": 0.9010407551494276,
+          "mean_r": 0.2252601887873569,
+          "max_drawdown_r": 1.02
+        },
+        "adaptive": {
+          "trades": 4,
+          "wins": 3,
+          "win_rate": 0.75,
+          "interval": [
+            0.3006360524426366,
+            0.9544139373553637
+          ],
+          "net_r": 0.9010407551494276,
+          "mean_r": 0.2252601887873569,
+          "max_drawdown_r": 1.02
+        }
+      }
+    },
+    "holdout": {
+      "confirmed": 5,
+      "adaptive_wait": 5,
+      "strategies": {
+        "immediate": {
+          "trades": 4,
+          "wins": 2,
+          "win_rate": 0.5,
+          "interval": [
+            0.15003570882017148,
+            0.8499642911798285
+          ],
+          "net_r": 0.5929557564989811,
+          "mean_r": 0.14823893912474528,
+          "max_drawdown_r": 2.04
+        },
+        "deeper_close": {
+          "trades": 3,
+          "wins": 2,
+          "win_rate": 0.6666666666666666,
+          "interval": [
+            0.2076549551264879,
+            0.9385096847238394
+          ],
+          "net_r": 4.338680176986191,
+          "mean_r": 1.4462267256620638,
+          "max_drawdown_r": 1.0199999999999996
+        },
+        "adaptive": {
+          "trades": 3,
+          "wins": 2,
+          "win_rate": 0.6666666666666666,
+          "interval": [
+            0.2076549551264879,
+            0.9385096847238394
+          ],
+          "net_r": 4.338680176986191,
+          "mean_r": 1.4462267256620638,
+          "max_drawdown_r": 1.0199999999999996
+        }
+      }
+    }
+  }
+}

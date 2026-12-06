@@ -2,6 +2,12 @@
 
 A Windows MT5 bot for Exness gold and Bitcoin, controlled through a phone app. The Windows MT5 terminal must be installed, signed in and left running. The active strategy reads broker candles, qualifies setups, and submits orders through that terminal. The dashboard shows connection, training results, decisions, account trades, risk controls and updates.
 
+## BTC Uno Reverse paper monitor
+
+With MT5 connected and the Windows environment installed, run **Start-Uno-Forward.cmd** to start the BTCUSDm paper monitor. It records simulated trades locally. The dashboard’s order controls operate separately.
+
+After an aligned H1/H4 setup confirms on M15, the monitor waits up to four more M15 candles for a better close inside the 61.8%–78.6% Fibonacci zone. A wick touching 100%, a move to the target before entry, or a loss of higher-timeframe alignment cancels the setup. The monitor records a paper entry only if a fresh quote still qualifies. Run **Run-Entry-Study.cmd** to replay the entry comparison on your MT5 history.
+
 ## First run
 
 Aurum supports `XAUUSDm` (gold) and `BTCUSDm` (Bitcoin). Run one Aurum instance. Pattern execution watches both by default; select gold only, Bitcoin only, or both in the strategy version form. The startup `--symbol` option selects the primary H1 benchmark and the market traded when using the previous H1 strategy.
