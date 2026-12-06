@@ -462,6 +462,20 @@ function renderMarketReports(reports) {
       }
     }
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
+    if(report.swing_structure){
+      const details=add('details','');
+      add('summary','Confirmed swing structure · HH / HL / LH / LL',details);
+      for(const [frame,reading] of Object.entries(report.swing_structure)){
+        const high=reading.high,low=reading.low;
+        add('p',frame+' · '+(reading.direction===1?'Bullish HH + HL':reading.direction===-1?'Bearish LH + LL':'Neutral / unconfirmed'),details);
+        for(const swing of [high,low].filter(Boolean)){
+          add('p',(swing.label||'Initial '+swing.kind)+' · '+swing.price+
+            ' · pivot '+stamp(swing.time)+' · confirmed '+stamp(swing.confirmed_at),details);
+        }
+        if(reading.invalidation)add('p',reading.invalidation,details);
+      }
+      add('p','Five-candle pivots confirm after two later candles close. Equal or conflicting swings are neutral. H1 and H4 must agree with an entry.',details);
+    }
     const context = add('div', '');
     let entryTile;
     context.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px';

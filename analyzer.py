@@ -1,5 +1,6 @@
 """Compare setups on closed M15 candles with H1 and H4 context."""
 from bisect import bisect_right
+from swing_structure import track_swings
 from collections import defaultdict
 from chart_ideas import discover
 from btc_pullback import evaluate as evaluate_btc_pullback
@@ -145,19 +146,14 @@ def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R, retest_regim
 def structure_context(candles, period, decision_times):
     """Align each decision to the last fully closed higher timeframe bar."""
     ends = [bar.time+period for bar in candles]
-    readings, _ = inspect(candles)
-    breaks = [event for event in readings if event.event in ('BOS', 'CHoCH')]
-    confirmed = [event.time+period for event in breaks]
+    swings = track_swings(candles)
     context = []
     for at in decision_times:
         count = bisect_right(ends, at)
-        index = bisect_right(confirmed, at)-1
         if count < 20 or at-ends[count-1] >= period:
             context.append(None)
-        elif index < 0:
-            context.append(0)
         else:
-            context.append(breaks[index].direction)
+            context.append(swings[count-1]['direction'])
     return context
 
 
@@ -263,7 +259,7 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
     personal, trades = evaluate_personal(candles, personal_candidates, start)
     if personal_ledger is not None:
         personal_ledger.update(trades)
-    return dict(chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
+    return dict(swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
                 candles=len(candles), strategies=strategies, model=model,
                 context={'H4': h4[-1], 'H1': h1[-1]},
                 coverage={name: {'count': len(bars), 'first': bars[0].time if bars else None}
