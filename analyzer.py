@@ -7,6 +7,7 @@ from btc_pullback import evaluate as evaluate_btc_pullback
 from personal_strategy import evaluate as evaluate_personal
 from collections import namedtuple
 from math import isfinite
+from statistics import median
 from core import inspect, validated
 from outcome_model import trade_outcome, learn_setups, EXTRA_COST_R
 from patterns import wilson_interval,required_rate
@@ -16,6 +17,29 @@ RETEST = 'Breakout retest'
 SETUPS = ('Range breakout', 'Liquidity sweep', RETEST)
 LOOKBACK = 20
 M15 = 900
+
+
+def market_reaction(candles):
+    window = candles[-21:]
+    if len(window) < 21 or any(b.time-a.time != M15 for a,b in zip(window,window[1:])):
+        return None
+    previous, current = window[:-1], window[-1]
+    typical_range = median(b.high-b.low for b in previous)
+    typical_spread = median(b.spread for b in previous)
+    upper = max(b.high for b in previous)
+    lower = min(b.low for b in previous)
+    if current.close > upper:
+        action = 'Closed above the prior range'
+    elif current.close < lower:
+        action = 'Closed below the prior range'
+    elif current.high > upper and current.low < lower:
+        action = 'Crossed both edges and closed back inside'
+    elif current.high > upper or current.low < lower:
+        action = 'Crossed a range edge and closed back inside'
+    else:
+        action = 'Stayed inside the prior range'
+    return dict(action=action, range_ratio=(current.high-current.low)/typical_range if typical_range>0 else None,
+                spread_ratio=current.spread/typical_spread if typical_spread>0 else None)
 
 
 def signal(history, bar, strategy):
@@ -260,7 +284,7 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
     if personal_ledger is not None:
         personal_ledger.update(trades)
     return dict(swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
-                candles=len(candles), strategies=strategies, model=model,
+                candles=len(candles), strategies=strategies, model=model, reaction=market_reaction(candles),
                 context={'H4': h4[-1], 'H1': h1[-1]},
                 coverage={name: {'count': len(bars), 'first': bars[0].time if bars else None}
                           for name, bars in [('H4', four_hourly), ('H1', hourly), ('M15', candles)]})

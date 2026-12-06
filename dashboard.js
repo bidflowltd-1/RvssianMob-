@@ -311,6 +311,7 @@ analyzerPanel.innerHTML = `
   <h2>Market analyzer</h2>
   <p>H4 trend · H1 structure · M15 entry. Signals use closed candles and live Exness quotes.</p>
   <div id="marketReports" class="grid"></div>
+  <p>Official release calendars · <a href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener noreferrer">Fed decisions</a> · <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">US inflation and jobs</a></p>
   <details><summary>How to read the backtests</summary>
     <p>The outcome model learns whether the target is hit before the stop within 24 M15 candles. Timeouts count as no target. It learns only after an exit candle closes. The replay enters at the next M15 open inside the zone. Stop wins if both levels are touched. Recorded spread is included, plus an assumed 0.02 R per completed trade for additional costs. This allowance is a sensitivity assumption. Actual commission, swap and slippage need verification against Exness fills. Selected trades never overlap within one setup. Models continue learning as outcomes mature throughout each test period.</p>
   </details>`;
@@ -491,6 +492,13 @@ function renderMarketReports(reports) {
       add('p','Five-candle pivots confirm after two later candles close. Equal or conflicting swings are neutral. H1 and H4 must agree with an entry.',details);
     }
     const context = add('div', '');
+    const reaction=report.reaction;
+    if(reaction){
+      add('h4','Latest M15 market reaction');
+      add('p',reaction.action+' · candle closed '+stamp(report.last+900));
+      const multiple=value=>Number.isFinite(value)?value.toFixed(2)+'×':'unavailable';
+      add('small','Compared with the prior 20 candles’ median · Range '+multiple(reaction.range_ratio)+' · Spread '+multiple(reaction.spread_ratio));
+    }
     let entryTile;
     context.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px';
     for (const [frame, value] of [
