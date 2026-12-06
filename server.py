@@ -22,7 +22,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.19.0'
+VERSION='0.19.1'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -104,7 +104,7 @@ def refresh_market_reports(mt5, force=False):
                 candles = load_candles(symbol, mt5.TIMEFRAME_M15, 175392, info.point)
                 hourly = load_candles(symbol, mt5.TIMEFRAME_H1, 43848, info.point)
                 four_hourly = load_candles(symbol, mt5.TIMEFRAME_H4, 11040, info.point)
-                report = analyze(candles, hourly, four_hourly)
+                report = analyze(candles, hourly, four_hourly,symbol=symbol)
                 report.update(account=int(report_account.login),server=report_account.server)
                 report['built_at'] = time.time()
                 rebuilt=True

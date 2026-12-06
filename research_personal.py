@@ -30,7 +30,7 @@ def study(symbol, paths, test_time, loader=load_market):
     if not first < test_time < last:
         raise ValueError("Test start must fall inside the archive coverage.")
     ledger = {}
-    report = analyze(*frames, personal_test_time=test_time, personal_ledger=ledger)[
+    report = analyze(*frames, symbol=symbol, personal_test_time=test_time, personal_ledger=ledger)[
         "personal"
     ]
     monthly = {}

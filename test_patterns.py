@@ -36,6 +36,12 @@ class PatternTests(unittest.TestCase):
         self.assertLess(report['interval'][0],.7)
         self.assertFalse(self.memory(13).search(self.shape,2000)['qualified'])
 
+    def test_market_specific_cutoffs(self):
+        from patterns import required_rate
+        for wins,btc,gold in [(10,False,False),(11,True,False),(13,True,False),(14,True,True)]:
+            for symbol,expected in [('BTCUSDm',btc),('XAUUSDm',gold)]:
+                self.assertEqual(self.memory(wins).search(self.shape,2000,required_rate(symbol))['qualified'],expected)
+
     def test_recent_and_overlapping_examples_are_excluded(self):
         memory=PatternMemory()
         for index in range(20,40):

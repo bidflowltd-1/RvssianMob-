@@ -6,7 +6,7 @@ from collections import namedtuple
 from math import isfinite
 from core import inspect, validated
 from outcome_model import trade_outcome, learn_setups, EXTRA_COST_R
-from patterns import wilson_interval
+from patterns import wilson_interval,required_rate
 
 Candle = namedtuple('Candle', 'time open high low close spread')
 RETEST = 'Breakout retest'
@@ -192,7 +192,7 @@ def rejection_report(candles, candidates, setups, forecasts, start):
                 candidates=sum(group['setups'] for group in groups.values()))
 
 
-def analyze(candles, hourly, four_hourly, *, personal_test_time=None, personal_ledger=None):
+def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=None, personal_ledger=None):
     if len(hourly) < 20 or len(four_hourly) < 20:
         raise ValueError('Waiting for at least 20 closed candles on both H1 and H4.')
     common_start = max(hourly[19].time+3600, four_hourly[19].time+14400)
@@ -223,7 +223,7 @@ def analyze(candles, hourly, four_hourly, *, personal_test_time=None, personal_l
             if direction and (h1[j] != direction or h4[j] != direction):
                 setup = {'side':'WAIT', 'why':'H1 and H4 structure do not both confirm the M15 setup.'}
             setups.append(setup)
-        forecasts, outcome_model = learn_setups(candles, setups, LOOKBACK, retest=name == RETEST)
+        forecasts, outcome_model = learn_setups(candles, setups, LOOKBACK, retest=name == RETEST,symbol=symbol)
         signals = []
         for j, i in enumerate(range(LOOKBACK, len(candles))):
             setup = setups[j].copy()
@@ -261,7 +261,7 @@ def analyze(candles, hourly, four_hourly, *, personal_test_time=None, personal_l
     personal, trades = evaluate_personal(candles, personal_candidates, start)
     if personal_ledger is not None:
         personal_ledger.update(trades)
-    return dict(personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
+    return dict(match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
                 candles=len(candles), strategies=strategies, model=model,
                 context={'H4': h4[-1], 'H1': h1[-1]},
                 coverage={name: {'count': len(bars), 'first': bars[0].time if bars else None}

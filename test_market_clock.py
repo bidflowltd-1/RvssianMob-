@@ -57,7 +57,7 @@ class CandleClockTests(unittest.TestCase):
         rows=[dict(time=2700,open=100,high=101,low=99,close=100,spread=1)]
         with TemporaryDirectory() as folder,patch.object(server,'DATA',Path(folder)),\
              patch.object(server,'market_reports',{}),patch.object(server,'closed_rates',return_value=rows),\
-             patch.object(server,'analyze',side_effect=lambda *args:copy.deepcopy(raw)) as model,\
+             patch.object(server,'analyze',side_effect=lambda *args,symbol:copy.deepcopy(raw)) as model,\
              patch('market_clock.time.time',return_value=3651):
             server.refresh_market_reports(mt5)
             first=server.market_reports['BTCUSDm']

@@ -1,6 +1,6 @@
 """Learn target-before-stop probabilities only after trade outcomes mature."""
 from math import exp, log, sqrt
-from patterns import PatternMemory,candle_shape
+from patterns import PatternMemory,candle_shape,required_rate
 
 MAX_HOLD = 24
 EXTRA_COST_R = .02
@@ -76,7 +76,7 @@ def forecast_evidence(rows, probability):
                 mean_probability=sum(p for p,_ in peers)/len(peers) if peers else None)
 
 
-def learn_setups(candles, setups, lookback, retest=False):
+def learn_setups(candles, setups, lookback, retest=False, symbol=None):
     names = FEATURE_NAMES + RETEST_FEATURES if retest else FEATURE_NAMES
     weights = [0.]*len(names)
     pending = {}
@@ -109,7 +109,7 @@ def learn_setups(candles, setups, lookback, retest=False):
             x.extend((min(3., evidence['impulse_atr']), evidence['age']/8, evidence['touch_atr'],
                       min(3., evidence['reclaim_atr']), evidence['efficiency']))
         shape = candle_shape(candles,index,setup['direction'])
-        pattern = memory.search(shape,index)
+        pattern = memory.search(shape,index,required_rate(symbol))
         baseline = (wins+1)/(resolved+2)
         contributions = [w*v for w,v in zip(weights,x)]
         odds = log(baseline/(1-baseline))+sum(contributions)

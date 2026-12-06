@@ -46,7 +46,7 @@ def load_market(paths, symbol):
 
 
 def study(symbol, paths, ticks, excluded, frames):
-    result = analyze(*frames)
+    result = analyze(*frames,symbol=symbol)
     retest = next(row for row in result['strategies'] if row['name'] == 'Breakout retest')
     return dict(symbol=symbol, archives=[p.name for p in paths], ticks=ticks,
                 excluded_quotes=excluded,

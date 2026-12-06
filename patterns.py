@@ -5,6 +5,11 @@ from math import sqrt
 WINDOW = 8
 MIN_MATCHES = 20
 TARGET_RATE = .70
+
+
+def required_rate(symbol):
+    return .55 if symbol == 'BTCUSDm' else TARGET_RATE
+
 MAX_DISTANCE = .6
 
 
@@ -55,7 +60,7 @@ class PatternMemory:
             if not bucket:
                 del self.buckets[old['key']]
 
-    def search(self, shape, before):
+    def search(self, shape, before, threshold=TARGET_RATE):
         a,b = self.key(shape)
         candidates = []
         for x in range(a-1,a+2):
@@ -84,12 +89,12 @@ class PatternMemory:
         count = len(matches)
         rate = wins/count if count else None
         average = sum(row['outcome']['net_r'] for _,row in matches)/count if count else None
-        qualified = count>=MIN_MATCHES and rate>=TARGET_RATE and average>0
-        reason = 'Historical candle matches meet the 70% target-hit filter.'
+        qualified = count>=MIN_MATCHES and rate>=threshold and average>0
+        reason = f'Historical candle matches meet the {threshold:.0%} target-hit filter.'
         if count < MIN_MATCHES:
             reason = f'Only {count} independent similar patterns; at least {MIN_MATCHES} are required.'
-        elif rate < TARGET_RATE:
-            reason = 'Similar historical patterns fall below the 70% target-hit filter.'
+        elif rate < threshold:
+            reason = f'Similar historical patterns fall below the {threshold:.0%} target-hit filter.'
         elif average <= 0:
             reason = 'Similar historical patterns have non-positive average net return.'
         return dict(qualified=qualified,reason=reason,matches=count,target_hits=wins,

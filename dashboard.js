@@ -346,6 +346,7 @@ function renderMarketReports(reports) {
     };
     add('h3', symbol);
     const report = reports[symbol];
+    const threshold=pct(report?.match_threshold??.70);
     if (!report || report.error || !report.context || !report.model || !Array.isArray(report.strategies)) {
       add('p', report?.error || (report ? 'Restart Aurum to load the H4, H1 and M15 report.' : 'Waiting for Exness MT5 history.'));
       return card;
@@ -413,7 +414,7 @@ function renderMarketReports(reports) {
       }
       const pattern=signal.assessment?.pattern;
       if(pattern){
-        add('p',`Similar candle patterns · ${pattern.matches} independent matches · ${pct(pattern.target_rate)} reached target first · filter requires 70%.`);
+        add('p',`Similar candle patterns · ${pattern.matches} independent matches · ${pct(pattern.target_rate)} reached target first · filter requires ${threshold}.`);
         if(pattern.interval)add('small',`Historical match rate interval · ${pattern.interval.map(pct).join('–')} (approximate 95%)`);
         const examples=add('details','');
         add('summary','Compare candle patterns',examples);
@@ -443,7 +444,7 @@ function renderMarketReports(reports) {
       const details = add('details', '');
       add('summary', `Recent test · ${pct(strategy.holdout.win_rate)} wins · ${strategy.holdout.trades} trades`, details);
       const h=strategy.holdout;
-      add('p',`70% target evaluation · ${h.target_hits??0} targets / ${h.trades} selected trades · ${pct(h.target_rate)} observed target-hit rate. ${h.trades<100?'Fewer than 100 selected trades.':h.target_rate>=.7?'Observed rate meets 70% in this test.':'Observed rate is below 70%.'}`,details);
+      add('p',`Selected-trade target evaluation · ${h.target_hits??0} targets / ${h.trades} selected trades · ${pct(h.target_rate)} observed target-hit rate. ${h.trades<100?'Fewer than 100 selected trades.':h.target_rate>=.7?'Observed rate meets 70% in this test.':'Observed rate is below 70%.'}`,details);
       if(h.target_interval)add('p',`Approximate 95% interval · ${h.target_interval.map(pct).join('–')}. Actual future performance can differ.`,details);
       for (const [label, result] of [['Earlier history',strategy.history], ['Recent test',strategy.holdout]]) {
         add('strong', label, details);
@@ -468,7 +469,7 @@ function renderMarketReports(reports) {
         add('p','Latest quarter. Each candidate is counted at its first blocking check. A candidate may fail several independent checks.',diagnosis);
         const names={entry_filter:'Entry candle filter',context:'H1 / H4 alignment',history:'Insufficient training',
           model_quality:'Model below baseline',costs:'Non-positive return after costs',
-          probability:'Probability below 45%',patterns:'Pattern matching / 70% filter',qualified:'Qualified'};
+          probability:'Probability below 45%',patterns:`Pattern matching / ${threshold} filter`,qualified:'Qualified'};
         for(const [key,group] of Object.entries(strategy.diagnostics.groups)){
           add('strong',`${names[key]||key} · ${group.setups} setups`,diagnosis);
           add('p',group.resolved?`Hypothetical outcomes · ${group.resolved} resolved · ${pct(group.target_rate)} targets · average ${num(group.average_r)} R`:'No resolved replay outcomes available for this group.',diagnosis);
