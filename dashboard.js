@@ -338,6 +338,21 @@ function renderStrategyComparison(data){
     : 'Waiting for the active strategy.');
   add(strategyComparison,'p','Compare dates, data source and sample size before selecting a version. Historical results include modeled costs. R measures return relative to planned risk.');
   if(data.error)add(strategyComparison,'p',data.error);
+  if(Object.keys(data.stability||{}).length){
+    const evidence=add(strategyComparison,'details','');
+    add(evidence,'summary','Breakout stability across market conditions');
+    add(evidence,'p','Exness historical replay. Compression requires the last five closed M15 candle ranges to average less than the preceding fifteen. Both rules require H1/H4 agreement. Costs include opening spread and 0.02R per trade. Stress adds another 0.03R.');
+    for(const [market,study] of Object.entries(data.stability)){
+      add(evidence,'h3',market);
+      add(evidence,'p',stamp(study.first)+' to '+stamp(study.last)+' · '+study.candles+' M15 candles');
+      for(const [policy,result] of Object.entries(study.policies)){
+        const label=policy==='compression'?'Breakout after compression':'All aligned breakouts';
+        tradeTable(evidence,label,['Period','Trades','Net R','Drawdown R'],[
+          ...Object.entries(result.annual),['Full period',result.overall],['Higher costs',result.stress]
+        ].map(([period,s])=>[period,s.trades,s.net_r.toFixed(2),s.max_drawdown_r.toFixed(2)]));
+      }
+    }
+  }
   const controls=add(strategyComparison,'div','');
   const restore=add(controls,'button','Restore previous strategy');
   restore.disabled=!data.saved.can_rollback;

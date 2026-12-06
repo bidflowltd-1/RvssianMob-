@@ -46,4 +46,12 @@ def build_comparison(book, reports, root):
                                  revision_ids=[]))
         except (ValueError,KeyError,TypeError,OSError) as exc:
             error='Saved five-year comparison could not be loaded.'
-    return dict(active=active, saved=saved, rows=rows, error=error)
+    stability = {}
+    archive = root/'research'/'breakout-stability.json'
+    if archive.exists():
+        try:
+            stamp = archive.stat()
+            stability = read_study(archive,stamp.st_mtime_ns,stamp.st_size)
+        except (ValueError,OSError):
+            error = 'Breakout stability report could not be loaded.'
+    return dict(active=active, saved=saved, rows=rows, error=error, stability=stability)
