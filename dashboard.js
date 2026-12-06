@@ -316,7 +316,23 @@ analyzerPanel.innerHTML = `
   </details>`;
 strategyPanel.before(analyzerPanel);
 
+const comparison=document.createElement('section');
+$('learning').append(comparison);
 function renderMarketReports(reports) {
+  comparison.replaceChildren();
+  const rows=[];
+  for(const [symbol,report] of Object.entries(reports)){
+    const p=report.personal;
+    if(!p?.paired)continue;
+    for(const [name,r] of [['Qualified patterns · 2R',p.results.aurum_qualified],
+                          [p.version+' · 1R',p.results.personal],
+                          ...Object.entries(p.paired).map(([target,stats])=>['Matched entries · '+target,stats])]){
+      rows.push([symbol,name,stamp(p.first_test),stamp(p.last_test),r.trades,
+        r.mean_r?.toFixed(3)??'—',r.net_r.toFixed(2),r.max_drawdown_r.toFixed(2)]);
+    }
+  }
+  if(rows.length)tradeTable(comparison,'Strategy comparison · recent historical replay',
+    ['Market','Policy','From','Through','Trades','Net R/trade','Net R','Max drawdown R'],rows);
   signalNodes=[];
   const pct = value => value == null ? '—' : (value*100).toFixed(1)+'%';
   const num = value => value == null ? '—' : value.toFixed(2);

@@ -68,6 +68,8 @@ def evaluate(candles, candidates, start):
     ledger = {name: [] for name in policies}
     busy = dict.fromkeys(policies, -1)
     latest = []
+    paired = {'1R': [], '2R': []}
+    paired_busy = -1
     for i, bar in enumerate(candles):
         for key, value in pending.pop(i, ()):
             families[key[0]].record(value)
@@ -102,6 +104,14 @@ def evaluate(candles, candidates, start):
                 )
         if not options or i < start or i + MAX_HOLD >= len(candles):
             continue
+        if i > paired_busy:
+            first = options[0]
+            one = first.outcome_1r
+            two = trade_outcome(candles, i, first.original, len(candles))
+            if one and two:
+                paired['1R'].append(one['net_r'])
+                paired['2R'].append(two['net_r'])
+                paired_busy = max(one['exit_index'], two['exit_index'])
         for policy in policies:
             if i <= busy[policy]:
                 continue
@@ -142,5 +152,7 @@ def evaluate(candles, candidates, start):
         profiles=profiles,
         resolved=sum(h.count for h in families.values()),
         first_test=candles[start].time + 900,
+        last_test=candles[-1].time + 900,
+        paired={name:summary(rows) for name,rows in paired.items()},
         results={name: summary([r for _, r in rows]) for name, rows in ledger.items()},
     ), ledger
