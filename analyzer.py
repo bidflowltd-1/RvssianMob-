@@ -1,6 +1,7 @@
 """Compare setups on closed M15 candles with H1 and H4 context."""
 from bisect import bisect_right
 from collections import defaultdict
+from btc_pullback import evaluate as evaluate_btc_pullback
 from personal_strategy import evaluate as evaluate_personal
 from collections import namedtuple
 from math import isfinite
@@ -261,7 +262,7 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
     personal, trades = evaluate_personal(candles, personal_candidates, start)
     if personal_ledger is not None:
         personal_ledger.update(trades)
-    return dict(match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
+    return dict(btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
                 candles=len(candles), strategies=strategies, model=model,
                 context={'H4': h4[-1], 'H1': h1[-1]},
                 coverage={name: {'count': len(bars), 'first': bars[0].time if bars else None}

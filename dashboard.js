@@ -324,6 +324,10 @@ function renderMarketReports(reports) {
   for(const [symbol,report] of Object.entries(reports)){
     const p=report.personal;
     if(!p?.paired)continue;
+    if(report.btc_pullback){
+      const b=report.btc_pullback,r=b.selected;
+      rows.push([symbol,'BTC trend pullback · shadow',stamp(b.first_test),stamp(b.last),r.trades,r.mean_r?.toFixed(3)??'—',r.net_r.toFixed(2),r.max_drawdown_r.toFixed(2)]);
+    }
     for(const [name,r] of [['Qualified patterns · 2R',p.results.aurum_qualified],
                           [p.version+' · 1R',p.results.personal],
                           ...Object.entries(p.paired).map(([target,stats])=>['Matched entries · '+target,stats])]){
@@ -361,6 +365,16 @@ function renderMarketReports(reports) {
         add('p',`Windows time ${stamp(timing.checked_at)} · MT5 quote time ${stamp(timing.tick_at)}`,details);
         add('p',`Terminal M15 candle ended ${stamp(timing.closed_open+900)} · current candle opened ${stamp(timing.current_open)}`,details);
         add('p',`Analyzed M15 candle ended ${stamp(timing.analyzed_open+900)} · Windows minus quote time ${timing.quote_clock_difference.toFixed(1)}s`,details);
+      }
+    }
+    if(report.btc_pullback){
+      const b=report.btc_pullback;
+      const details=add('details','');
+      add('summary','BTC trend pullback · shadow strategy',details);
+      add('p',b.latest.side+' · '+b.latest.reason,details);
+      add('p',b.resolved+' resolved training examples · '+b.selected.trades+' selected historical entries',details);
+      for(const [hour,result] of Object.entries(b.aligned_by_utc||{})){
+        add('p',hour.padStart(2,'0')+' UTC session · '+result.trades+' aligned replay entries · '+num(result.mean_r)+' R per entry',details);
       }
     }
     if(report.personal){
