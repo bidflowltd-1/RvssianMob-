@@ -341,17 +341,17 @@ function renderStrategyComparison(data){
   if(data.gold_selector?.base){
     const study=data.gold_selector;
     const panel=add(strategyComparison,'details','');
-    add(panel,'summary','Gold automatic strategy selection · historical test');
-    add(panel,'p','Exness XAUUSDm · '+study.candles+' candles · evaluated '+stamp(study.test_start)+' to '+stamp(study.last));
+    add(panel,'summary','Gold automatic strategy selection · latest 12 months');
+    add(panel,'p','Exness XAUUSDm · '+(study.test_candles??study.candles)+' evaluated candles · '+stamp(study.test_start)+' to '+stamp(study.test_end??study.last));
     add(panel,'p','Selects only structure-confirmed setups. Uses completed paper trades from the prior year in similar volatility conditions. Waits for positive evidence from at least 12 observations.');
     for(const [cost,label] of [['base','Recorded spread + 0.02R'],['stress','Recorded spread + 0.05R']]){
       const rows=[];
       for(const [rule,stats] of Object.entries(study[cost].policies))
-        for(const [period,row] of [...Object.entries(stats.annual),['Full period',stats.overall]])
+        for(const [period,row] of [...Object.entries(stats.annual),['Evaluation window',stats.overall]])
           rows.push([rule==='market selector'?'Automatic selection':'Structure-only benchmark',period,row.trades,row.net_r.toFixed(2),row.max_drawdown_r.toFixed(2)]);
       tradeTable(panel,label,['Rule','Period','Trades','Net R','Drawdown R'],rows);
     }
-    add(panel,'p','Research only. The benchmark uses existing setups before model filters. The selector finished negative at both cost levels.');
+    add(panel,'p','Research only. The benchmark uses existing setups before model filters. Both cost scenarios rerun the selection decisions. Review trade count and drawdown alongside net return.');
   }
   if(Object.keys(data.stability||{}).length){
     const evidence=add(strategyComparison,'details','');

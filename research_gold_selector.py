@@ -13,12 +13,17 @@ from personal_strategy import summary
 from research_breakout_stability import aggregate
 
 DAY = 86400
-START = 1638748800
-END = 1796572800
-TEST_START = 1672531200  # 2023-01-01 UTC. 2022 warms up the selector.
 
 
-def study(bars, cost):
+def previous_year(timestamp):
+    date = datetime.fromtimestamp(timestamp, timezone.utc)
+    try:
+        return int(date.replace(year=date.year-1).timestamp())
+    except ValueError:  # February 29
+        return int(date.replace(year=date.year-1, day=28).timestamp())
+
+
+def study(bars, cost, test_start):
     times = [bar.time + 900 for bar in bars]
     h1, h4 = [structure_context(aggregate(bars, p), p, times) for p in (3600, 14400)]
     breakouts = [signal(bars[i-LOOKBACK:i], bars[i], SETUPS[0]) for i in range(LOOKBACK, len(bars))]
@@ -41,7 +46,7 @@ def study(bars, cost):
         eligible = {name: setup for name, setup in zip(SETUPS, setups) if setup.get('direction') == h1[i]}
         if not eligible:
             continue
-        if times[i] >= TEST_START:
+        if times[i] >= test_start:
             favored = []
             for name in eligible:
                 samples = [v for t,v in history[name,regime] if times[i]-365*DAY <= t <= times[i]]
@@ -74,26 +79,45 @@ def study(bars, cost):
         for timestamp,value in rows:
             year_values[datetime.fromtimestamp(timestamp,timezone.utc).year].append(value)
         result[policy] = dict(overall=summary([v for _,v in rows]),
-                              annual={year:summary(year_values[year]) for year in range(2023,2027)})
+                              annual={year:summary(year_values[year]) for year in range(datetime.fromtimestamp(test_start,timezone.utc).year,
+                                                   datetime.fromtimestamp(times[-1],timezone.utc).year+1)})
     return dict(policies=result, decisions=dict(decisions))
+
+
+def utc_datetime(value):
+    date = datetime.fromisoformat(value)
+    if date.tzinfo is None:
+        raise argparse.ArgumentTypeError('Include a timezone in the timestamp.')
+    return date.astimezone(timezone.utc)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archives', nargs='+', type=Path)
+    parser.add_argument('--through', type=utc_datetime,
+                        default=datetime.now(timezone.utc), help='Latest allowed candle close (ISO 8601 with timezone)')
     args = parser.parse_args()
     rows = {}
+    through = int(args.through.timestamp())
     for path in args.archives:
         for row in json.loads(path.read_text())[1][0]:
-            if START <= row[0] < END:
+            if row[0]+900 <= through:
                 bar = Candle(*row)
                 if row[0] in rows and rows[row[0]] != bar:
                     raise ValueError(f'Conflicting candles at {row[0]}')
                 rows[row[0]] = bar
-    bars = [rows[t] for t in sorted(rows)]
+    if not rows:
+        parser.error('No completed candles in the supplied archives.')
+    latest_close = max(rows)+900
+    test_start = previous_year(latest_close)
+    warmup_start = test_start-365*DAY
+    if min(rows)>warmup_start:
+        parser.error('Supply the evaluation year plus 365 days of earlier history for warm-up.')
+    bars = [rows[t] for t in sorted(rows) if t>=warmup_start-14*DAY]
     print(json.dumps(dict(market='XAUUSDm',source='Exness tick archives',
-                         first=bars[0].time,last=bars[-1].time,candles=len(bars),test_start=TEST_START,
-                         base=study(bars,EXTRA_COST_R),stress=study(bars,.05)),indent=2))
+                         first=bars[0].time,last=bars[-1].time,candles=len(bars),test_start=test_start,
+                         test_end=latest_close,test_candles=sum(b.time+900>=test_start for b in bars),
+                         base=study(bars,EXTRA_COST_R,test_start),stress=study(bars,.05,test_start)),indent=2))
 
 
 if __name__ == '__main__':

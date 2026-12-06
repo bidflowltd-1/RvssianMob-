@@ -1,61 +1,39 @@
 {
   "market": "XAUUSDm",
   "source": "Exness tick archives",
-  "first": 1638748800,
+  "first": 1732143600,
   "last": 1796420700,
-  "candles": 118045,
-  "test_start": 1672531200,
+  "candles": 48126,
+  "test_start": 1764885600,
+  "test_end": 1796421600,
+  "test_candles": 23630,
   "base": {
     "policies": {
       "all setups": {
         "overall": {
-          "trades": 632,
-          "wins": 222,
-          "win_rate": 0.3512658227848101,
+          "trades": 160,
+          "wins": 56,
+          "win_rate": 0.35,
           "interval": [
-            0.3150485156012467,
-            0.38928036127626486
+            0.28039680852544535,
+            0.42663730246956433
           ],
-          "net_r": -40.414513966450755,
-          "mean_r": -0.06394701576970056,
-          "max_drawdown_r": 61.10465043249856
+          "net_r": -5.008824184747274,
+          "mean_r": -0.03130515115467046,
+          "max_drawdown_r": 23.619597859864022
         },
         "annual": {
-          "2023": {
-            "trades": 138,
-            "wins": 44,
-            "win_rate": 0.3188405797101449,
-            "interval": [
-              0.24689555453184558,
-              0.4005985515696084
-            ],
-            "net_r": -28.903583521352157,
-            "mean_r": -0.2094462574011026,
-            "max_drawdown_r": 36.059006777303395
-          },
-          "2024": {
-            "trades": 175,
-            "wins": 58,
-            "win_rate": 0.3314285714285714,
-            "interval": [
-              0.2659638845649973,
-              0.40413524226008135
-            ],
-            "net_r": -20.375793149398675,
-            "mean_r": -0.11643310371084957,
-            "max_drawdown_r": 30.55262056838064
-          },
           "2025": {
-            "trades": 168,
-            "wins": 68,
-            "win_rate": 0.40476190476190477,
+            "trades": 9,
+            "wins": 4,
+            "win_rate": 0.4444444444444444,
             "interval": [
-              0.3334700860620521,
-              0.48031190851900407
+              0.188775429471914,
+              0.7333526542559703
             ],
-            "net_r": 16.306874644919056,
-            "mean_r": 0.0970647300292801,
-            "max_drawdown_r": 8.763649941150952
+            "net_r": 2.433187755870825,
+            "mean_r": 0.2703541950967583,
+            "max_drawdown_r": 3.4209939892991548
           },
           "2026": {
             "trades": 151,
@@ -73,47 +51,29 @@
       },
       "market selector": {
         "overall": {
-          "trades": 47,
+          "trades": 41,
           "wins": 15,
-          "win_rate": 0.3191489361702128,
+          "win_rate": 0.36585365853658536,
           "interval": [
-            0.2039520381739899,
-            0.4616761088552146
+            0.23589630416936816,
+            0.5187957674783876
           ],
-          "net_r": -3.143528182446564,
-          "mean_r": -0.06688357834992689,
-          "max_drawdown_r": 11.976417876196884
+          "net_r": 2.9764718175534237,
+          "mean_r": 0.07259687359886399,
+          "max_drawdown_r": 7.714112676065037
         },
         "annual": {
-          "2023": {
-            "trades": 0,
-            "wins": 0,
-            "win_rate": null,
-            "interval": null,
-            "net_r": 0.0,
-            "mean_r": null,
-            "max_drawdown_r": 0.0
-          },
-          "2024": {
-            "trades": 0,
-            "wins": 0,
-            "win_rate": null,
-            "interval": null,
-            "net_r": 0.0,
-            "mean_r": null,
-            "max_drawdown_r": 0.0
-          },
           "2025": {
-            "trades": 7,
+            "trades": 1,
             "wins": 0,
             "win_rate": 0.0,
             "interval": [
               0,
-              0.35433884297520657
+              0.7934567085261071
             ],
-            "net_r": -7.139999999999999,
-            "mean_r": -1.0199999999999998,
-            "max_drawdown_r": 7.139999999999999
+            "net_r": -1.02,
+            "mean_r": -1.02,
+            "max_drawdown_r": 1.02
           },
           "2026": {
             "trades": 40,
@@ -131,11 +91,10 @@
       }
     },
     "decisions": {
-      "all setups Range breakout": 365,
-      "market selector WAIT": 955,
-      "all setups Liquidity sweep": 308,
-      "all setups Breakout retest": 3,
-      "market selector Liquidity sweep": 9,
+      "all setups Liquidity sweep": 74,
+      "market selector WAIT": 180,
+      "market selector Liquidity sweep": 3,
+      "all setups Range breakout": 87,
       "market selector Range breakout": 38
     }
   },
@@ -143,53 +102,29 @@
     "policies": {
       "all setups": {
         "overall": {
-          "trades": 632,
-          "wins": 220,
-          "win_rate": 0.34810126582278483,
+          "trades": 160,
+          "wins": 56,
+          "win_rate": 0.35,
           "interval": [
-            0.3119801225978971,
-            0.3860578793195616
+            0.28039680852544535,
+            0.42663730246956433
           ],
-          "net_r": -59.3745139664491,
-          "mean_r": -0.09394701576969794,
-          "max_drawdown_r": 70.22426493714282
+          "net_r": -9.808824184747284,
+          "mean_r": -0.06130515115467052,
+          "max_drawdown_r": 26.109597859864024
         },
         "annual": {
-          "2023": {
-            "trades": 138,
-            "wins": 43,
-            "win_rate": 0.3115942028985507,
-            "interval": [
-              0.24030592297139478,
-              0.39308794737411745
-            ],
-            "net_r": -33.04358352135215,
-            "mean_r": -0.2394462574011025,
-            "max_drawdown_r": 39.779006777303394
-          },
-          "2024": {
-            "trades": 175,
-            "wins": 57,
-            "win_rate": 0.32571428571428573,
-            "interval": [
-              0.26067102702846096,
-              0.3982450193500103
-            ],
-            "net_r": -25.625793149398763,
-            "mean_r": -0.14643310371085008,
-            "max_drawdown_r": 35.11262056838073
-          },
           "2025": {
-            "trades": 168,
-            "wins": 68,
-            "win_rate": 0.40476190476190477,
+            "trades": 9,
+            "wins": 4,
+            "win_rate": 0.4444444444444444,
             "interval": [
-              0.3334700860620521,
-              0.48031190851900407
+              0.188775429471914,
+              0.7333526542559703
             ],
-            "net_r": 11.266874644919024,
-            "mean_r": 0.0670647300292799,
-            "max_drawdown_r": 9.333649941150968
+            "net_r": 2.163187755870825,
+            "mean_r": 0.24035419509675832,
+            "max_drawdown_r": 3.6009939892991554
           },
           "2026": {
             "trades": 151,
@@ -207,47 +142,26 @@
       },
       "market selector": {
         "overall": {
-          "trades": 30,
+          "trades": 26,
           "wins": 8,
-          "win_rate": 0.26666666666666666,
+          "win_rate": 0.3076923076923077,
           "interval": [
-            0.14182495553910618,
-            0.4444830204431169
+            0.16501120939792674,
+            0.49988611514231246
           ],
-          "net_r": -5.924470956024565,
-          "mean_r": -0.19748236520081883,
-          "max_drawdown_r": 9.679256423393067
+          "net_r": -1.7244709560245666,
+          "mean_r": -0.06632580600094487,
+          "max_drawdown_r": 7.39046331994479
         },
         "annual": {
-          "2023": {
-            "trades": 0,
-            "wins": 0,
-            "win_rate": null,
-            "interval": null,
-            "net_r": 0.0,
-            "mean_r": null,
-            "max_drawdown_r": 0.0
-          },
-          "2024": {
-            "trades": 0,
-            "wins": 0,
-            "win_rate": null,
-            "interval": null,
-            "net_r": 0.0,
-            "mean_r": null,
-            "max_drawdown_r": 0.0
-          },
           "2025": {
-            "trades": 4,
+            "trades": 0,
             "wins": 0,
-            "win_rate": 0.0,
-            "interval": [
-              0,
-              0.48990002040399916
-            ],
-            "net_r": -4.2,
-            "mean_r": -1.05,
-            "max_drawdown_r": 4.2
+            "win_rate": null,
+            "interval": null,
+            "net_r": 0.0,
+            "mean_r": null,
+            "max_drawdown_r": 0.0
           },
           "2026": {
             "trades": 26,
@@ -265,11 +179,9 @@
       }
     },
     "decisions": {
-      "all setups Range breakout": 365,
-      "market selector WAIT": 985,
-      "all setups Liquidity sweep": 308,
-      "all setups Breakout retest": 3,
-      "market selector Liquidity sweep": 4,
+      "all setups Liquidity sweep": 74,
+      "market selector WAIT": 207,
+      "all setups Range breakout": 87,
       "market selector Range breakout": 26
     }
   }
