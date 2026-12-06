@@ -367,6 +367,22 @@ function renderMarketReports(reports) {
         add('p',`Analyzed M15 candle ended ${stamp(timing.analyzed_open+900)} · Windows minus quote time ${timing.quote_clock_difference.toFixed(1)}s`,details);
       }
     }
+    if(report.chart_study){
+      const study=report.chart_study, idea=study.idea;
+      const details=add('details','');
+      add('summary','Learned chart filter · review idea',details);
+      add('p','Last three M15 candles: '+(study.current||'incomplete')+'. U = up body, D = down body, N = small body.',details);
+      if(idea){
+        add('p', 'Study skipping '+idea.side+' on '+idea.motif+'. Average next-bar move: '+num(idea.train_bp)+' bp in discovery ('+idea.training+' samples), '+num(idea.test_bp)+' bp in validation ('+idea.validation+'). Gross movement only.',details);
+        const approved=activeRules?.motif_guards?.[symbol];
+        if(approved)add('p','Active filter: skip '+approved.side+' on '+approved.motif+'. Restore the prior revision in Settings to undo.',details);
+        if(idea.confirmed && activeRules?.engine==='patterns' && (activeRules.symbols||['BTCUSDm','XAUUSDm']).includes(symbol) && !(approved?.side===idea.side && approved?.motif===idea.motif)){
+          const btn=add('button','Apply filter in new strategy revision',details);
+          btn.onclick=()=>{if(window.confirm('Activate a new revision and disarm Aurum? This filter can block matching entries.'))
+            changeStrategy('strategies',{name:symbol+' chart filter '+idea.motif,rules:{...activeRules,motif_guards:{...activeRules.motif_guards,[symbol]:{side:idea.side,motif:idea.motif}}}});};
+        }else if(!idea.confirmed)add('p','Keep observing. The validation sample or direction does not qualify.',details);
+      }else add('p','Collecting independent chart sequences.',details);
+    }
     if(report.btc_pullback){
       const b=report.btc_pullback;
       const details=add('details','');
@@ -588,6 +604,7 @@ $('strategyForm').onsubmit = event => {
   event.preventDefault();
   const fields = new FormData(event.currentTarget);
   const rules = {event_mode: fields.get('event_mode'),engine:fields.get('engine'),symbols:fields.get('markets').split(',')};
+  if(rules.engine==='patterns' && activeRules?.motif_guards)rules.motif_guards=activeRules.motif_guards;
   if(rules.engine==='patterns')rules.include_retests=fields.has('include_retests');
   for (const [key,,,,scale] of strategyFields) rules[key] = Number(fields.get(key))/scale;
   changeStrategy('strategies', {name: fields.get('name'), rules});

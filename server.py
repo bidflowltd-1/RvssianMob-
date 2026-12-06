@@ -22,7 +22,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.20.0'
+VERSION='0.21.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -302,7 +302,7 @@ def m15_selection(report,symbol,active,account,feedback,now=None):
     if not report.get('timing'):
         return dict(setup=None,reason='Waiting for verified M15 candle timestamps.')
     chosen,reason=choose_pattern(report,(account['account'],account['server']),now,
-                                 rules.get('include_retests',False),feedback,active['id'],symbol)
+                                 rules.get('include_retests',False),feedback,active['id'],symbol,rules.get('motif_guards',{}).get(symbol))
     return dict(setup=chosen['name'] if chosen else None,reason=reason)
 
 

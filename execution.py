@@ -6,7 +6,7 @@ from trade_feedback import entry_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
 
-def choose_pattern(report,account,now=None,include_retests=False,feedback=None,revision=None,symbol=None):
+def choose_pattern(report,account,now=None,include_retests=False,feedback=None,revision=None,symbol=None,guard=None):
     now=time.time() if now is None else now
     if not report or report.get('error'):
         return None,(report or {}).get('error','Waiting for market analysis.')
@@ -24,6 +24,11 @@ def choose_pattern(report,account,now=None,include_retests=False,feedback=None,r
         if strategy['name'] == RETEST and not include_retests:
             continue
         signal=strategy['signal']
+        if guard and signal.get('side') == guard['side']:
+            motif = (report.get('chart_study') or {}).get('current')
+            if motif is None or motif == guard['motif']:
+                reasons.append(strategy['name'] + ': approved chart filter blocked entry (' + (motif or 'missing chart context') + ').')
+                continue
         assessment=signal.get('assessment') or {}
         pattern=assessment.get('pattern') or {}
         if (signal.get('direction') not in (-1,1) or not assessment.get('qualified')
@@ -57,7 +62,7 @@ def choose_pattern(report,account,now=None,include_retests=False,feedback=None,r
 
 def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None,feedback=None,revision=None):
     symbol=adapter.symbol
-    chosen,reason=choose_pattern(report,account,now,rules.get('include_retests',False),feedback,revision,symbol)
+    chosen,reason=choose_pattern(report,account,now,rules.get('include_retests',False),feedback,revision,symbol,rules.get("motif_guards",{}).get(symbol))
     detail=dict(symbol=symbol,engine='patterns',bar=(report or {}).get('last'),
                 reason=reason,strategy_name=chosen['name'] if chosen else 'Pattern execution',
                 timeframe='M15',armed=settings['armed'],account=account[0],server=account[1])

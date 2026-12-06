@@ -47,8 +47,17 @@ class StrategyBook:
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
             raise ValueError('Give the strategy a name of 1 to 60 characters.')
         if (not isinstance(rules, dict) or not set(DEFAULT_RULES)<=set(rules)
-                or set(rules)-set(DEFAULT_RULES)-{'engine','symbols','include_retests'}):
+                or set(rules)-set(DEFAULT_RULES)-{'engine','symbols','include_retests','motif_guards'}):
             raise ValueError('Supply every supported strategy rule.')
+        guards = rules.get('motif_guards', {})
+        if not isinstance(guards, dict) or (guards and rules.get('engine') != 'patterns'):
+            raise ValueError('Chart filters require pattern execution.')
+        for market, guard in guards.items():
+            if (market not in ('BTCUSDm', 'XAUUSDm') or not isinstance(guard, dict)
+                    or guard.get('side') not in ('BUY', 'SELL')
+                    or not isinstance(guard.get('motif'), str) or len(guard['motif']) != 3
+                    or any(letter not in 'UND' for letter in guard['motif'])):
+                raise ValueError('Invalid chart filter.')
         if 'include_retests' in rules and (type(rules['include_retests']) is not bool or
                                           rules.get('engine') != 'patterns'):
             raise ValueError('Retest entries require a pattern strategy and a boolean selection.')
