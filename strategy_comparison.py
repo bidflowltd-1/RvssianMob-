@@ -1,5 +1,12 @@
 """Admin comparison of current broker replays and separately sourced research."""
 import json
+from functools import lru_cache
+
+
+@lru_cache(maxsize=2)
+def read_study(path, modified_ns, size):
+    """Reload only when the saved report changes."""
+    return json.loads(path.read_text(encoding='utf8'))
 
 
 def build_comparison(book, reports, root):
@@ -12,7 +19,9 @@ def build_comparison(book, reports, root):
             n = stats.get('trades', 0)
             rows.append(dict(name=setup['name'], market=symbol, source='Connected Exness MT5 history',
                              first=report.get('split'), end=report.get('last',0)+900,
-                             stats=stats, evidence='No selected trades' if not n else
+                             stats=stats, raw_stats=setup.get('raw_holdout'),
+                             blockers=(setup.get('diagnostics') or {}).get('independent_failures',{}),
+                             structure_version=report.get('structure_version','Earlier structure rules'), evidence='No selected trades' if not n else
                              ('Small sample' if n<100 else 'Historical sample'),
                              note='Historical replay with modeled costs. Check the active revision and current entry gates.',
                              revision_ids=[r['id'] for r in saved['revisions']
@@ -23,7 +32,8 @@ def build_comparison(book, reports, root):
     error = None
     if path.exists():
         try:
-            study = json.loads(path.read_text(encoding='utf8'))
+            stamp = path.stat()
+            study = read_study(path,stamp.st_mtime_ns,stamp.st_size)
             for policy, title in [('immediate','Fib immediate'), ('deeper_close','Fib one-hour deeper close'),
                                   ('selector','Automatic strategy selector')]:
                 stats = study['selector']['holdout'] if policy=='selector' else study['baseline']['holdout']['strategies'][policy]

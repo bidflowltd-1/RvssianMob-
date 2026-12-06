@@ -351,6 +351,20 @@ function renderStrategyComparison(data){
     tradeTable(card,'Recent historical performance',['Trades','Winners','Win rate','Net R','Average R','Drawdown R'],
       [[r.trades??0,r.wins??'—',r.win_rate==null?'—':number(r.win_rate*100)+'%',number(r.net_r),
         number(r.mean_r??r.expectancy_r),number(r.max_drawdown_r)]]);
+    if(row.structure_version)add(card,'p','Structure rules · '+row.structure_version);
+    if(row.raw_stats){
+      const raw=row.raw_stats;
+      add(card,'p','Before model and pattern filters · '+raw.trades+' trades · '+number(raw.net_r)+' R · '+(raw.win_rate==null?'—':number(raw.win_rate*100)+'%')+' wins. H1/H4 structure agreement is included.');
+    }
+    if(Object.keys(row.blockers||{}).length){
+      const details=add(card,'details','');
+      add(details,'summary','Why setups fail qualification');
+      const labels={history:'Training history',model:'Model evidence',probability:'Target probability',pattern:'Historical pattern evidence',sample:'Sample size',brier:'Forecast error',expectancy:'After-cost return'};
+      for(const [key,count] of Object.entries(row.blockers)){
+        add(details,'p',(labels[key]||key)+' · '+count+' failed checks');
+      }
+      add(details,'p','A setup may fail several checks. Counts overlap.');
+    }
     if(row.earlier)add(card,'p','Earlier 75% · '+row.earlier.trades+' trades · '+number(row.earlier.net_r)+' R');
     add(card,'p',row.note);
     const revisions=data.saved.revisions.filter(r=>row.revision_ids.includes(r.id));
