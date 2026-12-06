@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from core import inspect,trade_candidate
 from broker import MT5Broker,SUPPORTED_SYMBOLS
 from strategies import StrategyBook
+from strategy_comparison import build_comparison
 from analyzer import Candle, analyze
 from code_updates import update_code
 from training import train_hourly,closed_rates
@@ -22,7 +23,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.22.0'
+VERSION='0.23.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -390,6 +391,8 @@ class Handler(BaseHTTPRequestHandler):
                     selection=m15_selection(report,symbol,active,snapshot.get('account'),snapshot.get('feedback'))
                     reports[symbol]=dict(report,strategies=strategies,selection=selection)
                 self.reply(200,reports);return
+            if path=='/api/comparison':
+                self.reply(200,build_comparison(strategy_book,market_reports,ROOT));return
             if path=='/api/strategies':
                 self.reply(200,strategy_book.snapshot());return
             if path=='/api/events':

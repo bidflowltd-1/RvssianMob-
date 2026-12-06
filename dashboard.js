@@ -318,6 +318,60 @@ strategyPanel.before(analyzerPanel);
 
 const comparison=document.createElement('section');
 $('learning').append(comparison);
+const strategyComparison=document.createElement('section');
+strategyComparison.id='strategyComparison';
+$('learning').prepend(strategyComparison);
+let comparisonSignature='';
+function renderStrategyComparison(data){
+  const signature=JSON.stringify(data);
+  if(signature===comparisonSignature)return;
+  comparisonSignature=signature;
+  strategyComparison.replaceChildren();
+  const add=(parent,tag,text)=>{
+    const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;
+  };
+  add(strategyComparison,'h2','Strategy comparison');
+  add(strategyComparison,'p',data.active
+    ? 'Active strategy · '+data.active.name+' · revision '+data.active.id
+    : 'Waiting for the active strategy.');
+  add(strategyComparison,'p','Compare dates, data source and sample size before selecting a version. Historical results include modeled costs. R measures return relative to planned risk.');
+  if(data.error)add(strategyComparison,'p',data.error);
+  const controls=add(strategyComparison,'div','');
+  const restore=add(controls,'button','Restore previous strategy');
+  restore.disabled=!data.saved.can_rollback;
+  restore.onclick=()=>changeStrategy('strategies/rollback',{});
+  const grid=add(strategyComparison,'div','');grid.className='grid';
+  for(const row of data.rows){
+    const card=add(grid,'article','');
+    add(card,'h3',row.name+' · '+row.market);
+    add(card,'p',row.evidence+' · '+row.source);
+    add(card,'p',stamp(row.first)+' → '+stamp(row.end)+' (end exclusive)');
+    const r=row.stats;
+    const number=v=>Number.isFinite(v)?v.toFixed(2):'—';
+    tradeTable(card,'Recent historical performance',['Trades','Winners','Win rate','Net R','Average R','Drawdown R'],
+      [[r.trades??0,r.wins??'—',r.win_rate==null?'—':number(r.win_rate*100)+'%',number(r.net_r),
+        number(r.mean_r??r.expectancy_r),number(r.max_drawdown_r)]]);
+    if(row.earlier)add(card,'p','Earlier 75% · '+row.earlier.trades+' trades · '+number(row.earlier.net_r)+' R');
+    add(card,'p',row.note);
+    const revisions=data.saved.revisions.filter(r=>row.revision_ids.includes(r.id));
+    if(revisions.length){
+      const label=add(card,'label','Choose a saved execution version');
+      const select=add(label,'select','');
+      for(const revision of revisions){
+        const option=add(select,'option',revision.name+' · v'+revision.id);
+        option.value=revision.id;
+      }
+      select.value=revisions.some(r=>r.id===data.saved.active_id)?data.saved.active_id:revisions[0].id;
+      const button=add(card,'button','Select version in paper mode');
+      const update=()=>{button.disabled=Number(select.value)===data.saved.active_id;};
+      select.onchange=update;update();
+      button.onclick=()=>{if(window.confirm('Select this saved version? Aurum will disarm and use paper mode.'))
+        changeStrategy('strategies/activate',{id:Number(select.value)});};
+    }else add(card,'p','Observation only · no matching execution version is available.');
+  }
+  if(!data.rows.length)add(strategyComparison,'p','Waiting for broker history or a saved research report.');
+  add(strategyComparison,'p','For a new execution version, open Settings → Strategy. Version selection disarms Aurum and selects paper mode.');
+}
 function renderMarketReports(reports) {
   comparison.replaceChildren();
   const rows=[];
@@ -666,6 +720,7 @@ async function refresh(){
     api('events').then(renderEvents),
     api('training').then(renderTraining),
     api('trades').then(renderTrades),
+    api('comparison').then(renderStrategyComparison).catch(()=>{comparisonSignature='';strategyComparison.textContent='Strategy comparison is temporarily unavailable. Retrying on the next refresh.';}),
   ]);
   if(panels[0].status==='rejected')setText('strategyNotice','Strategy history is temporarily unavailable.');
   if(panels[1].status==='rejected')setText('marketReports','Market analysis is temporarily unavailable.');

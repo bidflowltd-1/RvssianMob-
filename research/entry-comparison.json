@@ -1,0 +1,3631 @@
+{
+  "source": "https://api.exchange.coinbase.com/products/BTC-USD/candles",
+  "product": "BTC-USD",
+  "first": 1638748800,
+  "end_exclusive": 1796572800,
+  "candles": 175360,
+  "spread_percent": 0.05,
+  "extra_cost_r": 0.02,
+  "split": 1757116800,
+  "baseline": {
+    "earlier": {
+      "confirmed": 498,
+      "adaptive_wait": 465,
+      "strategies": {
+        "immediate": {
+          "trades": 433,
+          "wins": 180,
+          "win_rate": 0.41570438799076215,
+          "interval": [
+            0.3702226415935946,
+            0.46266873138919845
+          ],
+          "net_r": -45.520664150087526,
+          "mean_r": -0.10512855461913978,
+          "max_drawdown_r": 57.33719492424869
+        },
+        "deeper_close": {
+          "trades": 197,
+          "wins": 71,
+          "win_rate": 0.3604060913705584,
+          "interval": [
+            0.2966210798367939,
+            0.4295312710705879
+          ],
+          "net_r": -18.34170048855825,
+          "mean_r": -0.0931050786221231,
+          "max_drawdown_r": 28.571647963467274
+        },
+        "adaptive": {
+          "trades": 209,
+          "wins": 78,
+          "win_rate": 0.37320574162679426,
+          "interval": [
+            0.3104762544729408,
+            0.4405122740853863
+          ],
+          "net_r": -18.037047396802013,
+          "mean_r": -0.08630166218565556,
+          "max_drawdown_r": 30.494337943126055
+        }
+      }
+    },
+    "holdout": {
+      "confirmed": 159,
+      "adaptive_wait": 149,
+      "strategies": {
+        "immediate": {
+          "trades": 143,
+          "wins": 57,
+          "win_rate": 0.3986013986013986,
+          "interval": [
+            0.3220175729028133,
+            0.48049070812926475
+          ],
+          "net_r": -19.002087962936525,
+          "mean_r": -0.13288173400654912,
+          "max_drawdown_r": 22.986574539390386
+        },
+        "deeper_close": {
+          "trades": 59,
+          "wins": 25,
+          "win_rate": 0.423728813559322,
+          "interval": [
+            0.3061253228310244,
+            0.5506574452716337
+          ],
+          "net_r": 5.26075017704623,
+          "mean_r": 0.0891652572380717,
+          "max_drawdown_r": 10.606522858170276
+        },
+        "adaptive": {
+          "trades": 65,
+          "wins": 26,
+          "win_rate": 0.4,
+          "interval": [
+            0.28971847853161004,
+            0.5214422150025321
+          ],
+          "net_r": 1.7097612141701126,
+          "mean_r": 0.026304018679540193,
+          "max_drawdown_r": 10.60652285817028
+        }
+      }
+    }
+  },
+  "selector_rule": "Last 30 closed shadow trades per policy; minimum 20; mean minus one standard error must exceed zero; select highest qualifying score, otherwise WAIT. Outcomes become available after exit candle closes.",
+  "selector": {
+    "earlier": {
+      "trades": 26,
+      "wins": 9,
+      "win_rate": 0.34615384615384615,
+      "interval": [
+        0.19412014972852126,
+        0.5377977099036699
+      ],
+      "net_r": -4.923131740671143,
+      "mean_r": -0.18935122079504396,
+      "max_drawdown_r": 8.29769063066798
+    },
+    "holdout": {
+      "trades": 2,
+      "wins": 0,
+      "win_rate": 0.0,
+      "interval": [
+        0,
+        0.6576280471103807
+      ],
+      "net_r": -2.04,
+      "mean_r": -1.02,
+      "max_drawdown_r": 2.04
+    }
+  },
+  "decisions": [
+    {
+      "time": 1639452600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1639909800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1640169900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1640324700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1640388600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1640794500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1641474900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1641579300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1641609000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1641697200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1641773700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1641806100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1641834900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1642040100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1642363200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1642387500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1642488300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1642680000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1642782600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1642888800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1642902300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1643449500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1643505300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1643745600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1643767200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1644083100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1644454800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1644531300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1644775200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1645461900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1645560900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1645578000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1645597800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1645890300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1646155800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1646253000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1646462700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1646485200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1647311400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1647677700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1647745200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1647968400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1648062900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1648181700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1648258200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1648305900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1648336500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1648505700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1648673100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1648703700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1649224800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1649433600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1649821500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1649920500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1650099600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1650561300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1650773700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1650816900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1650830400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1650890700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1651378500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1651730400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1651831200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1651916700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1652150700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1652229900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1652281200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1652728500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1652820300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1652869800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1652933700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1653036300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1653106500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1653412500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1653534000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1653641100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1653721200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1654713900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1654740900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1654807500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1655186400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1655222400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1655838900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1656392400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1656514800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1656603900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1656689400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1656899100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1657398600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1657639800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1657644300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1658475000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1658770200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1659054600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1659086100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1659212100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1659269700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1659347100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1659441600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1659512700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1660421700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1660437000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1660583700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1660644000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1660788900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1660982400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1661005800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1661042700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1661746500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1662613200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1663044300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1663227000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1663278300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1663506900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1663891200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1663909200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1663965900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1664414100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1664577000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1664656200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1664763300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1664861400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1665136800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1665195300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1665248400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1665303300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1665407700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1665507600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1665536400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1665591300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1665918900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1666084500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1666242900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1666260000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1666662300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1666836000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1667004300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1667047500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1667487600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1667656800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1667691900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1667926800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1668208500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1668753900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1669447800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1669954500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1670053500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1671165900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1671671700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1671748200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1671768000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1671854400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1671868800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1671959700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1672006500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1672116300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1672509600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1672624800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1672973100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1673616600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1674457200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1674963900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1675065600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1675934100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1676022300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1676079900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1676709900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1677589200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1678273200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1678466700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1678628700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1678787100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1678823100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1679155200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1679211000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1679545800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1679797800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1679885100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1679985000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1680008400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1680154200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1680576300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1680691500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1680960600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1681681500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1682237700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1682292600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1682368200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1682442000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1683274500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1683418500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1683800100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1684095300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1684179900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1684305000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1684660500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1684998000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1685037600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1685089800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1685282400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1685558700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1685633400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1685727000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1686028500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1686142800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1686203100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1686293100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1686441600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1687420800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1687635900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1687763700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1688108400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1688147100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1688199300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1688319900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1688615100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1688727600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1688769000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1688859000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1689030000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1689233400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1689450300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1689606900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1689633000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1689973200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1690006500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1690022700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1690149600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1690419600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1690881300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1691087400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1691102700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1691198100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1691278200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1692215100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1693076400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1693268100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1693960200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1694894400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1695246300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1695272400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1695980700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1696689000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1697578200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1697748300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1697858100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1698703200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1698754500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1698771600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1698956100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1699174800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1699460100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1700028000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1700869500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1700964900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1701079200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1701477000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1701536400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1702184400,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1702224000,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1702344600,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1702425600,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1702453500,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1702546200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1702770300,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1702990800,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1703632500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1703659500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1703903400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1703916900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1703939400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1704074400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1704338100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1704954600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1705023000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1705068900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1705296600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1705591800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1705745700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1705798800,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1706517000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1706627700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1706851800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1707177600,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1707300000,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1707556500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1707665400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1707687900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1707708600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1707978600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1708263900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1708836300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1708954200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1709072100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1709359200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1709390700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1709427600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1710127800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1710459900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1710518400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1710762300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1710800100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1710923400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1711712700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1711804500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1711852200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1712002500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1712089800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1712405700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1712517300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1713074400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1713124800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1713502800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1713711600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1713850200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1713904200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1714312800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1714327200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1714517100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1714968900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1714993200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1715092200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1715387400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1715410800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1715436900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1715641200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1715672700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1715709600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1716282000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1716387300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1716547500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1716594300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1716928200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1717069500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1717215300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1717305300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1717472700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1717505100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1717698600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1717818300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1718050500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1719089100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1719121500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1719273600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1719314100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1719549900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1720616400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1720672200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1720714500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1720734300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1720840500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1721699100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1721839500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1723592700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1724237100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1725822900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1726139700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1726639200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1726692300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1726956000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1727076600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1727462700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1727508600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1727593200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1727856000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1727930700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1728327600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1728382500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1728605700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1728705600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1729195200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1729480500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1729565100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1729597500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1729719000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1729818900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1729908000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1730081700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1730251800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1730336400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1730364300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1730657700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1731034800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1731078000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1731801600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1731958200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1732058100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1732131000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1732491000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1732508100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1732603500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1732689900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1733194800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1733244300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1733267700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1733590800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1733792400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1733814000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1733873400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1734066900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1734669900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1734713100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1734864300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1734996600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1735183800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1735266600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1735361100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1735380000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1735408800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1735708500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1735966800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1736740800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1737821700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1737900000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1738259100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1738416600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1738433700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1738478700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1738571400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1738810800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1739437200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1739568600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1739852100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1739921400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1739954700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1740401100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1740516300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1740540600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1740852000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1740898800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1741255200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1741410000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1741445100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1741463100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1741482900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1741575600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1741711500,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1741770000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1742205600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1742360400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1742577300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1742695200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1743093900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1743281100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1743400800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1743903000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1744022700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1744549200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1744574400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1745004600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1745232300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1746172800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1746216000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1746783900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1746933300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1747116900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1747256400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1747951200,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1748503800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1748576700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1748610000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1748754900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1748835000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1749018600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1749240000,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1749344400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1749369600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1750146300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1750895100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1751049900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1751219100,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1751547600,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1751558400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1751598900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1751707800,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1751792400,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1751850900,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1752075900,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1752126300,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1752797700,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1753335000,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1753463700,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1753831800,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1754097300,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1754390700,
+      "policy": "WAIT",
+      "period": "earlier"
+    },
+    {
+      "time": 1754438400,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1754480700,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1754551800,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1754703000,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1754919000,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1755219600,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1755539100,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1756080900,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1756136700,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1756296900,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1756511100,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1756618200,
+      "policy": "immediate",
+      "period": "earlier"
+    },
+    {
+      "time": 1757217600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1757279700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1757478600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1758348000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1758455100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1758578400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1758606300,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1758919500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1759661100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1759700700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1760184000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1760517900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1761006600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1761874200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1762683300,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1763343900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1763753400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1763973900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1764441900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1764643500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1764717300,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1765017900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1765843200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1766187000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1766278800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1766372400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1766695500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1767122100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1767735900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1768438800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1768563900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1769049000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1769065200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1769112900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1769184900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1769456700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1769997600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1770022800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1770105600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1770156000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1770517800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1770846300,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1770860700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1771045200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1771355700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1771387200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1771532100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1771846200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1772683200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1772693100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1772956800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1773421200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1773652500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1773678600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1773724500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1773944100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1774071900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1774395900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1774680300,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1774942200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1775088000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1775920500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1775952900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1776027600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1776042900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1776087000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1776170700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1776487500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1776563100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1777590900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1777768200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1778077800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1778107500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1778254200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1778473800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1778510700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1778617800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1778995800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1779136200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1779177600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1779214500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1779865200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1780047900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1780107300,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1780123500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1780583400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1780617600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1780649100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1780751700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1780793100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1781078400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1781408700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1781567100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1781946000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1782063900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1782253800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1782453600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1782703800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1782756900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1782965700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1783148400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1783220400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1783323000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1783699200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1783789200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1784084400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1784105100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1784548800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1784766600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1784799900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1785590100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1785624300,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1785828600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1786217400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1786271400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1786334400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1786421700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1786633200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1786931100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1787035500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1787054400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1787835600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1788188400,
+      "policy": "deeper_close",
+      "period": "holdout"
+    },
+    {
+      "time": 1788242400,
+      "policy": "deeper_close",
+      "period": "holdout"
+    },
+    {
+      "time": 1788321600,
+      "policy": "deeper_close",
+      "period": "holdout"
+    },
+    {
+      "time": 1788360300,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1788505200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1788642900,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1788681600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1788883200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1788919200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1789279200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1789311600,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1789391700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1789570800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1789790400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1789848000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1790381700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1790522100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1791308700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1791445500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1791490500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1791928800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1792040400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1793048400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1793409300,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1793443500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1793916000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1793939400,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1794058200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1794229200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1794346200,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1794377700,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1794781800,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1795499100,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1795560300,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1795684500,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1795698000,
+      "policy": "WAIT",
+      "period": "holdout"
+    },
+    {
+      "time": 1796389200,
+      "policy": "WAIT",
+      "period": "holdout"
+    }
+  ],
+  "selected_trades": [
+    {
+      "policy": "immediate",
+      "decision": 70484,
+      "entry": 70485,
+      "exit": 70508,
+      "net_r": 0.8893047930548948,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 70528,
+      "entry": 70529,
+      "exit": 70548,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 70662,
+      "entry": 70663,
+      "exit": 70686,
+      "net_r": -0.36933130864795655,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 70752,
+      "entry": 70753,
+      "exit": 70761,
+      "net_r": 1.088332711674749,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 70783,
+      "entry": 70784,
+      "exit": 70807,
+      "net_r": -0.8513348232425777,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 71135,
+      "entry": 71136,
+      "exit": 71142,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 71380,
+      "entry": 71381,
+      "exit": 71384,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 74500,
+      "entry": 74501,
+      "exit": 74524,
+      "net_r": -0.5673214343567072,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 76032,
+      "entry": 76033,
+      "exit": 76042,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 76168,
+      "entry": 76169,
+      "exit": 76187,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 125919,
+      "entry": 125920,
+      "exit": 125933,
+      "net_r": 1.1201708379628188,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 125975,
+      "entry": 125976,
+      "exit": 125995,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 126721,
+      "entry": 126722,
+      "exit": 126745,
+      "net_r": 0.48653618598023307,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 127318,
+      "entry": 127319,
+      "exit": 127324,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 127461,
+      "entry": 127462,
+      "exit": 127469,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 127870,
+      "entry": 127871,
+      "exit": 127873,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 128544,
+      "entry": 128545,
+      "exit": 128568,
+      "net_r": -0.02474280003854021,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 128591,
+      "entry": 128592,
+      "exit": 128598,
+      "net_r": 2.567020799347357,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 128670,
+      "entry": 128671,
+      "exit": 128673,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 129412,
+      "entry": 129413,
+      "exit": 129414,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 129767,
+      "entry": 129768,
+      "exit": 129791,
+      "net_r": 0.06719887060443261,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 130369,
+      "entry": 130370,
+      "exit": 130393,
+      "net_r": 0.4059098115192075,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 130431,
+      "entry": 130432,
+      "exit": 130448,
+      "net_r": 1.0989612491342564,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 130609,
+      "entry": 130610,
+      "exit": 130614,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 130847,
+      "entry": 130848,
+      "exit": 130855,
+      "net_r": 2.4261633663366857,
+      "period": "earlier"
+    },
+    {
+      "policy": "immediate",
+      "decision": 130966,
+      "entry": 130967,
+      "exit": 130983,
+      "net_r": -1.02,
+      "period": "earlier"
+    },
+    {
+      "policy": "deeper_close",
+      "decision": 166044,
+      "entry": 166046,
+      "exit": 166046,
+      "net_r": -1.02,
+      "period": "holdout"
+    },
+    {
+      "policy": "deeper_close",
+      "decision": 166192,
+      "entry": 166194,
+      "exit": 166195,
+      "net_r": -1.02,
+      "period": "holdout"
+    }
+  ]
+}
