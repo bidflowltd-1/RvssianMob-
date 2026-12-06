@@ -54,4 +54,13 @@ def build_comparison(book, reports, root):
             stability = read_study(archive,stamp.st_mtime_ns,stamp.st_size)
         except (ValueError,OSError):
             error = 'Breakout stability report could not be loaded.'
-    return dict(active=active, saved=saved, rows=rows, error=error, stability=stability)
+    gold_selector = {}
+    selector_path = root/'research'/'gold-market-selector.json'
+    if selector_path.exists():
+        try:
+            stamp = selector_path.stat()
+            gold_selector = read_study(selector_path,stamp.st_mtime_ns,stamp.st_size)
+        except (ValueError,OSError):
+            error = 'Gold market selector report could not be loaded.'
+    return dict(active=active, saved=saved, rows=rows, error=error, stability=stability,
+                gold_selector=gold_selector)
