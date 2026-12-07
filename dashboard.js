@@ -310,6 +310,7 @@ analyzerPanel.id='analyzer';
 analyzerPanel.innerHTML = `
   <h2>Market analyzer</h2>
   <p>H4 trend · H1 structure · M15 entry. Signals use closed candles and live Exness quotes.</p>
+  <section><h3>Gold compression sandbox</h3><div id="compressionTrialBody">Waiting for gold history.</div></section>
   <section><h3>Gold breakout forward trial</h3><div id="goldTrialBody" role="status">Waiting for the gold market report.</div></section>
   <div id="marketReports" class="grid"></div>
   <p>Official release calendars · <a href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener noreferrer">Fed decisions</a> · <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">US inflation and jobs</a></p>
@@ -420,6 +421,20 @@ function renderStrategyComparison(data){
 }
 function renderMarketReports(reports) {
   const report=reports?.XAUUSDm;
+  const sandbox=$('compressionTrialBody');
+  sandbox.replaceChildren();
+  const note=text=>{const p=document.createElement('p');p.textContent=text;sandbox.append(p);};
+  const trial=report?.compression_trial;
+  if(trial?.summary){
+    const day=seconds=>new Date(seconds*1000).toISOString().slice(0,10);
+    note((trial.active?'Running':'Entry window ended')+' · '+stamp(trial.start)+' to '+stamp(trial.end)+' · '+trial.daily_limit+' entries max per UTC day.');
+    note(trial.summary.trades+' closed · '+trial.summary.wins+' wins · '+trial.summary.net_r.toFixed(2)+' R · drawdown '+trial.summary.max_drawdown_r.toFixed(2)+' R. Exness demo candles with modeled fills and costs.');
+    tradeTable(sandbox,'Daily results by entry date (UTC)',['Date','Closed','Pending','Net R'],
+      trial.daily.map(d=>[day(d.day),d.entries,d.pending,d.net_r.toFixed(2)]));
+    if(trial.trades.length)tradeTable(sandbox,'Paper trade log',['Entry time','Side','Result','Closed at','Net R'],
+      trial.trades.slice().reverse().map(t=>[stamp(t.entry),t.side===1?'Buy':'Sell',t.outcome??'Pending',
+        t.exit_time==null?'—':stamp(t.exit_time),t.net_r==null?'—':t.net_r.toFixed(2)]));
+  }else note(trial?.status||report?.error||'Connect Windows MT5 to your Exness demo account to start the 14-day paper trial.');
   const hostTrial=$('goldTrialBody');
   hostTrial.replaceChildren();
   const add=(tag,value)=>{const node=document.createElement(tag);node.textContent=value;hostTrial.append(node);};
@@ -805,7 +820,7 @@ async function refresh(){
     api('comparison').then(renderStrategyComparison).catch(()=>{comparisonSignature='';strategyComparison.textContent='Strategy comparison is temporarily unavailable. Retrying on the next refresh.';}),
   ]);
   if(panels[0].status==='rejected')setText('strategyNotice','Strategy history is temporarily unavailable.');
-  if(panels[1].status==='rejected'){setText('marketReports','Market analysis is temporarily unavailable.');setText('goldTrialBody','Gold trial status unavailable. Reconnecting to Aurum.');}
+  if(panels[1].status==='rejected'){setText('marketReports','Market analysis is temporarily unavailable.');setText('goldTrialBody','Gold trial status unavailable. Reconnecting to Aurum.');setText('compressionTrialBody','Reconnecting to Aurum.');}
   if(panels[2].status==='rejected')setText('events','The decision log is temporarily unavailable.');
   if(panels[3].status==='rejected')setText('trainingStatus','Training status is unavailable. Restart Aurum after updating.');
   if(panels[4].status==='rejected')setText('tradeAccountStatus','Account trades are unavailable. Restart Aurum after updating.');
