@@ -121,18 +121,81 @@
       [data-theme="ambient"] .top {grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
       [data-theme="ambient"] nav a {min-height:44px}
     }
+
+    /* Workspace layout and surface hierarchy */
+    :root {
+      --radius:14px; --space:20px; --surface-inset:#121f1b;
+      --display-font:Inter,"Segoe UI",system-ui,sans-serif;
+    }
+    html[data-theme="ambient"] {
+      --bg:#10171b; --paper:#182228; --line:#334349;
+      --ink:#f3f5f2; --muted:#aebfc2; --green:#92dec0;
+      --surface-inset:#121c21; --accent:#edcf92;
+    }
+    .view, .view > *, .view-grid > *, #strategyComparison {min-width:0}
+    main {padding-top:32px}
+    .page-head {min-height:76px;border-bottom:1px solid var(--line);padding-bottom:20px}
+    .page-head h1 {font-family:var(--display-font);font-weight:700}
+    .page-head p {font-size:13px}
+    .view {gap:var(--space)}
+    .view-grid {display:grid;gap:var(--space);grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+    .overview-grid {grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}
+    .settings-grid #strategies {grid-row:span 2}
+    #learning {max-width:none}
+    #strategyComparison {margin:22px 0;border-block:1px solid var(--line);padding:20px 0}
+    #strategyComparison .grid {margin-top:18px}
+    #strategyComparison details, #analyzer details {scroll-margin-block-start:16px}
+    #notice {margin:0 0 var(--space)}
+    #events {scrollbar-color:var(--line) transparent}
+    #events:empty::before {content:"No decisions recorded yet.";color:var(--muted)}
+    .section-head {display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    .section-head h2 {margin-bottom:0}
+    .section-head a {font-size:13px;text-underline-offset:3px}
+    .replay-metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:18px 0}
+    .replay-metrics > div {background:var(--surface-inset);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+    .replay-metrics dt {color:var(--muted);font-size:12px}
+    .replay-metrics dd {margin:5px 0 0;font:600 clamp(19px,2vw,26px)/1.2 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+    .table-scroll:focus-visible {outline:2px solid var(--green);outline-offset:2px}
+    [data-theme="ambient"] body {
+      background:radial-gradient(ellipse at 80% 0%,#22363b 0,transparent 46%),var(--bg);
+    }
+    [data-theme="ambient"] article {
+      background:linear-gradient(145deg,#1d2a30,var(--paper) 80%);
+      border-radius:var(--radius);padding:clamp(16px,2vw,26px);
+    }
+    [data-theme="ambient"] .sidebar {background:#111b20}
+    [data-theme="ambient"] nav a.active {color:var(--accent);box-shadow:inset 2px 0 var(--accent)}
+    [data-theme="ambient"] .top > article,.live-quotes {height:100%}
+    [data-theme="ambient"] .quote-grid > div {background:var(--surface-inset)}
+    [data-theme="ambient"] .table-scroll th {background:var(--surface-inset)}
+    @media (max-width:1000px) {
+      .overview-grid {grid-template-columns:minmax(0,1fr)}
+    }
+    @media (max-width:760px) {
+      :root {--space:14px}
+      main,.page-head {padding-top:12px}
+      .page-head {min-height:0;padding-bottom:14px;margin-bottom:16px}
+      .page-head button {min-height:44px}
+      .view-grid {grid-template-columns:minmax(0,1fr)}
+      .settings-grid #strategies {grid-row:auto}
+      nav {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px}
+      nav a {display:grid;place-items:center;padding:5px 0;font-size:clamp(9px,2.75vw,12px);white-space:normal;min-height:44px}
+      [data-theme="ambient"] nav a.active {box-shadow:inset 0 -2px var(--accent)}
+      .replay-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+    }
   </style>
 </head>
 <body>
   <aside class="sidebar">
     <div class="brand">AURUM</div><small>MT5 trading bot</small>
     <nav aria-label="Workspace navigation">
-      <a href="#trading">Bot</a><a href="#accountTrades">Trades</a>
-      <a href="#analyzer">Signals</a><a href="#learning">Learning</a><a href="#settings">Settings</a>
+      <a href="#trading">Overview</a><a href="#accountTrades">Trades</a>
+      <a href="#analyzer">Signals</a><a href="#sandbox">Sandbox</a><a href="#learning">Learning</a><a href="#settings">Settings</a>
     </nav>
   </aside>
   <main>
     <div class="page-head"><div><h1 id="viewTitle">Bot control</h1><p id="viewDescription">Exness · XAUUSDm &amp; BTCUSDm</p></div></div>
+    <p id="notice" role="status"></p>
     <article id="login">
       <h2>Connect to your bot</h2><p>Use the admin token from your Windows project folder.</p>
       <label>Admin token<input id="token" type="password" autocomplete="off"></label>
@@ -170,7 +233,7 @@
       </div>
       <article id="decisions"><h2>Decision and order log</h2><div id="events"></div></article>
     </div>
-    <p id="notice" role="status"></p>
+
   </main>
   <script src="/dashboard.js"></script>
 </body>

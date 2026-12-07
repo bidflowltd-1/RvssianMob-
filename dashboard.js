@@ -137,6 +137,9 @@ $('tradeMarket').onchange=$('tradeSource').onchange=()=>{if(lastTrades)renderTra
 function tradeTable(parent,caption,headings,rows){
   const wrapper=document.createElement('div');
   wrapper.className='table-scroll';
+  wrapper.tabIndex=0;
+  wrapper.setAttribute('role','region');
+  wrapper.setAttribute('aria-label',caption);
   const table=document.createElement('table'), title=document.createElement('caption');
   title.textContent=caption;table.append(title);
   const header=document.createElement('thead'), headerRow=document.createElement('tr');
@@ -308,16 +311,19 @@ $('events').parentElement.before(strategyPanel);
 const analyzerPanel = document.createElement('article');
 analyzerPanel.id='analyzer';
 analyzerPanel.innerHTML = `
-  <h2>Market analyzer</h2>
+  <header class="section-head"><h2>Market analyzer</h2><a href="#sandbox">View paper trials</a></header>
   <p>H4 trend · H1 structure · M15 entry. Signals use closed candles and live Exness quotes.</p>
-  <section><h3>Gold compression sandbox</h3><div id="compressionTrialBody">Waiting for gold history.</div></section>
-  <section><h3>Gold breakout forward trial</h3><div id="goldTrialBody" role="status">Waiting for the gold market report.</div></section>
   <div id="marketReports" class="grid"></div>
   <p>Official release calendars · <a href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener noreferrer">Fed decisions</a> · <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">US inflation and jobs</a></p>
   <details><summary>How to read the backtests</summary>
     <p>The outcome model learns whether the target is hit before the stop within 24 M15 candles. Timeouts count as no target. It learns only after an exit candle closes. The replay enters at the next M15 open inside the zone. Stop wins if both levels are touched. Recorded spread is included, plus an assumed 0.02 R per completed trade for additional costs. This allowance is a sensitivity assumption. Actual commission, swap and slippage need verification against Exness fills. Selected trades never overlap within one setup. Models continue learning as outcomes mature throughout each test period.</p>
   </details>`;
 strategyPanel.before(analyzerPanel);
+const compressionPanel=document.createElement('article');
+compressionPanel.innerHTML='<header class="section-head"><h2>Gold compression sandbox</h2><a href="#analyzer">View market signals</a></header><div id="compressionTrialBody">Waiting for gold history.</div>';
+const forwardPanel=document.createElement('article');
+forwardPanel.innerHTML='<h2>Gold breakout forward trial</h2><div id="goldTrialBody" role="status">Waiting for the gold market report.</div>';
+
 
 const comparison=document.createElement('section');
 $('learning').append(comparison);
@@ -428,7 +434,22 @@ function renderMarketReports(reports) {
   if(trial?.summary){
     const day=seconds=>new Date(seconds*1000).toISOString().slice(0,10);
     note((trial.active?'Running':'Entry window ended')+' · '+stamp(trial.start)+' to '+stamp(trial.end)+' · '+trial.daily_limit+' entries max per UTC day.');
-    note(trial.summary.trades+' closed · '+trial.summary.wins+' wins · '+trial.summary.net_r.toFixed(2)+' R · drawdown '+trial.summary.max_drawdown_r.toFixed(2)+' R. Exness demo candles with modeled fills and costs.');
+    const metrics=document.createElement('dl');
+    metrics.className='replay-metrics';
+    for(const [label,value] of [
+      ['Closed trades',trial.summary.trades],['Wins',trial.summary.wins],
+      ['Net return',trial.summary.net_r.toFixed(2)+' R'],['Max drawdown',trial.summary.max_drawdown_r.toFixed(2)+' R']
+    ]){
+      const tile=document.createElement('div');
+      const term=document.createElement('dt');
+      const detail=document.createElement('dd');
+      term.textContent=label;
+      detail.textContent=value;
+      tile.append(term,detail);
+      metrics.append(tile);
+    }
+    sandbox.append(metrics);
+    note('Exness demo candles with modeled fills and costs.');
     tradeTable(sandbox,'Daily results by entry date (UTC)',['Date','Closed','Pending','Net R'],
       trial.daily.map(d=>[day(d.day),d.entries,d.pending,d.net_r.toFixed(2)]));
     if(trial.trades.length)tradeTable(sandbox,'Paper trade log',['Entry time','Side','Result','Closed at','Net R'],
@@ -977,20 +998,36 @@ appearancePanel.querySelector('button').onclick=async()=>{
   } finally {select.disabled=false;$('saveAppearance').disabled=!appearancePending;}
 };
 const appViews=[
-  {key:'trading',title:'Bot control',description:'Status, execution controls and decision log',
+  {key:'trading',title:'Trading overview',description:'Connection, execution and recent decisions',
     elements:[$('trading'),$('tradeControlCard'),$('decisions')]},
   {key:'accountTrades',title:'Account trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
   {key:'analyzer',title:'Market signals',description:'H4 context · H1 structure · M15 entry',elements:[$('analyzer')]},
-  {key:'learning',title:'Model training',description:'Historical tests, pattern matching and training reports',elements:[$('learning')]},
-  {key:'settings',title:'Bot settings',description:'Appearance, risk limits, strategy versions and code updates',elements:[appearancePanel,$('riskPanel'),$('strategies'),$('updates')]},
+  {key:'sandbox',title:'Strategy sandbox',description:'Gold paper trials and daily results',elements:[compressionPanel,forwardPanel]},
+  {key:'learning',title:'Strategy research',description:'Historical tests, pattern matching and training reports',elements:[$('learning')]},
+  {key:'settings',title:'Bot settings',description:'Appearance, risk limits, strategy versions and code updates',elements:[$('strategies'),$('riskPanel'),appearancePanel,$('updates')]},
 ];
 for(const view of appViews){
   const section=document.createElement('section');
   section.className='view';
   section.id=view.key==='settings'?'settings':'view-'+view.key;
   section.setAttribute('aria-label',view.title);
-  if(['trading','analyzer'].includes(view.key))mountQuotes(section);
-  section.append(...view.elements);
+  if(view.key==='trading'){
+    const [status,...panels]=view.elements;
+    section.append(status);
+    mountQuotes(section);
+    const layout=document.createElement('div');
+    layout.className='view-grid overview-grid';
+    layout.append(...panels);
+    section.append(layout);
+  }else if(view.key==='settings'){
+    const layout=document.createElement('div');
+    layout.className='view-grid settings-grid';
+    layout.append(...view.elements);
+    section.append(layout);
+  }else{
+    if(view.key==='analyzer')mountQuotes(section);
+    section.append(...view.elements);
+  }
   $('workspace').append(section);
   view.section=section;
 }
