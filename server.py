@@ -26,7 +26,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.27.0'
+VERSION='0.27.1'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -123,15 +123,36 @@ def refresh_market_reports(mt5, force=False):
                         report.get('gold_opportunity'),report['timing']['ready'])
                 except (OSError,sqlite3.Error) as exc:
                     report['gold_trial']={'error':str(exc)}
-            if rebuilt and symbol=='XAUUSDm' and getattr(after,'trade_mode',None)==getattr(mt5,'ACCOUNT_TRADE_MODE_DEMO',0):
-                try:
-                    opportunity = report.get('gold_opportunity')
-                    plan = opportunity['plan'] if opportunity and compressed(candles[-21:-1]) else None
-                    report['compression_trial'] = observe_compression(
-                        DATA/'gold-compression.sqlite', int(after.login), after.server, candles, plan,
-                        report['timing']['ready'], int(time.time()))
-                except (OSError,sqlite3.Error) as exc:
-                    report['compression_trial']={'status': str(exc)}
+            if symbol=='XAUUSDm':
+                mode = getattr(after,'trade_mode',None)
+                ready = report['timing']['ready']
+                recovered = ready and (not previous.get('timing',{}).get('ready')
+                                       or previous.get('compression_trial',{}).get('retry'))
+                if mode != getattr(mt5,'ACCOUNT_TRADE_MODE_DEMO',0):
+                    if mode == getattr(mt5,'ACCOUNT_TRADE_MODE_REAL',2):
+                        status = 'MT5 is connected to a real account. Switch to your Exness demo account to start the paper trial.'
+                    elif mode == getattr(mt5,'ACCOUNT_TRADE_MODE_CONTEST',1):
+                        status = 'MT5 is connected to a contest account. Switch to your Exness demo account to start the paper trial.'
+                    else:
+                        status = 'MT5 is connected. Aurum is waiting for MT5 to confirm the account type.'
+                    report['compression_trial'] = {'status': status}
+                elif rebuilt or recovered:
+                    try:
+                        trial_candles = candles if rebuilt else load_candles(symbol, mt5.TIMEFRAME_M15, 128, info.point)
+                        if not trial_candles or trial_candles[-1].time != report['last']:
+                            report['compression_trial'] = {'status': 'Demo connected. Synchronizing the latest gold candle.',
+                                                           'retry': True}
+                        else:
+                            opportunity = report.get('gold_opportunity')
+                            plan = opportunity['plan'] if opportunity and compressed(trial_candles[-21:-1]) else None
+                            report['compression_trial'] = observe_compression(
+                                DATA/'gold-compression.sqlite', int(after.login), after.server, trial_candles,
+                                plan, ready, int(time.time()))
+                    except (OSError,sqlite3.Error) as exc:
+                        report['compression_trial'] = {'status': f'Demo connected. Paper trial storage error: {exc}'}
+                trial = report.get('compression_trial')
+                if not ready and (not trial or trial.get('status')=='Waiting for a fresh Exness demo gold candle.'):
+                    report['compression_trial'] = {'status': 'Demo connected. '+report['timing']['reason']}
             if symbol=='XAUUSDm' and 'gold_trial' not in report:
                 report['gold_trial_status']='Connect Windows MT5 to an Exness demo account to run this paper trial.'
             if rebuilt:

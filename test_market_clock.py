@@ -42,7 +42,7 @@ class CandleClockTests(unittest.TestCase):
             TIMEFRAME_H1=60
             TIMEFRAME_H4=240
             tick=3500
-            def account_info(self):return Row(login=123,server='Exness-test')
+            def account_info(self):return Row(login=123,server='Exness-test',trade_mode=0)
             def symbol_info(self,symbol):return Row(point=.01)
             def symbol_select(self,*args):return True
             def copy_rates_from_pos(self,*args):return [{'time':2700},{'time':3600}]
@@ -62,11 +62,17 @@ class CandleClockTests(unittest.TestCase):
             server.refresh_market_reports(mt5)
             first=server.market_reports['BTCUSDm']
             self.assertFalse(first['timing']['ready'])
+            sandbox=server.market_reports['XAUUSDm']['compression_trial']
+            self.assertIn('Demo connected.',sandbox['status'])
+            self.assertNotIn('summary',sandbox)
             self.assertIsNone(choose_pattern(first,(123,'Exness-test'))[0])
             mt5.tick=3650
             server.refresh_market_reports(mt5)
             second=server.market_reports['BTCUSDm']
             self.assertTrue(second['timing']['ready'])
+            sandbox=server.market_reports['XAUUSDm']['compression_trial']
+            self.assertTrue(sandbox['active'])
+            self.assertEqual(sandbox['summary']['trades'],0)
             self.assertIsNotNone(choose_pattern(second,(123,'Exness-test'))[0])
             self.assertEqual(model.call_count,2)  # Once per symbol, then cached.
             self.assertEqual(second['strategies'][0]['signal']['why'],'Qualified setup.')

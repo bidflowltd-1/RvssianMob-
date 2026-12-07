@@ -434,7 +434,7 @@ function renderMarketReports(reports) {
     if(trial.trades.length)tradeTable(sandbox,'Paper trade log',['Entry time','Side','Result','Closed at','Net R'],
       trial.trades.slice().reverse().map(t=>[stamp(t.entry),t.side===1?'Buy':'Sell',t.outcome??'Pending',
         t.exit_time==null?'—':stamp(t.exit_time),t.net_r==null?'—':t.net_r.toFixed(2)]));
-  }else note(trial?.status||report?.error||'Connect Windows MT5 to your Exness demo account to start the 14-day paper trial.');
+  }else note(trial?.status||report?.error||'Waiting for Aurum to report the gold sandbox status.');
   const hostTrial=$('goldTrialBody');
   hostTrial.replaceChildren();
   const add=(tag,value)=>{const node=document.createElement(tag);node.textContent=value;hostTrial.append(node);};
