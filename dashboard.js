@@ -803,6 +803,16 @@ async function refresh(){
   setText('engineSummary',patterns?'Executing M15 patterns with H1/H4 confirmation · '+(r.execution_symbols||[]).join(' + '):'Executing the previous H1 structure strategy');
   if(patterns)setText('bar',r.execution_bar?'Latest evaluated M15 candle · '+stamp(r.execution_bar):'Waiting for current M15 analysis');
   setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
+  const access=r.scalp;
+  const scalpStatus=!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
+    access.enabled?'Selected · Waiting for strategy rules.':'Off';
+  for(const id of ['scalpOverview','scalpDetail']){
+    setText(id,scalpStatus);
+    const toggle=$(id+'Toggle');
+    toggle.checked=Boolean(access?.enabled);
+    toggle.disabled=!access?.premium || scalpSaving;
+    toggle.dataset.account=access?.account || '';
+  }
   const uno=r.uno_paper;
   let paperStatus=uno?.message || 'Waiting for the BTC paper monitor.';
   if(uno?.due)paperStatus+=' · '+priceText('BTCUSDm',uno.low)+'–'+priceText('BTCUSDm',uno.high)+' until '+stamp(uno.due);
@@ -997,9 +1007,30 @@ appearancePanel.querySelector('button').onclick=async()=>{
     setText('appearanceStatus','Could not confirm the save. '+err.message);
   } finally {select.disabled=false;$('saveAppearance').disabled=!appearancePending;}
 };
+let scalpSaving=false;
+function scalpControls(id){
+  const panel=document.createElement('div');
+  panel.innerHTML='<h3>Aurum Scalp</h3><label><input type="checkbox" disabled> Select Aurum Scalp</label><p></p>';
+  panel.querySelector('p').id=id;
+  const toggle=panel.querySelector('input');
+  toggle.id=id+'Toggle';
+  toggle.onchange=async()=>{
+    if(scalpSaving)return;
+    scalpSaving=true;
+    for(const name of ['scalpOverviewToggle','scalpDetailToggle'])$(name).disabled=true;
+    try{await api('scalp',{account:toggle.dataset.account,enabled:toggle.checked});}
+    catch(error){notice(error.message);}
+    finally{scalpSaving=false;await refresh();}
+  };
+  return panel;
+}
+$('tradeControlCard').append(scalpControls('scalpOverview'));
+const scalpPanel=document.createElement('article');
+scalpPanel.append(scalpControls('scalpDetail'));
 const appViews=[
   {key:'trading',title:'Trading overview',description:'Connection, execution and recent decisions',
     elements:[$('trading'),$('tradeControlCard'),$('decisions')]},
+  {key:'scalp',title:'Aurum Scalp',description:'Everyday trading strategy',elements:[scalpPanel]},
   {key:'accountTrades',title:'Account trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
   {key:'analyzer',title:'Market signals',description:'H4 context · H1 structure · M15 entry',elements:[$('analyzer')]},
   {key:'sandbox',title:'Strategy sandbox',description:'Gold paper trials and daily results',elements:[compressionPanel,forwardPanel]},

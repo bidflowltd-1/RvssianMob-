@@ -1,5 +1,9 @@
 # Aurum Bot
 
+Under **Overview → My bots**, Main uses the existing arm and disarm controls. Premium accounts can independently select Aurum Scalp here or in the Scalp tab. Selection is saved locally and Scalp waits for strategy rules. Opening either view does not activate a bot.
+
+For this single-owner Windows installation, the operator provisions Premium access in `private/premium-accounts.json` as a JSON list of strings in the form `["MT5-server:login"]`. Each MT5 account has its own Scalp selection. Keep the dashboard admin token private. Hosted member sign-in and subscription checkout require a separate service.
+
 A Windows MT5 bot for Exness gold and Bitcoin, controlled through a phone app. The Windows MT5 terminal must be installed, signed in and left running. The active strategy reads broker candles, qualifies setups, and submits orders through that terminal. The dashboard shows connection, training results, decisions, account trades, risk controls and updates.
 
 ## BTC Uno Reverse paper monitor

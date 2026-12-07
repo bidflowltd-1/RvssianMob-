@@ -26,7 +26,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.28.0'
+VERSION='0.29.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -51,6 +51,23 @@ pattern_logs={}
 TOKEN=os.environ.get('AURUM_ADMIN_TOKEN','')
 if not TOKEN and (DATA/'admin_token.txt').exists():
     TOKEN=(DATA/'admin_token.txt').read_text().strip()
+
+def scalp_access():
+    account = snapshot.get('account') or {}
+    if snapshot.get('connection') != 'connected' or not account.get('connected'):
+        return dict(account=None, premium=False, enabled=False)
+    key = f"{account['server']}:{account['account']}"
+    try:
+        members = json.loads((DATA/'premium-accounts.json').read_text(encoding='utf8'))
+    except (OSError, ValueError):
+        members = []
+    premium = isinstance(members, list) and key in members
+    try:
+        selected = json.loads((DATA/'scalp-preferences.json').read_text(encoding='utf8'))
+    except FileNotFoundError:
+        selected = {}
+    return dict(account=key, premium=premium, enabled=premium and selected.get(key) is True)
+
 
 def write_state():
     temp=STATE_FILE.with_suffix('.tmp')
@@ -415,7 +432,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         with lock:
             if path=='/api/status':
-                self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status()),'settings':state})
+                self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access()),'settings':state})
                 return
             if path=='/api/training':self.reply(200,training_status);return
             if path=='/api/trades':self.reply(200,account_trades);return
@@ -447,6 +464,22 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         try:
             body=self.json_body()
+            if self.path=='/api/scalp':
+                with lock:
+                    access=scalp_access()
+                    if not access['premium']:
+                        self.reply(403,{'error':'Premium access required.'})
+                        return
+                    if body.get('account')!=access['account'] or type(body.get('enabled')) is not bool:
+                        raise ValueError('Refresh the connected account and try again.')
+                    path=DATA/'scalp-preferences.json'
+                    selected=json.loads(path.read_text(encoding='utf8')) if path.exists() else {}
+                    selected[access['account']]=body['enabled']
+                    temp=path.with_suffix('.tmp')
+                    temp.write_text(json.dumps(selected),encoding='utf8')
+                    os.replace(temp,path)
+                    self.reply(200,scalp_access())
+                return
             if self.path=='/api/training':
                 with lock:
                     if update_lock.locked() or restart_required:
