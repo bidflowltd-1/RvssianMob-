@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pages import page, form, field, table, esc, date
 
@@ -114,6 +114,11 @@ def canonical(value):
     return value
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+
+
 def provider(path, payload=None):
     key=os.environ.get("NOWPAYMENTS_API_KEY")
     need(key,"The payment provider has not been configured.",503)
@@ -121,14 +126,20 @@ def provider(path, payload=None):
     req=Request("https://api.nowpayments.io/v1/"+path,data=data,headers={
         "x-api-key":key,"Content-Type":"application/json"})
     try:
-        with urlopen(req,timeout=12) as response:
-            return json.load(response)
+        with build_opener(NoRedirect()).open(req,timeout=12) as response:
+            payload=json.load(response)
+            need(isinstance(payload,dict),"Invalid payment provider response.",502)
+            return payload
     except (OSError,ValueError):
         raise Invalid("Payment provider unavailable. Check the invoice again shortly.",503) from None
 
 
 def settle(db, invoice, event):
     """Credit once, in the same transaction as the membership extension."""
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    invoice=db.execute("SELECT * FROM invoices WHERE id=?",(invoice["id"],)).fetchone()
+    need(invoice,"Unknown invoice.",404)
     need(str(event.get("order_id"))==invoice["id"] and
          str(event.get("payment_id"))==invoice["provider"],"Payment identity mismatch.")
     status=event.get("payment_status")
@@ -140,12 +151,14 @@ def settle(db, invoice, event):
         return
     if status=="finished":
         try:
+            paid=Decimal(str(event["actually_paid"]))
+            amount=Decimal(invoice["amount"])
             correct=(event.get("pay_currency")==COIN and event.get("price_currency","").lower()=="usd"
                      and Decimal(str(event["price_amount"]))==Decimal(invoice["usd"])
-                     and Decimal(str(event["actually_paid"]))>=Decimal(invoice["amount"])>0
+                     and paid.is_finite() and amount.is_finite() and paid>=amount>0
                      and (invoice["mode"]=="demo" or (event.get("pay_address")==invoice["address"]
                           and Decimal(str(event["pay_amount"]))==Decimal(invoice["amount"]))))
-        except (KeyError, InvalidOperation, ValueError):
+        except (AttributeError, KeyError, InvalidOperation, TypeError, ValueError):
             correct=False
         if correct:
             changed=db.execute("UPDATE invoices SET paid=?,status='paid' WHERE id=? AND paid=0",
@@ -180,7 +193,8 @@ def issue(db, uid):
         try:
             p=provider("payment",dict(price_amount=float(PRICE),price_currency="usd",pay_currency=COIN,
                      order_id=ref,order_description="Aurum Premium, 30 days",ipn_callback_url=ORIGIN+"/ipn"))
-            need(p.get("pay_currency")==COIN and Decimal(str(p["pay_amount"]))>0 and
+            amount=Decimal(str(p["pay_amount"]))
+            need(p.get("pay_currency")==COIN and amount.is_finite() and amount>0 and
                  p.get("pay_address") and str(p["payment_id"]).isdigit(),"Invalid provider invoice.",502)
             deadline=p.get("valid_until") or p.get("expiration_estimate_date")
             expires=now()+900
@@ -264,9 +278,14 @@ class Site(BaseHTTPRequestHandler):
             return self.send(200,(ROOT/"style.css").read_text(encoding="utf8"),"text/css")
         raw=b""
         if post:
-            size=int(self.headers.get("Content-Length",0))
+            lengths=self.headers.get_all("Content-Length") or []
+            need(self.headers.get("Transfer-Encoding") is None and len(lengths)==1,
+                 "Invalid request framing.")
+            size=int(lengths[0])
             need(0<size<=32768,"Invalid request size.",413)
+            self.connection.settimeout(5)
             raw=self.rfile.read(size)
+            need(len(raw)==size,"Incomplete request body.")
         if post and path in ("/ipn","/pair","/sync","/market"):
             payload=json.loads(raw)
             need(isinstance(payload,dict),"Invalid payload.")
@@ -280,6 +299,7 @@ class Site(BaseHTTPRequestHandler):
                 need(payid.isdigit(),"Invalid payment identifier.")
                 invoice=db.execute("SELECT * FROM invoices WHERE id=? AND mode='live'",(str(payload.get("order_id")),)).fetchone()
                 need(invoice,"Unknown invoice.",404)
+                need(invoice["provider"]==payid,"Payment identity mismatch.",403)
                 event=provider("payment/"+payid)
                 with db:settle(db,invoice,event)
                 return self.reply({"ok":True})
@@ -289,7 +309,7 @@ class Site(BaseHTTPRequestHandler):
                 with db:
                     for symbol in ("XAUUSDm","BTCUSDm"):
                         r=payload.get(symbol)
-                        if r and type(r.get("at")) is int and isinstance(r.get("headline"),str):
+                        if isinstance(r,dict) and type(r.get("at")) is int and isinstance(r.get("headline"),str):
                             db.execute("INSERT OR REPLACE INTO market VALUES(?,?,?)",(symbol,r["at"],r["headline"][:180]))
                 return self.reply({"ok":True})
             if path=="/pair":
@@ -307,11 +327,14 @@ class Site(BaseHTTPRequestHandler):
                 return self.reply({"token":token})
             credential=self.headers.get("Authorization","")
             need(credential.startswith("Bearer "),"Connector credential required.",401)
-            row=db.execute("""SELECT d.*,m.until,m.main,m.scalp FROM devices d JOIN members m ON m.id=d.uid
-                          WHERE d.token=?""",(digest(credential[7:]),)).fetchone()
-            need(row and payload.get("terminal")==row["terminal"],"Connector revoked or account changed.",403)
-            paid=row["until"]>now()
-            with db:db.execute("UPDATE devices SET seen=?,detail=? WHERE uid=?",(now(),str(payload.get("detail",""))[:180],row["uid"]))
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                row=db.execute("""SELECT d.*,m.until,m.main,m.scalp FROM devices d JOIN members m ON m.id=d.uid
+                              WHERE d.token=?""",(digest(credential[7:]),)).fetchone()
+                need(row and payload.get("terminal")==row["terminal"],"Connector revoked or account changed.",403)
+                paid=row["until"]>now()
+                db.execute("UPDATE devices SET seen=?,detail=? WHERE uid=?",
+                           (now(),str(payload.get("detail",""))[:180],row["uid"]))
             return self.reply(dict(main=paid and bool(row["main"]),scalp=paid and bool(row["scalp"]),premium=paid,lease=60))
         need(path in ("/","/admin","/login","/signup","/logout","/checkout","/preferences","/new-code","/unlink","/invoice","/recheck","/review","/qr","/simulate"),"Page unavailable.",404)
         sess=self.session(db)
@@ -337,11 +360,15 @@ class Site(BaseHTTPRequestHandler):
                     hashed=password_hash(pw,person["salt"] if person else "00"*16)
                     need(person and hmac.compare_digest(hashed,person["pw"]),"Sign-in failed.",403)
                     uid=person["id"]
+                    db.execute("BEGIN IMMEDIATE")
+                    current=db.execute("SELECT pw,admin,otp FROM members WHERE id=?",(uid,)).fetchone()
+                    need(current and all(current[key]==person[key] for key in ("pw","admin","otp")),
+                         "Sign-in failed.",403)
                     if person["admin"]:
                         steps=[s for s in range(now()//30-1,now()//30+2) if hmac.compare_digest(totp(person["otp"],s),data.get("otp",""))]
                         need(steps,"Authenticator code required.",403)
-                        with db:need(db.execute("UPDATE members SET last_step=? WHERE id=? AND last_step<?",
-                                          (steps[0],uid,steps[0])).rowcount,"Use a fresh authenticator code.",403)
+                        need(db.execute("UPDATE members SET last_step=? WHERE id=? AND last_step<?",
+                                        (steps[0],uid,steps[0])).rowcount,"Use a fresh authenticator code.",403)
                 self.rotate(db,uid,sess["token"])
                 return self.send(303,location="/")
             need(user,"Sign in first.",401)
@@ -463,7 +490,8 @@ if __name__=="__main__":
             settle(db,inv,dict(order_id=inv["id"],payment_id=inv["provider"],payment_status="finished",
                    pay_currency=COIN,price_currency="usd",price_amount=inv["usd"],actually_paid=inv["amount"]))
     else:
-        need(MODE in ("live","demo") and Decimal(PRICE)>0,"Invalid payment configuration.")
+        price=Decimal(PRICE)
+        need(MODE in ("live","demo") and price.is_finite() and price>0,"Invalid payment configuration.")
         if MODE=="live":
             import qrcode.image.svg
             need(ORIGIN.startswith("https://") and os.environ.get("NOWPAYMENTS_API_KEY") and

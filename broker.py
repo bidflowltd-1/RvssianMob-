@@ -47,11 +47,13 @@ class MT5Broker:
         m=self.mt5
         account=m.account_info();terminal=m.terminal_info();symbol=m.symbol_info(self.symbol)
         if not account or not terminal or not symbol:raise RuntimeError('MT5 account, terminal or symbol info unavailable.')
+        can_trade=bool(account.trade_allowed and getattr(account,'trade_expert',True))
+        terminal_trade=bool(terminal.trade_allowed and not getattr(terminal,'tradeapi_disabled',False))
         return dict(account=int(account.login),server=account.server,currency=account.currency,
                     order_mode=ACCOUNT_MODES.get(getattr(account,'trade_mode',None)),
                     equity=float(account.equity),balance=float(account.balance),
-                    connected=bool(terminal.connected),trade_allowed=bool(terminal.trade_allowed and account.trade_allowed),
-                    terminal_trade_allowed=bool(terminal.trade_allowed),account_trade_allowed=bool(account.trade_allowed),
+                    connected=bool(terminal.connected),trade_allowed=bool(terminal_trade and can_trade),
+                    terminal_trade_allowed=terminal_trade,account_trade_allowed=can_trade,
                     symbol=self.symbol,digits=symbol.digits)
     def day_net(self):
         m=self.mt5
@@ -72,6 +74,9 @@ class MT5Broker:
         m=self.mt5;status=self.status();symbol=m.symbol_info(self.symbol);tick=m.symbol_info_tick(self.symbol)
         if direction not in (-1,1) or not isfinite(atr) or atr<=0:
             raise RuntimeError('Invalid direction or volatility measurement.')
+        if not all(isfinite(value) and value>0 for value in (risk_percent,daily_limit,max_lots,
+                                                            status['equity'],status['balance'])):
+            raise RuntimeError('Broker risk limits or account balances are invalid.')
         if expected_account and (status['account'],status['server'])!=expected_account:
             raise RuntimeError('MT5 account changed before order preparation.')
         if order_mode is not None and status['order_mode']!=order_mode:
@@ -85,7 +90,8 @@ class MT5Broker:
         net=self.day_net();start_balance=status['balance']-net
         remaining=start_balance*daily_limit/100+net
         cash=min(status['equity']*risk_percent/100,remaining)
-        if cash<=0:raise RuntimeError('Daily loss budget is exhausted.')
+        if not isfinite(net) or not isfinite(cash) or cash<=0:
+            raise RuntimeError('Daily loss budget is exhausted or unavailable.')
         buy=direction==1;entry=float(tick.ask if buy else tick.bid)
         if plan:
             if not all(isfinite(v) for v in (*plan['zone'],plan['stop'],plan['target'])):
@@ -94,7 +100,9 @@ class MT5Broker:
                 raise RuntimeError('Current executable price is outside the qualified entry zone.')
         side=m.ORDER_TYPE_BUY if buy else m.ORDER_TYPE_SELL
         step_price=symbol.trade_tick_size
-        if not step_price or not symbol.volume_step:raise RuntimeError('Broker contract increments are unavailable.')
+        if not all(isfinite(value) and value>0 for value in (step_price,symbol.volume_step,symbol.point,
+                                                              symbol.volume_min,symbol.volume_max)):
+            raise RuntimeError('Broker contract increments are unavailable.')
         from math import floor,ceil
         round_price=lambda value,up:round((ceil if up else floor)(value/step_price)*step_price,symbol.digits)
         stop=round_price(plan['stop'] if plan else entry-direction*rules['stop_atr']*atr,not buy)
@@ -109,7 +117,8 @@ class MT5Broker:
         minvol=float(symbol.volume_min)
         worst_entry=entry+direction*10*symbol.point
         per_min=m.order_calc_profit(side,self.symbol,minvol,worst_entry,stop)
-        if per_min is None or per_min>=0:raise RuntimeError('Broker cannot calculate loss to the stop.')
+        if per_min is None or not isfinite(per_min) or per_min>=0:
+            raise RuntimeError('Broker cannot calculate loss to the stop.')
         raw=min(float(max_lots),float(symbol.volume_max),cash*minvol/-per_min)
         if raw<minvol:raise RuntimeError('Minimum lot exceeds remaining risk budget.')
         volume=round(minvol+floor((raw-minvol)/symbol.volume_step+1e-9)*symbol.volume_step,8)
@@ -126,16 +135,14 @@ class MT5Broker:
         check=m.order_check(request)
         if check is None or check.retcode not in (0,m.TRADE_RETCODE_DONE):
             raise RuntimeError(f'Broker order check failed: {check}')
-        final_status=self.status()
-        if (final_status['account'],final_status['server'])!=(status['account'],status['server']) or not final_status['trade_allowed']:
-            raise RuntimeError('MT5 account or order permissions changed during order checking.')
-        if order_mode is not None and final_status['order_mode']!=order_mode:
-            raise RuntimeError('MT5 account type changed during order checking.')
-        if plan:
+        def verify_quote():
             final_tick=m.symbol_info_tick(self.symbol)
-            if not final_tick:raise RuntimeError('Quote unavailable after broker checking.')
+            if (not final_tick or not -2<=time.time()-final_tick.time<=10
+                    or not all(isfinite(value) and value>0 for value in (final_tick.bid,final_tick.ask))
+                    or not 0<=final_tick.ask-final_tick.bid<=atr*rules['max_spread_atr']):
+                raise RuntimeError('A fresh quote within the spread limit is required after broker checking.')
             final_price=final_tick.ask if buy else final_tick.bid
-            if not -2<=time.time()-final_tick.time<=10 or not plan['zone'][0]<=final_price<=plan['zone'][1]:
+            if plan and not plan['zone'][0]<=final_price<=plan['zone'][1]:
                 raise RuntimeError('Price left the entry zone during order checking.')
             if direction*(final_price-stop)<=0 or direction*(target-final_price)<=0:
                 raise RuntimeError('Stop and target no longer bracket the current quote.')
@@ -143,8 +150,23 @@ class MT5Broker:
                 raise RuntimeError('Price moved beyond the sized risk allowance.')
             if order_mode is not None:
                 self.check_scalp_quote(direction,final_price,stop,target,final_tick)
+
+        def verify_account():
+            final=self.status()
+            if (not final['connected'] or not final['trade_allowed']
+                    or (final['account'],final['server'])!=(status['account'],status['server'])):
+                raise RuntimeError('MT5 account or order permissions changed during order checking.')
+            if final['order_mode']!=status['order_mode']:
+                raise RuntimeError('MT5 account type changed during order checking.')
+
+        verify_quote()
         if self.occupied():raise RuntimeError('A position or pending order appeared during order checking.')
-        if before_submit:before_submit(request)
+        verify_account()
+        if before_submit:
+            before_submit(request)
+            verify_quote()
+            if self.occupied():raise RuntimeError('Exposure changed after the order intent was recorded.')
+            verify_account()
         result=m.order_send(request)
         if result is None or result.retcode not in (m.TRADE_RETCODE_DONE,m.TRADE_RETCODE_DONE_PARTIAL,m.TRADE_RETCODE_PLACED):
             raise RuntimeError(f'Broker rejected order: {result}')
@@ -188,9 +210,12 @@ class MT5Broker:
             if any(getattr(order,'position_id',0)==position.ticket for order in orders):
                 continue
             tick=m.symbol_info_tick(self.symbol)
-            if not tick or not -2<=time.time()-tick.time<=10:
+            if (not tick or not -2<=time.time()-tick.time<=10
+                    or not all(isfinite(value) and value>0 for value in (tick.bid,tick.ask))
+                    or tick.ask<tick.bid):
                 raise RuntimeError('Timed exit is waiting for a fresh quote.')
-            side=m.ORDER_TYPE_SELL if position.type==m.ORDER_TYPE_BUY else m.ORDER_TYPE_BUY
+            position_side=position.type
+            side=m.ORDER_TYPE_SELL if position_side==m.ORDER_TYPE_BUY else m.ORDER_TYPE_BUY
             request=dict(action=m.TRADE_ACTION_DEAL,position=int(position.ticket),symbol=self.symbol,
                          volume=float(position.volume),type=side,price=float(tick.bid if side==m.ORDER_TYPE_SELL else tick.ask),
                          deviation=10,magic=magic,comment=comment+' timeout')
@@ -202,8 +227,17 @@ class MT5Broker:
             check=m.order_check(request)
             if check is None or check.retcode not in (0,m.TRADE_RETCODE_DONE):
                 raise RuntimeError(f'Timed exit check failed: {check}')
+            latest_positions=m.positions_get(symbol=self.symbol)
+            latest_orders=m.orders_get(symbol=self.symbol)
+            if latest_positions is None or latest_orders is None:
+                raise RuntimeError('Cannot verify position and pending orders after the timed exit check.')
+            matching=any(p.ticket==request['position'] and p.magic==magic and p.comment.startswith(comment)
+                         and p.volume==request['volume'] and p.type==position_side for p in latest_positions)
+            if not matching or any(getattr(order,'position_id',0)==request['position'] for order in latest_orders):
+                continue
             current=self.status()
-            if (current['account'],current['server'])!=expected_account or not current['trade_allowed']:
+            if ((current['account'],current['server'])!=expected_account
+                    or not current['connected'] or not current['trade_allowed']):
                 raise RuntimeError('Account changed before timed exit submission.')
             if order_mode is not None and current['order_mode']!=order_mode:
                 raise RuntimeError('Account type changed before timed exit submission.')

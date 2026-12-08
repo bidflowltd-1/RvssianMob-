@@ -29,7 +29,7 @@ from intraday_scalp import STRATEGIES as SCALP_STRATEGIES
 from scalp import HOLD as SCALP_HOLD
 from scalp_orders import MAGIC as SCALP_MAGIC, COMMENT as SCALP_COMMENT, run_order as run_scalp_order
 
-VERSION='0.33.0'
+VERSION='0.33.1'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -137,6 +137,7 @@ def process_scalp(adapter,status):
                 log('exit',{'engine':'scalp','symbol':'XAUUSDm','mode':mode,**result})
             pattern_logs.pop('scalp-exit',None)
         except Exception as exc:
+            scalp_order_status=f'Scalp order processing paused while checking timed exits: {exc}'
             if pattern_logs.get('scalp-exit')!=str(exc):
                 log('blocked',{'engine':'scalp','symbol':'XAUUSDm','reason':str(exc)})
                 pattern_logs['scalp-exit']=str(exc)
@@ -144,7 +145,7 @@ def process_scalp(adapter,status):
     if not scalp_control:
         return
     if (scalp_control['account']!=account or scalp_control['mode']!=mode or not status['trade_allowed']
-            or restart_required or update_lock.locked() or training_status['status'] in ('queued','running')):
+            or restart_required or training_status['status'] in ('queued','running')):
         disarm_scalp('Scalp disarmed after the account, permissions or bot status changed.')
         return
     result=run_scalp_order(adapter,status,scalp_control,live_feed.read() if live_feed else {},
@@ -460,7 +461,7 @@ def m15_selection(report,symbol,active,account,feedback,now=None):
 def refresh_account_trades(mt5):
     global account_trades
     try:
-        report=trade_snapshot(mt5,state['magic'])
+        report=trade_snapshot(mt5,state['magic'],SCALP_MAGIC)
     except Exception as exc:
         report={'error':str(exc)}
     if 'account' in report:
@@ -483,11 +484,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)))
         self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(body)
     def authorized(self):
-        return TOKEN and hmac.compare_digest(self.headers.get('X-Admin-Token',''),TOKEN)
+        token=self.headers.get('X-Admin-Token','')
+        return bool(TOKEN) and hmac.compare_digest(token.encode('utf8'),TOKEN.encode('utf8'))
     def json_body(self):
-        length=int(self.headers.get('Content-Length','0'))
-        if length>16384:raise ValueError('Request too large.')
-        return json.loads(self.rfile.read(length))
+        lengths=self.headers.get_all('Content-Length') or []
+        if self.headers.get('Transfer-Encoding') is not None or len(lengths)!=1:
+            raise ValueError('Send one Content-Length and a JSON request body.')
+        length=int(lengths[0])
+        if not 0<length<=16384 or self.headers.get_content_type()!='application/json':
+            raise ValueError('Send a JSON request body of at most 16 KB.')
+        self.connection.settimeout(5)
+        raw=self.rfile.read(length)
+        if len(raw)!=length:
+            raise ValueError('Incomplete request body.')
+        body=json.loads(raw)
+        if not isinstance(body,dict):
+            raise ValueError('Send a JSON object.')
+        return body
     def do_GET(self):
         path=urlparse(self.path).path
         assets={'/manifest.webmanifest':'application/manifest+json',
@@ -519,7 +532,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,json.loads(report.read_text(encoding='utf8')) if report.exists() else {})
             return
         if path=='/api/live':
-            self.reply(200,{**live_feed.read(),'bot_magic':state['magic']} if live_feed else {'error':'Live reader is starting.'})
+            self.reply(200,{**live_feed.read(),'bot_magic':state['magic'],'scalp_magic':SCALP_MAGIC}
+                       if live_feed else {'error':'Live reader is starting.'})
             return
         if path=='/api/updates':
             try:self.reply(200,run_update())
@@ -673,7 +687,7 @@ class Handler(BaseHTTPRequestHandler):
                                 account=snapshot.get('account') or {}
                                 if snapshot['connection']!='connected' or not account.get('connected') or not snapshot.get('bars'):
                                     raise ValueError('Connect an MT5 account and load market history before arming.')
-                                if (key=='live' or changes.get('live',state['live'])) and not account.get('trade_allowed'):
+                                if (key=='live' or body.get('live',state['live'])) and not account.get('trade_allowed'):
                                     raise ValueError('Enable Algo Trading in MT5 and use a trade-enabled account before allowing live orders.')
                             changes[key]=body[key]
                     if changes.get('armed') is False:
@@ -728,13 +742,17 @@ def load_market(symbol):
     STATE_FILE=market_dir/'state.json'
     LOG_FILE=market_dir/'events.jsonl'
     state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
+    previously_armed=state['armed'] or state['live']
     state.update(armed=False,live=False)
+    disarm_scalp()
     strategy_book=StrategyBook(market_dir/'strategies.json',name=f'{symbol} structure')
     if not state.get('pattern_execution_migrated'):
         if strategy_book.active()['rules'].get('engine')!='patterns':
             rules={**strategy_book.active()['rules'],'engine':'patterns','symbols':list(SUPPORTED_SYMBOLS)}
             strategy_book.create('M15 patterns · H1/H4 confirmation',rules)
         state['pattern_execution_migrated']=True
+        write_state()
+    elif previously_armed:
         write_state()
     snapshot['symbol']=symbol
 

@@ -63,6 +63,24 @@ class MembershipTests(unittest.TestCase):
         self.form('/logout',{})
         self.form('/signup',dict(email='two@example.test',password='long-test-password'))
         self.denied(404,self.get,'/invoice?id='+inv['id'])
+    def test_settlement_reloads_invoice_and_rejects_nonfinite_payment(self):
+        self.form('/signup',dict(email='audit@example.test',password='long-test-password'))
+        self.form('/checkout',{})
+        with closing(app.connect()) as db, db:
+            old=db.execute('SELECT * FROM invoices').fetchone()
+            event=dict(payment_id=old['provider'],order_id=old['id'],pay_currency=app.COIN,
+                       price_currency='usd',price_amount=old['usd'],actually_paid='Infinity',
+                       payment_status='finished')
+            app.settle(db,old,event)
+            self.assertEqual(db.execute('SELECT until FROM members').fetchone()[0],0)
+            event['actually_paid']=old['amount']
+            app.settle(db,old,event)
+            app.settle(db,old,dict(event,payment_status='refunded'))
+            app.settle(db,old,event)
+            self.assertEqual(db.execute('SELECT status FROM invoices').fetchone()[0],'refund review')
+            self.assertAlmostEqual(db.execute('SELECT until FROM members').fetchone()[0],
+                                   app.now()+app.PERIOD,delta=2)
+
     def test_verified_webhook(self):
         self.form('/signup',dict(email='one@example.test',password='long-test-password'))
         self.form('/checkout',{})

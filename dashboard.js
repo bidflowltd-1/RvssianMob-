@@ -126,7 +126,7 @@ tradePanel.innerHTML=`
   <p id="tradeAccountStatus" role="status">Waiting for MT5 account trades.</p>
   <div class="section-toolbar">
     <label>Market<select id="tradeMarket"><option value="">Both markets</option><option>XAUUSDm</option><option>BTCUSDm</option></select></label>
-    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum</option><option>Other / manual</option></select></label>
+    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum</option><option>Aurum Scalp</option><option>Other / manual</option></select></label>
   </div>
   <div id="runningTrades"></div><div id="pendingTrades"></div>
   <details><summary>Trade history</summary><p id="tradeHistoryCoverage"></p><div id="executedTrades"></div></details>
@@ -156,7 +156,7 @@ function tradeTable(parent,caption,headings,rows){
 }
 function renderTrades(data){
   if(!data.error&&liveData?.account===data.account&&liveData?.server===data.server&&feedFresh()&&Array.isArray(liveData.positions)){
-    data={...data,positions:liveData.positions.map(p=>({...p,source:p.magic===liveData.bot_magic?'Aurum':'Other / manual'})),
+    data={...data,positions:liveData.positions.map(p=>({...p,source:p.magic===liveData.bot_magic?'Aurum':p.magic===liveData.scalp_magic?'Aurum Scalp':'Other / manual'})),
       positions_updated_at:liveData.sampled_at};
   }
   lastTrades=data;
@@ -839,10 +839,12 @@ async function refresh(){
   $('live').checked=s.live;
   const ready=r.connection==='connected' && r.account?.connected && r.bars>0;
   const liveReady=ready && r.account.trade_allowed;
-  $('arm').disabled=!ready || (s.live && !liveReady);
+  const scalpArmed=Boolean(r.scalp_execution?.mode);
+  $('arm').disabled=!ready || scalpArmed || (s.live && !liveReady);
   $('arm').textContent=s.live?'Start live bot':'Start paper mode';
-  $('live').disabled=!liveReady;
-  setText('tradeStatus',!ready?'Connect to MT5 and load symbol history to start paper mode.'
+  $('live').disabled=!liveReady || scalpArmed;
+  setText('tradeStatus',scalpArmed?'Disarm Scalp to use Main order controls.'
+    :!ready?'Connect to MT5 and load symbol history to start paper mode.'
     :liveReady?'Paper and live controls are available.'
     :!r.account.account_trade_allowed?'MT5 account does not permit orders. Paper mode is available.'
     :'Enable Algo Trading in MT5 to make live controls available. Paper mode is available.');
@@ -894,7 +896,8 @@ function renderEvents(events){
     if(d?.engine==='patterns'){
       const signal=d.signal;
       const action=e.kind==='exit'?'Timed exit':e.kind==='order_intent'?'Order intent':
-        d.mode==='paper'?'Paper plan':d.deal?'MT5 fill':d.mode==='live'?'MT5 accepted':d.blocked?'Blocked':'Waiting';
+        d.mode==='paper'?'Paper plan':d.deal?'MT5 fill':e.kind==='blocked'||d.blocked?'Blocked':
+        e.kind==='order'&&['live','demo'].includes(d.mode)?'MT5 accepted':'Waiting';
       title.textContent=d.symbol+' · '+action;
       detail.textContent=d.reason;
       const more=document.createElement('details'),summary=document.createElement('summary');

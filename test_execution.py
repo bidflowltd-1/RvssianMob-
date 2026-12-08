@@ -131,6 +131,30 @@ class ExecutionTests(unittest.TestCase):
                                      expected_account=(123,'Exness-test'),order_mode='demo')
         self.assertFalse(self.mt5.sent)
 
+    def test_scalp_rechecks_account_after_persisting_order_intent(self):
+        self.mt5.account.trade_mode=0
+        plan=dict(zone=[99.9,100.2],stop=99,target=102)
+        def change_account(request):
+            self.mt5.account.login=456
+        with self.assertRaisesRegex(RuntimeError,'account or order permissions changed'):
+            self.adapter.execute(1,1,.25,1,1,SCALP_MAGIC,dry_run=False,plan=plan,
+                                 expected_account=(123,'Exness-test'),order_mode='demo',
+                                 before_submit=change_account)
+        self.assertFalse(self.mt5.sent)
+
+    def test_timed_exit_aborts_if_position_volume_changes_during_check(self):
+        self.mt5.account.trade_mode=0
+        position=Row(magic=SCALP_MAGIC,comment='Aurum scalp',ticket=8,type=0,volume=.02,
+                     time=int(time.time())-900)
+        self.mt5.positions=[position]
+        def change_volume(request):
+            position.volume=.01
+            return Row(retcode=0)
+        with patch.object(self.mt5,'order_check',side_effect=change_volume):
+            results=self.adapter.close_timed(SCALP_MAGIC,(123,'Exness-test'),'Aurum scalp',60,12,'demo')
+        self.assertEqual(results,[])
+        self.assertFalse(self.mt5.sent)
+
     def test_scalp_timed_exit_only_closes_its_own_expired_position(self):
         self.mt5.account.trade_mode=0
         self.mt5.positions=[

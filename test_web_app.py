@@ -67,6 +67,15 @@ class WebAppTests(unittest.TestCase):
                 post('settings',{'armed':True})
             self.assertIsNone(post('scalp-orders',{'mode':'off'})['mode'])
 
+    def test_order_controls_require_a_json_object(self):
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json'}
+        request=Request(self.url+'/api/scalp-orders',b'[]',headers)
+        with self.assertRaises(HTTPError) as caught:
+            urlopen(request)
+        with caught.exception as response:
+            self.assertEqual(response.code,400)
+            self.assertIn('JSON object',json.load(response)['error'])
+
     def test_manifest_and_icons(self):
         with urlopen(self.url+'/manifest.webmanifest') as response:
             manifest=json.load(response)
