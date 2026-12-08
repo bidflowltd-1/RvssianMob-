@@ -48,6 +48,25 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(control,{'main':True,'scalp':True})
             self.assertFalse(state['live'])
 
+    def test_scalp_orders_require_the_connected_account_mode_and_exclude_main(self):
+        account=dict(server='Demo',account=42,connected=True,trade_allowed=True,order_mode='demo')
+        state=dict(server.DEFAULT)
+        snapshot=dict(connection='connected',account=account,bars=100)
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json'}
+        def post(path,body):
+            request=Request(self.url+'/api/'+path,json.dumps(body).encode(),headers)
+            with urlopen(request) as response:
+                return json.load(response)
+        request=dict(account='Demo:42',mode='demo',confirm='DEMO',strategy='intraday')
+        with patch.multiple(server,state=state,snapshot=snapshot,member_lease={},scalp_control={},
+                            scalp_order_status='off',training_status={'status':'completed'}), patch.object(server,'write_state'), patch.object(server,'log'):
+            with self.assertRaises(HTTPError):
+                post('scalp-orders',{**request,'mode':'live','confirm':'LIVE'})
+            self.assertEqual(post('scalp-orders',request)['mode'],'demo')
+            with self.assertRaises(HTTPError):
+                post('settings',{'armed':True})
+            self.assertIsNone(post('scalp-orders',{'mode':'off'})['mode'])
+
     def test_manifest_and_icons(self):
         with urlopen(self.url+'/manifest.webmanifest') as response:
             manifest=json.load(response)

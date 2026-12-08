@@ -818,6 +818,7 @@ async function refresh(){
   if(patterns)setText('bar',r.execution_bar?'Latest evaluated M15 candle · '+stamp(r.execution_bar):'Waiting for current M15 analysis');
   setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
   const access=r.scalp;
+  renderScalpOrders(r.scalp_execution);
   scalpEnabled=Boolean(access?.enabled);
   renderScalpSignal();
   if(location.hash==='#scalp')renderScalpResearch();
@@ -1052,6 +1053,53 @@ function scalpControls(id){
 $('tradeControlCard').append(scalpControls('scalpOverview'));
 const scalpPanel=document.createElement('article');
 scalpPanel.append(scalpControls('scalpDetail'));
+const scalpOrderPanel=document.createElement('section');
+scalpOrderPanel.innerHTML=`
+  <h3>MT5 Scalp orders</h3>
+  <label>Order strategy <select id="scalpOrderStrategy">
+    <option value="intraday">Intraday pullbacks and sweeps</option>
+    <option value="opening-range">Opening-range first retest</option>
+  </select></label>
+  <p id="scalpOrderStatus" role="status"></p>
+  <button type="button" id="scalpOrderArm" disabled>Arm Scalp</button>
+  <button type="button" id="scalpOrderStop" disabled>Disarm Scalp</button>`;
+scalpPanel.append(scalpOrderPanel);
+let scalpOrderAccount=null;
+let scalpOrderPending=false;
+function renderScalpOrders(data){
+  if(!scalpOrderPanel.isConnected)return;
+  scalpOrderAccount=data;
+  const orderMode=data?.account_mode;
+  const modeLabel=orderMode==='live'?'real-money':orderMode;
+  const active=Boolean(data?.mode);
+  setText('scalpOrderStatus',data?.status||'Waiting for MT5 status.');
+  setText('scalpOrderArm',modeLabel?'Arm '+modeLabel+' orders':'Arm Scalp');
+  $('scalpOrderArm').disabled=scalpOrderPending||active||!data?.ready||!orderMode;
+  $('scalpOrderStop').disabled=scalpOrderPending||!active;
+  $('scalpOrderStrategy').disabled=scalpOrderPending||active;
+  if(data?.strategy)$('scalpOrderStrategy').value=data.strategy;
+}
+async function saveScalpOrders(body){
+  scalpOrderPending=true;
+  renderScalpOrders(scalpOrderAccount);
+  try{scalpOrderAccount=await api('scalp-orders',body);}
+  catch(err){notice(err.message);}
+  finally{
+    scalpOrderPending=false;
+    renderScalpOrders(scalpOrderAccount);
+  }
+}
+scalpOrderPanel.querySelector('#scalpOrderArm').onclick=()=>{
+  const selected=scalpOrderAccount;
+  const strategy=$('scalpOrderStrategy').value;
+  if(!selected?.ready||!selected.account_mode)return;
+  const label=$('scalpOrderStrategy').selectedOptions[0].textContent;
+  const mode=selected.account_mode;
+  const description=mode==='live'?'real-money':'MT5 demo';
+  if(!window.confirm('Arm '+description+' XAUUSDm orders for '+selected.account+' using '+label+'?'))return;
+  saveScalpOrders({mode,account:selected.account,strategy,confirm:mode.toUpperCase()});
+};
+scalpOrderPanel.querySelector('#scalpOrderStop').onclick=()=>saveScalpOrders({mode:'off'});
 let scalpEnabled=false;
 const scalpNames={'fib-balanced':'Balanced Fib · 50–78.6%','fib-deep':'Deep Fib · 61.8–78.6%','compression-retest':'Compression breakout retest'};
 scalpPanel.insertAdjacentHTML('beforeend',`

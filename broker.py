@@ -7,6 +7,7 @@ from math import isfinite
 import time
 
 SUPPORTED_SYMBOLS = {'XAUUSDm': 'XAU', 'BTCUSDm': 'BTC'}
+ACCOUNT_MODES = {0: 'demo', 2: 'live'}
 
 class MT5Broker:
     def __init__(self,symbol='XAUUSDm'):
@@ -47,6 +48,7 @@ class MT5Broker:
         account=m.account_info();terminal=m.terminal_info();symbol=m.symbol_info(self.symbol)
         if not account or not terminal or not symbol:raise RuntimeError('MT5 account, terminal or symbol info unavailable.')
         return dict(account=int(account.login),server=account.server,currency=account.currency,
+                    order_mode=ACCOUNT_MODES.get(getattr(account,'trade_mode',None)),
                     equity=float(account.equity),balance=float(account.balance),
                     connected=bool(terminal.connected),trade_allowed=bool(terminal.trade_allowed and account.trade_allowed),
                     terminal_trade_allowed=bool(terminal.trade_allowed),account_trade_allowed=bool(account.trade_allowed),
@@ -64,7 +66,7 @@ class MT5Broker:
         if positions is None or orders is None:raise RuntimeError(f'Cannot read {self.symbol} exposure.')
         return bool(positions or orders)
     def execute(self,direction,atr,risk_percent,daily_limit,max_lots,magic,dry_run=True,rules=None,
-                plan=None,expected_account=None,before_submit=None):
+                plan=None,expected_account=None,before_submit=None,order_mode=None):
         from strategies import DEFAULT_RULES
         rules = rules or DEFAULT_RULES
         m=self.mt5;status=self.status();symbol=m.symbol_info(self.symbol);tick=m.symbol_info_tick(self.symbol)
@@ -72,6 +74,8 @@ class MT5Broker:
             raise RuntimeError('Invalid direction or volatility measurement.')
         if expected_account and (status['account'],status['server'])!=expected_account:
             raise RuntimeError('MT5 account changed before order preparation.')
+        if order_mode is not None and status['order_mode']!=order_mode:
+            raise RuntimeError('The connected MT5 account type does not match Scalp order mode.')
         if not tick or not status['connected'] or (not dry_run and not status['trade_allowed']):
             raise RuntimeError(f'Terminal, account or {self.symbol} quote is not ready for trading.')
         if not all(isfinite(v) and v>0 for v in (tick.bid,tick.ask)) or tick.ask<tick.bid or not -2<=time.time()-tick.time<=10:
@@ -97,6 +101,8 @@ class MT5Broker:
         target=round_price(plan['target'] if plan else entry+direction*rules['target_r']*abs(entry-stop),buy)
         if direction*(entry-stop)<=0 or direction*(target-entry)<=0:
             raise RuntimeError('Stop and target do not bracket the executable entry.')
+        if order_mode is not None:
+            self.check_scalp_quote(direction,entry,stop,target,tick)
         market_exit=float(tick.bid if buy else tick.ask)
         if direction*(market_exit-stop)<symbol.trade_stops_level*symbol.point or direction*(target-market_exit)<symbol.trade_stops_level*symbol.point:
             raise RuntimeError('Stop or target violates broker minimum distance.')
@@ -109,7 +115,7 @@ class MT5Broker:
         volume=round(minvol+floor((raw-minvol)/symbol.volume_step+1e-9)*symbol.volume_step,8)
         request=dict(action=m.TRADE_ACTION_DEAL,symbol=self.symbol,volume=volume,type=side,
                      price=entry,sl=stop,tp=target,deviation=10,magic=magic,
-                     comment='Aurum pattern' if plan else 'Aurum structure')
+                     comment='Aurum scalp' if order_mode else 'Aurum pattern' if plan else 'Aurum structure')
         if symbol.filling_mode & m.SYMBOL_FILLING_FOK:request['type_filling']=m.ORDER_FILLING_FOK
         elif symbol.filling_mode & m.SYMBOL_FILLING_IOC:request['type_filling']=m.ORDER_FILLING_IOC
         elif symbol.trade_exemode!=m.SYMBOL_TRADE_EXECUTION_MARKET:request['type_filling']=m.ORDER_FILLING_RETURN
@@ -123,6 +129,8 @@ class MT5Broker:
         final_status=self.status()
         if (final_status['account'],final_status['server'])!=(status['account'],status['server']) or not final_status['trade_allowed']:
             raise RuntimeError('MT5 account or order permissions changed during order checking.')
+        if order_mode is not None and final_status['order_mode']!=order_mode:
+            raise RuntimeError('MT5 account type changed during order checking.')
         if plan:
             final_tick=m.symbol_info_tick(self.symbol)
             if not final_tick:raise RuntimeError('Quote unavailable after broker checking.')
@@ -133,32 +141,49 @@ class MT5Broker:
                 raise RuntimeError('Stop and target no longer bracket the current quote.')
             if direction*(final_price-worst_entry)>0:
                 raise RuntimeError('Price moved beyond the sized risk allowance.')
+            if order_mode is not None:
+                self.check_scalp_quote(direction,final_price,stop,target,final_tick)
         if self.occupied():raise RuntimeError('A position or pending order appeared during order checking.')
         if before_submit:before_submit(request)
         result=m.order_send(request)
         if result is None or result.retcode not in (m.TRADE_RETCODE_DONE,m.TRADE_RETCODE_DONE_PARTIAL,m.TRADE_RETCODE_PLACED):
             raise RuntimeError(f'Broker rejected order: {result}')
-        return dict(mode='live',order=int(result.order),deal=int(result.deal),retcode=int(result.retcode),
+        return dict(mode=order_mode or 'live',order=int(result.order),deal=int(result.deal),retcode=int(result.retcode),
                     broker_comment=result.comment,fill_price=float(result.price) if result.deal else None,
                     request=request,risk_budget=cash)
 
+    @staticmethod
+    def check_scalp_quote(direction,entry,stop,target,tick):
+        risk=direction*(entry-stop)
+        spread=tick.ask-tick.bid
+        if not all(isfinite(value) for value in (tick.ask,tick.bid)) or tick.bid<=0:
+            raise RuntimeError('Scalp quote is invalid.')
+        if risk<=0 or not 0<=spread<=.10*risk or direction*(target-entry)<1.5*risk:
+            raise RuntimeError('Scalp requires spread within 10% of stop distance and at least 1.5R to target.')
+
     def close_expired_patterns(self,magic,expected_account):
         """Close owned pattern positions after 24 completed M15 candles."""
+        return self.close_timed(magic,expected_account,'Aurum pattern',900,24)
+
+    def close_timed(self,magic,expected_account,comment,period,count,order_mode=None):
         m=self.mt5
         status=self.status()
         if (status['account'],status['server'])!=expected_account or not status['trade_allowed']:
             raise RuntimeError('Account or trading permissions changed before timed exits.')
+        if order_mode is not None and status['order_mode']!=order_mode:
+            raise RuntimeError('Account type changed before timed exits.')
         positions=m.positions_get(symbol=self.symbol)
         orders=m.orders_get(symbol=self.symbol)
         if positions is None or orders is None:
             raise RuntimeError('Cannot verify open positions and pending exits.')
-        owned=[p for p in positions if p.magic==magic and p.comment.startswith('Aurum pattern')]
+        owned=[p for p in positions if p.magic==magic and p.comment.startswith(comment)]
         if not owned:return []
-        bars=m.copy_rates_from_pos(self.symbol,m.TIMEFRAME_M15,1,24)
+        timeframe=m.TIMEFRAME_M15 if period==900 else m.TIMEFRAME_M1
+        bars=m.copy_rates_from_pos(self.symbol,timeframe,1,count)
         if bars is None:raise RuntimeError('M15 history is unavailable for timed exits.')
         results=[]
         for position in owned:
-            if sum(int(bar['time'])>=position.time//900*900 for bar in bars)<24:
+            if sum(int(bar['time'])>=position.time//period*period for bar in bars)<count:
                 continue
             if any(getattr(order,'position_id',0)==position.ticket for order in orders):
                 continue
@@ -168,7 +193,7 @@ class MT5Broker:
             side=m.ORDER_TYPE_SELL if position.type==m.ORDER_TYPE_BUY else m.ORDER_TYPE_BUY
             request=dict(action=m.TRADE_ACTION_DEAL,position=int(position.ticket),symbol=self.symbol,
                          volume=float(position.volume),type=side,price=float(tick.bid if side==m.ORDER_TYPE_SELL else tick.ask),
-                         deviation=10,magic=magic,comment='Aurum pattern timeout')
+                         deviation=10,magic=magic,comment=comment+' timeout')
             info=m.symbol_info(self.symbol)
             if info.filling_mode & m.SYMBOL_FILLING_FOK:request['type_filling']=m.ORDER_FILLING_FOK
             elif info.filling_mode & m.SYMBOL_FILLING_IOC:request['type_filling']=m.ORDER_FILLING_IOC
@@ -180,9 +205,12 @@ class MT5Broker:
             current=self.status()
             if (current['account'],current['server'])!=expected_account or not current['trade_allowed']:
                 raise RuntimeError('Account changed before timed exit submission.')
+            if order_mode is not None and current['order_mode']!=order_mode:
+                raise RuntimeError('Account type changed before timed exit submission.')
             result=m.order_send(request)
             if result is None or result.retcode not in (m.TRADE_RETCODE_DONE,m.TRADE_RETCODE_DONE_PARTIAL,m.TRADE_RETCODE_PLACED):
                 raise RuntimeError(f'Timed exit rejected: {result}')
             results.append(dict(position=int(position.ticket),order=int(result.order),deal=int(result.deal),
-                                retcode=int(result.retcode),request=request,reason='24 completed M15 candles elapsed.'))
+                                retcode=int(result.retcode),request=request,
+                                reason=f'{count} completed M{period//60} candles elapsed.'))
         return results

@@ -1,5 +1,13 @@
 # Aurum Bot
 
+## MT5 Scalp orders
+
+The **Scalp** screen has a separate **MT5 Scalp orders** control for XAUUSDm. Choose **Intraday pullbacks and sweeps** (Fibonacci optional) or **Opening-range first retest** and arm orders on the connected MT5 account. The arm button shows whether MT5 reports a demo or real-money account. Sign into the corresponding terminal account before arming. Switching accounts or restarting disarms new Scalp entries. Main and Scalp order execution use the same terminal connection, one at a time.
+
+Scalp uses the configured risk per trade, daily loss limit and maximum lot size. A signal must be fresh, inside its entry zone and leave at least 1.5R to the target after the broker rounds prices. The bot records at most five order attempts per UTC day per account. Each submitted order carries a broker stop and target. Aurum checks for a timed exit after 12 completed M1 candles while MT5 is connected, including after you disarm new entries. Keep the terminal and Aurum running to manage timed exits.
+
+The member portal and signal preview use their existing paper controls. Arm broker orders in the authenticated Aurum dashboard.
+
 ## Member website and crypto subscriptions
 
 Open **Start-Member-Portal.cmd** for the local member and admin website. The preview includes a test crypto checkout, independent bot selections and outbound Windows pairing. [Setup and deployment guide](membership/README.md)

@@ -7,6 +7,7 @@ from pathlib import Path
 from market_sessions import session
 from scalp import Candle, DAILY_LIMIT, DAY, all_plans, daily_review, replay
 from training import closed_rates
+from intraday_scalp import STRATEGIES as ORDER_STRATEGIES, latest_plan
 
 
 def reserve_signal(path, account, minute, found):
@@ -35,6 +36,7 @@ class ScalpFeed:
         self.latest = {}
         self.review_day = None
         self.quota = None
+        self.order_plans = {}
 
     def update(self, mt5, sample):
         account = sample['server'], sample['account']
@@ -50,7 +52,8 @@ class ScalpFeed:
         if minute != self.minute:
             day = minute//DAY*DAY
             info = mt5.symbol_info('XAUUSDm')
-            rows = closed_rates(mt5,'XAUUSDm',mt5.TIMEFRAME_M1,36000 if self.review_day!=day else 400)
+            count = 36000 if self.review_day!=day else max(400,(minute-day)//60)
+            rows = closed_rates(mt5,'XAUUSDm',mt5.TIMEFRAME_M1,count)
             bars = [Candle(int(r['time']),float(r['open']),float(r['high']),float(r['low']),
                            float(r['close']),float(r['spread'])*info.point) for r in rows]
             if not bars or bars[-1].time!=minute-60:
@@ -62,6 +65,9 @@ class ScalpFeed:
                 self.review['history_days']=(day-bars[0].time)/DAY
                 self.review_day = day
             self.latest = {key:plan for _,key,plan in all_plans(bars[-400:],latest_only=True)}
+            today = [bar for bar in bars if bar.time>=day]
+            self.order_plans = ({key:latest_plan(today,key) for key in ORDER_STRATEGIES}
+                                if today and today[-1].time==minute-60 else {})
             self.minute = minute
         signals, risky = {}, {}
         spread = quotes['ask']-quotes['bid']
@@ -93,4 +99,4 @@ class ScalpFeed:
                   'Daily paper-signal cap reached.' if count>=DAILY_LIMIT else
                   'Waiting for alignment, pullback and a valid entry quote.')
         return dict(status=status,signals=signals,risky=risky,review=self.review,
-                    daily_count=count,daily_limit=DAILY_LIMIT,session=current_session)
+                    daily_count=count,daily_limit=DAILY_LIMIT,session=current_session,order_plans=self.order_plans)
