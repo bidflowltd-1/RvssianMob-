@@ -26,7 +26,15 @@ def request(url,body=None,headers=None):
         with build_opener(NoRedirect()).open(req,timeout=8) as response:
             return json.load(response)
     except HTTPError as error:
-        raise RuntimeError(f"{urlsplit(url).path} returned HTTP {error.code}") from None
+        path=urlsplit(url).path
+        if path.startswith('/api/'):
+            try:
+                message=json.loads(error.read()).get('error')
+            except (ValueError,AttributeError):
+                message=None
+            if isinstance(message,str) and message:
+                raise RuntimeError(message) from None
+        raise RuntimeError(f"{path} returned HTTP {error.code}") from None
 
 
 def endpoint(value):
@@ -106,4 +114,7 @@ def main():
 
 
 if __name__=="__main__":
-    main()
+    try:
+        main()
+    except (OSError,ValueError,RuntimeError,KeyError) as error:
+        raise SystemExit(str(error)) from None

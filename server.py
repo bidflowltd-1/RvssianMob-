@@ -26,7 +26,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.32.0'
+VERSION='0.32.1'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -66,7 +66,10 @@ def scalp_access():
     key = f"{account['server']}:{account['account']}"
     paired=paired_controls(account)
     if paired:
-        return dict(account=key,premium=paired['premium'],enabled=paired['scalp'],managed=True)
+        return dict(account=key,premium=paired['premium'],enabled=paired['scalp'],managed=True,
+                    status=('Scalp enabled. Watching for paper signals.' if paired['scalp'] else
+                            'Enable Aurum Scalp under My bots in the member portal and save.' if paired['premium'] else
+                            'Connector online. The paired membership needs active Premium.'))
     try:
         members = json.loads((DATA/'premium-accounts.json').read_text(encoding='utf8'))
     except (OSError, ValueError):
@@ -76,7 +79,25 @@ def scalp_access():
         selected = json.loads((DATA/'scalp-preferences.json').read_text(encoding='utf8'))
     except FileNotFoundError:
         selected = {}
-    return dict(account=key, premium=premium, enabled=premium and selected.get(key) is True)
+    enabled = premium and selected.get(key) is True
+    if premium:
+        return dict(account=key, premium=True, enabled=enabled)
+    try:
+        connector = json.loads((DATA/'member-connector.json').read_text(encoding='utf8'))
+    except FileNotFoundError:
+        status = 'This Aurum installation has no paired member connector. Create a pairing code in the member portal.'
+    except (OSError, ValueError):
+        status = 'The member connector configuration could not be read. Check the connector window.'
+    else:
+        if not isinstance(connector,dict) or connector.get('terminal')!=key:
+            status = 'The member connector is paired to a different MT5 account.'
+        elif state.get('armed') or state.get('live'):
+            status = 'Membership sync is paused. Disarm Aurum, turn off live orders, then restart the member connector.'
+        elif state.get('member_permit')!=key:
+            status = 'Member control is paused. Run Start-Member-Connector.cmd on the paired Windows PC.'
+        else:
+            status = 'Paired, waiting for Premium sync. Keep the member portal and connector running and check the connector window.'
+    return dict(account=key, premium=False, enabled=False, status=status)
 
 
 def write_state():

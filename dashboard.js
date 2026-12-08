@@ -821,8 +821,8 @@ async function refresh(){
   scalpEnabled=Boolean(access?.enabled);
   renderScalpSignal();
   if(location.hash==='#scalp')renderScalpResearch();
-  const scalpStatus=!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
-    access.enabled?'Enabled · gold paper signals':'Off';
+  const scalpStatus=access?.status||(!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
+    access.enabled?'Enabled · gold paper signals':'Off');
   for(const id of ['scalpOverview','scalpDetail']){
     setText(id,scalpStatus);
     const toggle=$(id+'Toggle');
@@ -1029,6 +1029,14 @@ function scalpControls(id){
   const panel=document.createElement('div');
   panel.innerHTML='<h3>Aurum Scalp</h3><label><input type="checkbox" disabled> Select Aurum Scalp</label><p></p>';
   panel.querySelector('p').id=id;
+  if(['127.0.0.1','localhost'].includes(location.hostname)){
+    const portal=document.createElement('a');
+    portal.href='http://127.0.0.1:8790/';
+    portal.target='_blank';
+    portal.rel='noopener';
+    portal.textContent='Open membership portal';
+    panel.append(portal);
+  }
   const toggle=panel.querySelector('input');
   toggle.id=id+'Toggle';
   toggle.onchange=async()=>{
