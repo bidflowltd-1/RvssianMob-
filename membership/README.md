@@ -1,6 +1,21 @@
 # Aurum membership service
 
-Run the member website on its own machine or process. The Windows trading dashboard and its admin token belong to each terminal owner. The public site should only expose the membership service through HTTPS. The member service binds to loopback for a reverse proxy.
+Run the member website on its own machine or process. Keep the Windows trading dashboard, its admin token and MT5 on the terminal owner's machine. The public site exposes the member service through HTTPS.
+
+## Hosted preview
+
+Install the dependencies with `python -m pip install -r membership/requirements.txt` and start the service with `python membership/portal.py serve`. Run one instance with persistent storage mounted for its SQLite database. Configure these variables in the host:
+
+| Variable | Value |
+| --- | --- |
+| `AURUM_PAYMENTS` | `preview` to test signup and sign-in with checkout disabled |
+| `AURUM_PUBLIC_ORIGIN` | The exact public HTTPS URL, with no path |
+| `AURUM_MEMBER_BIND` | `0.0.0.0` if the host forwards HTTP to an app listener on all interfaces. The default is `127.0.0.1` for a local reverse proxy. |
+| `AURUM_MEMBER_DB` | An absolute path on the persistent mount, such as `/var/data/membership-preview.sqlite` |
+
+The service reads the host's `PORT` by default. Set `AURUM_MEMBER_PORT` to override it. On Render, the Blueprint in the repository root configures the preview, its persistent disk and `/healthz`. The app uses Render's generated HTTPS URL until you set `AURUM_PUBLIC_ORIGIN` for a custom domain.
+
+Sign up with a test account, confirm you can sign out and sign back in, then restart the service and verify that the account persists. Keep checkout in preview until the live database and payment provider are configured and tested.
 
 ## Local preview
 

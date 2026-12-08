@@ -51,8 +51,11 @@ def dashboard(db,u,csrf,mode,price):
         m=db.execute("SELECT * FROM market WHERE symbol=?",(symbol,)).fetchone()
         cards.append("<article><small>"+symbol+"</small><h2>"+title+"</h2><p>"+(esc(m['headline']) if m else "Waiting for a published market update.")+"</p>"+("<small>Last candle · "+date(m['at'])+"</small>" if m else "")+"</article>")
     plan="<h2>"+("Premium" if paid else "Free membership")+"</h2><p>"+("Access through "+date(u['until']) if paid else "Premium includes Main and Scalp selection and Windows terminal pairing.")+"</p>"
-    plan+=form("/checkout",csrf,"",("Renew" if paid else "Get Premium")+f" · USDC equivalent of US${price} / 30 days")
-    if mode=="demo":plan+="<small>Test checkout · No funds required</small>"
+    if mode=="preview":
+        plan+="<small>Hosted preview. Checkout is disabled.</small>"
+    else:
+        plan+=form("/checkout",csrf,"",("Renew" if paid else "Get Premium")+f" · USDC equivalent of US${price} / 30 days")
+        if mode=="demo":plan+="<small>Test checkout · No funds required</small>"
     controls="<h2>My bots</h2>"
     if paid:
         switches=""

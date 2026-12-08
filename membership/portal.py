@@ -24,7 +24,8 @@ from pages import page, form, field, table, esc, date
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get("AURUM_MEMBER_DB", ROOT.parent / "private" / ("membership-"+os.environ.get("AURUM_PAYMENTS","demo")+".sqlite")))
-ORIGIN = os.environ.get("AURUM_PUBLIC_ORIGIN", "http://127.0.0.1:8790").rstrip("/")
+ORIGIN = (os.environ.get("AURUM_PUBLIC_ORIGIN") or os.environ.get("RENDER_EXTERNAL_URL")
+          or "http://127.0.0.1:8790").rstrip("/")
 MODE = os.environ.get("AURUM_PAYMENTS", "demo")
 PRICE = os.environ.get("AURUM_MONTHLY_USD", "19.00")
 COIN = "usdcsol"
@@ -83,6 +84,21 @@ class Invalid(Exception):
 def need(condition, message, status=400):
     if not condition:
         raise Invalid(message, status)
+
+
+def service_address():
+    bind=os.environ.get("AURUM_MEMBER_BIND","127.0.0.1")
+    port=int(os.environ.get("AURUM_MEMBER_PORT") or os.environ.get("PORT") or "8790")
+    origin=urlsplit(ORIGIN)
+    need(origin.hostname and not (origin.username or origin.password or origin.path or
+                                  origin.query or origin.fragment),"Set AURUM_PUBLIC_ORIGIN to the HTTPS site origin.")
+    need(0<port<=65535,"Invalid member service port.")
+    need(origin.scheme=="https" or (origin.scheme=="http" and bind=="127.0.0.1"
+                                  and origin.hostname in ("127.0.0.1","localhost") and MODE=="demo"),
+         "Hosted access requires an HTTPS public origin.")
+    need(MODE!="demo" or (bind=="127.0.0.1" and origin.hostname in ("127.0.0.1","localhost")),
+         "Use preview mode for hosted testing.")
+    return bind,port
 
 
 def limit(db, key, maximum):
@@ -175,6 +191,7 @@ def settle(db, invoice, event):
 
 def issue(db, uid):
     # Serialize invoice reservation before contacting the payment processor.
+    need(MODE in ("demo","live"),"Checkout is disabled in preview mode.",403)
     db.execute("BEGIN IMMEDIATE")
     old=db.execute("""SELECT * FROM invoices WHERE uid=? AND mode=? AND status IN
         ('creating','waiting','confirming','confirmed','sending','partially_paid')
@@ -274,6 +291,9 @@ class Site(BaseHTTPRequestHandler):
 
     def route(self,db,post):
         path=urlsplit(self.path).path
+        if path=="/healthz" and not post:
+            db.execute("SELECT id FROM members LIMIT 1").fetchone()
+            return self.reply({"ok":True})
         if path=="/style.css" and not post:
             return self.send(200,(ROOT/"style.css").read_text(encoding="utf8"),"text/css")
         raw=b""
@@ -459,6 +479,14 @@ if __name__=="__main__":
     parser.add_argument("action",choices=["serve","admin","reset-password","demo-credit"],default="serve",nargs="?")
     parser.add_argument("value",nargs="?")
     args=parser.parse_args()
+    if args.action=="serve":
+        address=service_address()
+        price=Decimal(PRICE)
+        need(MODE in ("live","demo","preview") and price.is_finite() and price>0,"Invalid payment configuration.")
+        if MODE=="live":
+            import qrcode.image.svg
+            need(os.environ.get("NOWPAYMENTS_API_KEY") and os.environ.get("NOWPAYMENTS_IPN_SECRET"),
+                 "Live mode requires payment provider credentials.")
     init()
     if args.action=="admin":
         import getpass
@@ -490,10 +518,4 @@ if __name__=="__main__":
             settle(db,inv,dict(order_id=inv["id"],payment_id=inv["provider"],payment_status="finished",
                    pay_currency=COIN,price_currency="usd",price_amount=inv["usd"],actually_paid=inv["amount"]))
     else:
-        price=Decimal(PRICE)
-        need(MODE in ("live","demo") and price.is_finite() and price>0,"Invalid payment configuration.")
-        if MODE=="live":
-            import qrcode.image.svg
-            need(ORIGIN.startswith("https://") and os.environ.get("NOWPAYMENTS_API_KEY") and
-                 os.environ.get("NOWPAYMENTS_IPN_SECRET"),"Live mode requires HTTPS and provider credentials.")
-        ThreadingHTTPServer(("127.0.0.1",int(os.environ.get("AURUM_MEMBER_PORT","8790"))),Site).serve_forever()
+        ThreadingHTTPServer(address,Site).serve_forever()

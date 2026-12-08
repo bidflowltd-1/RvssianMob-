@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: aurum-member-portal
+    runtime: python
+    plan: starter
+    region: frankfurt
+    rootDir: membership
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: python portal.py serve
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"
+    disk:
+      name: aurum-members
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: AURUM_PAYMENTS
+        value: preview
+      - key: AURUM_MEMBER_BIND
+        value: 0.0.0.0
+      - key: AURUM_MEMBER_DB
+        value: /var/data/membership-preview.sqlite

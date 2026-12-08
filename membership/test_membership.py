@@ -63,6 +63,27 @@ class MembershipTests(unittest.TestCase):
         self.form('/logout',{})
         self.form('/signup',dict(email='two@example.test',password='long-test-password'))
         self.denied(404,self.get,'/invoice?id='+inv['id'])
+    def test_hosted_preview_health_and_checkout(self):
+        with patch.object(app,'MODE','preview'):
+            self.assertEqual(json.loads(self.get('/healthz')),{'ok':True})
+            with closing(app.connect()) as db:
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM sessions').fetchone()[0],0)
+            page=self.form('/signup',dict(email='preview@example.test',password='long-test-password'))
+            self.assertIn('Checkout is disabled',page)
+            self.assertNotIn("action='/checkout'",page)
+            self.denied(403,self.form,'/checkout',{})
+
+    def test_hosted_bind_requires_https_and_disallows_local_demo_mode(self):
+        with patch.dict(os.environ,{'AURUM_MEMBER_BIND':'0.0.0.0','AURUM_MEMBER_PORT':'','PORT':'10000'}):
+            with patch.multiple(app,MODE='preview',ORIGIN='https://members.example.test'):
+                self.assertEqual(app.service_address(),('0.0.0.0',10000))
+            with patch.multiple(app,MODE='preview',ORIGIN='http://members.example.test'):
+                with self.assertRaises(app.Invalid):
+                    app.service_address()
+            with patch.multiple(app,MODE='demo',ORIGIN='https://members.example.test'):
+                with self.assertRaises(app.Invalid):
+                    app.service_address()
+
     def test_settlement_reloads_invoice_and_rejects_nonfinite_payment(self):
         self.form('/signup',dict(email='audit@example.test',password='long-test-password'))
         self.form('/checkout',{})
