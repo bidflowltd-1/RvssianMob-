@@ -93,17 +93,19 @@ def main():
             except (OSError,RuntimeError,ValueError) as error:print(error,flush=True)
             time.sleep(60)
     else:
-        cfg=json.loads(CONFIG.read_text())
-        if identity()!=cfg["terminal"]:
-            raise ValueError("Sign into the paired MT5 account before starting the connector.")
-        local("member-permit",{"account":cfg["terminal"]})
+        if not CONFIG.exists():
+            raise ValueError("Pair your terminal before starting the connector.")
+        permitted=False
         detail="Awaiting first synchronization"
         while CONFIG.exists():
             try:
                 cfg=json.loads(CONFIG.read_text())
                 portal=endpoint(cfg["portal"])
                 actual=identity()
-                if actual!=cfg["terminal"]:raise RuntimeError("Paired MT5 account has changed")
+                if actual!=cfg["terminal"]:raise RuntimeError("Sign into the paired MT5 account before starting the connector.")
+                if not permitted:
+                    local("member-permit",{"account":actual})
+                    permitted=True
                 control=request(portal+"/sync",dict(terminal=actual,detail=detail),{"Authorization":"Bearer "+cfg["token"]})
                 result=local("member-control",dict(account=actual,**{k:control[k] for k in ("main","scalp","premium")}))
                 detail=("Main paper on" if result["main"] else "Main off")+(" · Scalp signals enabled" if result["scalp"] else " · Scalp off")

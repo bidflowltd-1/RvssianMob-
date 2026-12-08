@@ -26,7 +26,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.32.1'
+VERSION='0.32.2'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -91,8 +91,10 @@ def scalp_access():
     else:
         if not isinstance(connector,dict) or connector.get('terminal')!=key:
             status = 'The member connector is paired to a different MT5 account.'
-        elif state.get('armed') or state.get('live'):
-            status = 'Membership sync is paused. Disarm Aurum, turn off live orders, then restart the member connector.'
+        elif state.get('armed'):
+            status = 'Local bot is armed. Click Disarm bot in Overview, then start the member connector.'
+        elif state.get('live'):
+            status = 'Live orders are still enabled. Click Disarm bot again or turn off Send orders to the connected MT5 account.'
         elif state.get('member_permit')!=key:
             status = 'Member control is paused. Run Start-Member-Connector.cmd on the paired Windows PC.'
         else:
@@ -587,11 +589,15 @@ class Handler(BaseHTTPRequestHandler):
                                 if (key=='live' or changes.get('live',state['live'])) and not account.get('trade_allowed'):
                                     raise ValueError('Enable Algo Trading in MT5 and use a trade-enabled account before allowing live orders.')
                             changes[key]=body[key]
+                    if changes.get('armed') is False:
+                        if changes.get('live'):
+                            raise ValueError('Disarm disables live orders. Enable live orders separately when ready.')
+                        changes['live']=False
                     if 'armed' in changes or 'live' in changes:
                         changes['member_permit']=None
                         member_lease.clear()
                     state.update(changes)
-                    write_state();log('settings',{k:state[k] for k in body})
+                    write_state();log('settings',{k:v for k,v in changes.items() if k!='member_permit'})
                     self.reply(200,{'settings':state})
                 return
             if self.path=='/api/strategies':

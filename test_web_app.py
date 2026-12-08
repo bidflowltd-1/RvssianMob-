@@ -2,6 +2,7 @@
 import json
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from http.server import ThreadingHTTPServer
@@ -24,6 +25,28 @@ class WebAppTests(unittest.TestCase):
         cls.http.server_close()
         cls.thread.join()
         server.TOKEN=cls.token
+
+    def test_disarm_clears_live_flag_and_allows_paired_paper_control(self):
+        account=dict(server='Demo',account=42,connected=True)
+        state=dict(server.DEFAULT,armed=True,live=True,member_permit=None)
+        snapshot=dict(connection='connected',account=account)
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json'}
+        def post(path,body):
+            request=Request(self.url+'/api/'+path,json.dumps(body).encode(),headers)
+            with urlopen(request) as response:
+                return json.load(response)
+        permit={'account':'Demo:42'}
+        with patch.multiple(server,state=state,snapshot=snapshot,member_lease={},
+                            training_status={'status':'completed'}), patch.object(server,'write_state'), patch.object(server,'log'):
+            with self.assertRaises(HTTPError):
+                post('member-permit',permit)
+            result=post('settings',{'armed':False})['settings']
+            self.assertFalse(result['armed'])
+            self.assertFalse(result['live'])
+            self.assertTrue(post('member-permit',permit)['ok'])
+            control=post('member-control',{**permit,'premium':True,'main':True,'scalp':True})
+            self.assertEqual(control,{'main':True,'scalp':True})
+            self.assertFalse(state['live'])
 
     def test_manifest_and_icons(self):
         with urlopen(self.url+'/manifest.webmanifest') as response:

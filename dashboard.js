@@ -977,7 +977,7 @@ $('connect').onclick=async()=>{
 };
 $('token').onkeydown=event=>{if(event.key==='Enter')$('connect').click();};
 $('arm').onclick=async()=>{try{await api('settings',{armed:true});notice('Bot armed.');await refresh()}catch(err){notice(err.message)}};
-$('stop').onclick=async()=>{try{await api('settings',{armed:false});notice('Bot disarmed.');await refresh()}catch(err){notice(err.message)}};
+$('stop').onclick=async()=>{try{await api('settings',{armed:false});notice('Bot disarmed. Live orders disabled.');await refresh()}catch(err){notice(err.message)}};
 $('live').onchange=async e=>{try{await api('settings',{live:e.target.checked});notice(e.target.checked?'Live orders enabled.':'Paper mode enabled.');await refresh()}catch(err){notice(err.message);await refresh()}};
 $('save').onclick=async()=>{try{await api('settings',{risk_percent:+$('risk').value,daily_limit:+$('daily').value,max_lots:+$('lots').value});notice('Limits saved.');await refresh()}catch(err){notice(err.message)}};
 const updateNotice=document.createElement('p');
