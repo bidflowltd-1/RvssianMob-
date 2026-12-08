@@ -415,9 +415,21 @@ class Site(BaseHTTPRequestHandler):
         return self.send(200,dashboard(db,user,csrf,MODE,PRICE))
 
 
+def reset_password(email, password):
+    """Operator recovery on the same machine and database as the portal."""
+    need(12<=len(password)<=200,"Use a password between 12 and 200 characters.")
+    with closing(connect()) as db, db:
+        member=db.execute("SELECT id FROM members WHERE email=?",(email.strip().lower(),)).fetchone()
+        need(member,"Account not found in this portal database.")
+        salt=secrets.token_hex(16)
+        db.execute("UPDATE members SET salt=?,pw=? WHERE id=?",
+                   (salt,password_hash(password,salt),member["id"]))
+        db.execute("DELETE FROM sessions WHERE uid=?",(member["id"],))
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("action",choices=["serve","admin","demo-credit"],default="serve",nargs="?")
+    parser.add_argument("action",choices=["serve","admin","reset-password","demo-credit"],default="serve",nargs="?")
     parser.add_argument("value",nargs="?")
     args=parser.parse_args()
     init()
@@ -432,6 +444,17 @@ if __name__=="__main__":
             db.execute("INSERT INTO members(email,salt,pw,admin,otp) VALUES(?,?,?,1,?)",
                        (email,salt,password_hash(pw,salt),otp))
         print("Save this authenticator setup key privately:",otp)
+    elif args.action=="reset-password":
+        import getpass
+        email=args.value or input("Member or admin email: ")
+        password=getpass.getpass("New password: ")
+        confirmation=getpass.getpass("Confirm new password: ")
+        try:
+            need(password==confirmation,"Passwords do not match.")
+            reset_password(email,password)
+        except Invalid as error:
+            raise SystemExit(str(error)) from None
+        print("Password reset. Sign in with the new password.")
     elif args.action=="demo-credit":
         need(MODE=="demo","Demo mode required.")
         with closing(connect()) as db,db:
@@ -446,4 +469,3 @@ if __name__=="__main__":
             need(ORIGIN.startswith("https://") and os.environ.get("NOWPAYMENTS_API_KEY") and
                  os.environ.get("NOWPAYMENTS_IPN_SECRET"),"Live mode requires HTTPS and provider credentials.")
         ThreadingHTTPServer(("127.0.0.1",int(os.environ.get("AURUM_MEMBER_PORT","8790"))),Site).serve_forever()
-
