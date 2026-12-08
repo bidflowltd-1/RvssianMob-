@@ -4,6 +4,7 @@ import queue
 import threading
 import time
 from account_trades import SYMBOLS
+from scalp_feed import ScalpFeed
 
 
 def sample_market(mt5):
@@ -41,6 +42,7 @@ def sample_market(mt5):
 def feed_worker(channel,stop):
     import MetaTrader5 as mt5
     connected=False
+    scalp=ScalpFeed()
     try:
         while not stop.is_set():
             try:
@@ -49,6 +51,13 @@ def feed_worker(channel,stop):
                     if not connected:
                         raise RuntimeError('Live reader could not connect to MT5.')
                 report=sample_market(mt5)
+                try:
+                    report['scalp']=scalp.update(mt5,report)
+                    after=mt5.account_info()
+                    if not after or (int(after.login),after.server)!=(report['account'],report['server']):
+                        raise RuntimeError('MT5 account changed during signal analysis.')
+                except Exception as exc:
+                    report['scalp']={'status':str(exc),'signals':{}}
             except Exception as exc:
                 report={'error':str(exc),'sampled_at':time.time()}
                 if connected:

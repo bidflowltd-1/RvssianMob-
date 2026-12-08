@@ -1,0 +1,210 @@
+{
+  "source": "Exness XAUUSDm tick archives",
+  "archives": [
+    "Exness_XAUUSDm_2026_11.zip"
+  ],
+  "first": 1793574060,
+  "last": 1796083140,
+  "ticks": 8400900,
+  "excluded": 0,
+  "candles": 28711,
+  "base": {
+    "fib-balanced": {
+      "trades": 65,
+      "wins": 23,
+      "win_rate": 0.35384615384615387,
+      "interval": [
+        0.24875289260022027,
+        0.47525119794967974
+      ],
+      "net_r": -1.8501738332202255,
+      "mean_r": -0.0284642128187727,
+      "max_drawdown_r": 9.346256641918318
+    },
+    "fib-deep": {
+      "trades": 40,
+      "wins": 17,
+      "win_rate": 0.425,
+      "interval": [
+        0.28509168524815875,
+        0.5780519956394001
+      ],
+      "net_r": 9.184599552481986,
+      "mean_r": 0.22961498881204964,
+      "max_drawdown_r": 4.33866285915711
+    }
+  },
+  "stress": {
+    "fib-balanced": {
+      "trades": 65,
+      "wins": 23,
+      "win_rate": 0.35384615384615387,
+      "interval": [
+        0.24875289260022027,
+        0.47525119794967974
+      ],
+      "net_r": -3.800173833220221,
+      "mean_r": -0.05846421281877263,
+      "max_drawdown_r": 10.156256641918317
+    },
+    "fib-deep": {
+      "trades": 40,
+      "wins": 17,
+      "win_rate": 0.425,
+      "interval": [
+        0.28509168524815875,
+        0.5780519956394001
+      ],
+      "net_r": 7.9845995524819875,
+      "mean_r": 0.1996149888120497,
+      "max_drawdown_r": 4.51866285915711
+    }
+  },
+  "daily_selector": {
+    "trades": 0,
+    "wins": 0,
+    "win_rate": null,
+    "interval": null,
+    "net_r": 0.0,
+    "mean_r": null,
+    "max_drawdown_r": 0.0
+  },
+  "daily_review": {
+    "as_of": 1796083200,
+    "preferred": null,
+    "variants": {
+      "fib-balanced": {
+        "trades": 42,
+        "wins": 15,
+        "win_rate": 0.35714285714285715,
+        "interval": [
+          0.22988992501626865,
+          0.5083391071292063
+        ],
+        "net_r": -0.024081638655719217,
+        "mean_r": -0.0005733723489456956,
+        "max_drawdown_r": 5.763807570302042,
+        "meets_target": false
+      },
+      "fib-deep": {
+        "trades": 26,
+        "wins": 11,
+        "win_rate": 0.4230769230769231,
+        "interval": [
+          0.255441899027294,
+          0.6105170307888017
+        ],
+        "net_r": 6.126706265298276,
+        "mean_r": 0.2356425486653183,
+        "max_drawdown_r": 3.5286884491486474,
+        "meets_target": false
+      }
+    }
+  },
+  "earlier": {
+    "source": "Exness XAUUSDm tick archives",
+    "archives": [
+      "Exness_XAUUSDm_2025_09.zip",
+      "Exness_XAUUSDm_2025_10.zip",
+      "Exness_XAUUSDm_2025_11.zip"
+    ],
+    "first": 1756684800,
+    "last": 1764359040,
+    "ticks": 25830720,
+    "excluded": 0,
+    "candles": 88841,
+    "base": {
+      "fib-balanced": {
+        "trades": 240,
+        "wins": 87,
+        "win_rate": 0.3625,
+        "interval": [
+          0.30428862453168165,
+          0.4250438601633006
+        ],
+        "net_r": -33.50320736069995,
+        "mean_r": -0.1395966973362498,
+        "max_drawdown_r": 35.077344902975895
+      },
+      "fib-deep": {
+        "trades": 134,
+        "wins": 47,
+        "win_rate": 0.35074626865671643,
+        "interval": [
+          0.2751320108027539,
+          0.4346798311955979
+        ],
+        "net_r": -22.206201016874836,
+        "mean_r": -0.16571791803637936,
+        "max_drawdown_r": 25.462353133136013
+      }
+    },
+    "stress": {
+      "fib-balanced": {
+        "trades": 240,
+        "wins": 87,
+        "win_rate": 0.3625,
+        "interval": [
+          0.30428862453168165,
+          0.4250438601633006
+        ],
+        "net_r": -40.70320736069997,
+        "mean_r": -0.16959669733624988,
+        "max_drawdown_r": 42.24734490297591
+      },
+      "fib-deep": {
+        "trades": 134,
+        "wins": 47,
+        "win_rate": 0.35074626865671643,
+        "interval": [
+          0.2751320108027539,
+          0.4346798311955979
+        ],
+        "net_r": -26.22620101687489,
+        "mean_r": -0.19571791803637978,
+        "max_drawdown_r": 29.18235313313607
+      }
+    },
+    "daily_selector": {
+      "trades": 0,
+      "wins": 0,
+      "win_rate": null,
+      "interval": null,
+      "net_r": 0.0,
+      "mean_r": null,
+      "max_drawdown_r": 0.0
+    },
+    "daily_review": {
+      "as_of": 1764374400,
+      "preferred": null,
+      "variants": {
+        "fib-balanced": {
+          "trades": 58,
+          "wins": 21,
+          "win_rate": 0.3620689655172414,
+          "interval": [
+            0.25054734348500335,
+            0.4907271384171466
+          ],
+          "net_r": -5.872843888074312,
+          "mean_r": -0.10125592910472953,
+          "max_drawdown_r": 17.188439952517953,
+          "meets_target": false
+        },
+        "fib-deep": {
+          "trades": 34,
+          "wins": 10,
+          "win_rate": 0.29411764705882354,
+          "interval": [
+            0.16834452609931952,
+            0.4616922588146376
+          ],
+          "net_r": -8.467949060003871,
+          "mean_r": -0.2490573252942315,
+          "max_drawdown_r": 12.895416788775009,
+          "meets_target": false
+        }
+      }
+    }
+  }
+}

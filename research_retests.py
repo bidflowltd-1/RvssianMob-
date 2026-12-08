@@ -9,7 +9,7 @@ import pandas as pd
 from analyzer import Candle, analyze
 
 
-def load_market(paths, symbol):
+def load_market(paths, symbol, base_period="15min", periods=("15min", "1h", "4h")):
     parts = []
     ticks = 0
     excluded = 0
@@ -27,7 +27,7 @@ def load_market(paths, symbol):
             if not chunk['at'].is_monotonic_increasing:
                 chunk = chunk.sort_values('at', kind='stable')
             ticks += len(chunk)
-            grouped = chunk.assign(spread=chunk.Ask-chunk.Bid).groupby(chunk['at'].dt.floor('15min'))
+            grouped = chunk.assign(spread=chunk.Ask-chunk.Bid).groupby(chunk['at'].dt.floor(base_period))
             frame = grouped.Bid.ohlc()
             frame['spread'] = grouped.spread.first()
             frame['first_tick'] = grouped['at'].first()
@@ -42,7 +42,7 @@ def load_market(paths, symbol):
         frame = minutes.resample(period).agg(aggregation).dropna()
         return [Candle(int(at.timestamp()), *values) for at, *values in frame.itertuples()]
 
-    return ticks, excluded, [bars(period) for period in ('15min', '1h', '4h')]
+    return ticks, excluded, [bars(period) for period in periods]
 
 
 def study(symbol, paths, ticks, excluded, frames):

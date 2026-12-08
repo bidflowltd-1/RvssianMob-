@@ -98,7 +98,7 @@ def main():
                 if actual!=cfg["terminal"]:raise RuntimeError("Paired MT5 account has changed")
                 control=request(portal+"/sync",dict(terminal=actual,detail=detail),{"Authorization":"Bearer "+cfg["token"]})
                 result=local("member-control",dict(account=actual,**{k:control[k] for k in ("main","scalp","premium")}))
-                detail=("Main paper on" if result["main"] else "Main off")+(" · Scalp selected, awaiting rules" if result["scalp"] else " · Scalp off")
+                detail=("Main paper on" if result["main"] else "Main off")+(" · Scalp signals enabled" if result["scalp"] else " · Scalp off")
             except (OSError,ValueError,RuntimeError,KeyError) as error:
                 detail=str(error)
             print(detail,flush=True)

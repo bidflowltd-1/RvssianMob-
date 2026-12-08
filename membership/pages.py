@@ -56,7 +56,7 @@ def dashboard(db,u,csrf,mode,price):
     controls="<h2>My bots</h2>"
     if paid:
         switches=""
-        for key,title,description in [('main','Aurum Main','Higher-timeframe strategy · paper execution'),('scalp','Aurum Scalp','Waiting for strategy rules')]:
+        for key,title,description in [('main','Aurum Main','Higher-timeframe strategy · paper execution'),('scalp','Aurum Scalp','Gold M3/M5 Fibonacci signals · open the Scalp tab on your paired terminal')]:
             switches+=f"<label class='choice'><input type='checkbox' name='{key}' {'checked' if u[key] else ''}><span><b>{title}</b><small>{description}</small></span></label>"
         controls+=form("/preferences",csrf,switches,"Save bot choices")
     else:controls+="<p>Premium members can select Main, Scalp, or both.</p>"

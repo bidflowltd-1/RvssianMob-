@@ -46,6 +46,7 @@ function mountQuotes(parent){
   quoteContainers.push(panel);
 }
 function updateLiveViews(){
+  renderScalpSignal();
   for(const panel of quoteContainers){
     panel.querySelector('.quote-status').textContent=liveData?.error||
       (!feedFresh()?'Live reader delayed, unavailable or waiting for account sync.':'MT5 account '+liveData.account+' · feed updated independently of training');
@@ -804,8 +805,11 @@ async function refresh(){
   if(patterns)setText('bar',r.execution_bar?'Latest evaluated M15 candle · '+stamp(r.execution_bar):'Waiting for current M15 analysis');
   setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
   const access=r.scalp;
+  scalpEnabled=Boolean(access?.enabled);
+  renderScalpSignal();
+  if(location.hash==='#scalp')renderScalpResearch();
   const scalpStatus=!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
-    access.enabled?'Selected · Waiting for strategy rules.':'Off';
+    access.enabled?'Enabled · gold paper signals':'Off';
   for(const id of ['scalpOverview','scalpDetail']){
     setText(id,scalpStatus);
     const toggle=$(id+'Toggle');
@@ -1027,6 +1031,80 @@ function scalpControls(id){
 $('tradeControlCard').append(scalpControls('scalpOverview'));
 const scalpPanel=document.createElement('article');
 scalpPanel.append(scalpControls('scalpDetail'));
+let scalpEnabled=false;
+const scalpNames={'fib-balanced':'Balanced Fib · 50–78.6%','fib-deep':'Deep Fib · 61.8–78.6%'};
+scalpPanel.insertAdjacentHTML('beforeend',`
+  <h2>Gold scalp signals</h2>
+  <p>M3 and M5 set the structure. A closed M2 candle and an M1 break confirm entry. Stops use M1/M2 extremes. Targets use nearby M1/M2 levels within the M5 swing.</p>
+  <label>Strategy<select id="scalpVariant">
+    <option value="daily">Daily review recommendation</option>
+    <option value="fib-balanced">Balanced Fib · 50–78.6%</option>
+    <option value="fib-deep">Deep Fib · 61.8–78.6%</option>
+  </select></label>
+  <div id="scalpSignal" role="status"></div>
+  <div id="scalpReview"></div>
+  <section id="scalpResearch"><h3>Exness gold backtest</h3></section>`);
+const scalpVariant=scalpPanel.querySelector('#scalpVariant');
+try {scalpVariant.value=localStorage.getItem('aurum-scalp-variant')||'daily';} catch {}
+if(!scalpVariant.value)scalpVariant.value='daily';
+scalpVariant.onchange=()=>{
+  try {localStorage.setItem('aurum-scalp-variant',scalpVariant.value);} catch {}
+  renderScalpSignal();
+};
+let scalpReviewSignature='';
+let scalpResearchLoaded=false;
+let scalpResearchPending=false;
+function renderScalpSignal(){
+  const output=$('scalpSignal');
+  if(!output)return;
+  const report=liveData?.scalp;
+  const review=feedFresh()?report?.review:null;
+  const key=scalpVariant.value==='daily'?review?.preferred:scalpVariant.value;
+  const plan=key && quoteFresh('XAUUSDm')?report?.signals?.[key]:null;
+  let message;
+  if(!scalpEnabled)message='Enable Scalp to see fresh signals.';
+  else if(!feedFresh())message='Waiting for the MT5 feed.';
+  else if(scalpVariant.value==='daily'&&!key)message='WAIT · Daily review has no strategy meeting the 57% and after-cost criteria.';
+  else if(plan)message=(plan.direction===1?'BUY':'SELL')+' · '+priceText('XAUUSDm',plan.entry)
+    +' · Stop '+priceText('XAUUSDm',plan.stop)+' · Target '+priceText('XAUUSDm',plan.target)
+    +' · Entry zone '+plan.zone.map(v=>priceText('XAUUSDm',v)).join('–')+' · Paper signal';
+  else message='WAIT · '+(report?.status==='Confirmed paper setup.'?'Selected strategy is waiting for a qualifying setup.':report?.status||'Waiting for scalp analysis.');
+  if(output.textContent!==message)output.textContent=message;
+  const signature=JSON.stringify(review);
+  if(signature===scalpReviewSignature)return;
+  scalpReviewSignature=signature;
+  const host=$('scalpReview');
+  host.replaceChildren();
+  if(review){
+    const rows=Object.entries(review.variants).map(([id,r])=>[scalpNames[id],r.trades,
+      r.win_rate==null?'—':(r.win_rate*100).toFixed(1)+'%',r.net_r.toFixed(2),r.meets_target?'Qualifies':'Observe']);
+    tradeTable(host,'Daily review · '+stamp(review.as_of)+' · '+Math.min(20,Math.max(0,review.history_days||0)).toFixed(1)+' of 20 days covered',['Strategy','Trades','Win rate','Net R','Status'],rows);
+  }
+}
+async function renderScalpResearch(){
+  if(scalpResearchLoaded||scalpResearchPending)return;
+  scalpResearchPending=true;
+  try{
+    const data=await api('scalp-research');
+    if(!data.base)return;
+    scalpResearchLoaded=true;
+    const host=$('scalpResearch');
+    for(const report of [data,data.earlier].filter(Boolean)){
+      const note=document.createElement('p');
+      note.textContent=stamp(report.first)+' to '+stamp(report.last)+' · '+report.candles.toLocaleString()
+        +' M1 candles · recorded spread plus 0.02R per trade. Target win rate 57%.';
+      host.append(note);
+      tradeTable(host,'Historical paper results',['Strategy','Trades','Win rate','Net R','Drawdown','Net R at 0.05R cost'],
+        Object.entries(report.base).map(([id,r])=>[scalpNames[id],r.trades,
+          r.win_rate==null?'—':(100*r.win_rate).toFixed(1)+'%',r.net_r.toFixed(2),r.max_drawdown_r.toFixed(2),
+          report.stress[id].net_r.toFixed(2)]));
+      const daily=document.createElement('p');
+      daily.textContent='Daily recommendation replay after its 20-day warm-up · '+report.daily_selector.trades+' trades';
+      host.append(daily);
+    }
+  }catch(error){notice(error.message);}
+  finally{scalpResearchPending=false;}
+}
 const appViews=[
   {key:'trading',title:'Trading overview',description:'Connection, execution and recent decisions',
     elements:[$('trading'),$('tradeControlCard'),$('decisions')]},
@@ -1068,6 +1146,7 @@ for(const grid of $('workspace').querySelectorAll(':scope > .grid')){
 function selectView(){
   const requested=location.hash.slice(1);
   const key=['strategies','updates','riskPanel'].includes(requested)?'settings':requested;
+  if(key==='scalp' && token)renderScalpResearch();
   const active=appViews.find(view=>view.key===key)||appViews[0];
   for(const view of appViews)view.section.hidden=view!==active;
   for(const link of document.querySelectorAll('nav a')){
@@ -1120,4 +1199,3 @@ document.addEventListener('visibilitychange',()=>{
   else if(token){pollLive();refresh();}
 });
 if(token)refresh();
-

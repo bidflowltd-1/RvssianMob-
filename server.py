@@ -26,7 +26,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.30.0'
+VERSION='0.31.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -437,6 +437,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
             self.end_headers();self.wfile.write(body);return
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
+        if path=='/api/scalp-research':
+            report=ROOT/'research'/'scalp-gold.json'
+            self.reply(200,json.loads(report.read_text(encoding='utf8')) if report.exists() else {})
+            return
         if path=='/api/live':
             self.reply(200,{**live_feed.read(),'bot_magic':state['magic']} if live_feed else {'error':'Live reader is starting.'})
             return
