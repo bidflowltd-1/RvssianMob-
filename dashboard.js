@@ -796,7 +796,7 @@ async function refresh(){
   setText('connection',r.connection);
   $('connection').dataset.connected=String(r.connection==='connected');
   setText('account',r.account?r.account.server+' · account '+r.account.account+' · '+r.account.symbol+' · equity '+r.account.currency+' '+r.account.equity.toFixed(2):r.last_error||'Waiting for terminal');
-  setText('mode',!s.armed?'Disarmed':s.live?'Live':'Paper');
+  setText('mode',!s.armed?(r.member_paper_main?'Member paper':'Disarmed'):s.live?'Live':'Paper');
   $('mode').dataset.mode=!s.armed?'Disarmed':s.live?'Live':'Paper';
   setText('bar',r.symbol+' · '+(r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · '+priceText(r.symbol,r.last_close):'Waiting for closed candles'));
   const patterns=r.execution_engine==='patterns';
@@ -810,7 +810,7 @@ async function refresh(){
     setText(id,scalpStatus);
     const toggle=$(id+'Toggle');
     toggle.checked=Boolean(access?.enabled);
-    toggle.disabled=!access?.premium || scalpSaving;
+    toggle.disabled=!access?.premium || access.managed || scalpSaving;
     toggle.dataset.account=access?.account || '';
   }
   const uno=r.uno_paper;

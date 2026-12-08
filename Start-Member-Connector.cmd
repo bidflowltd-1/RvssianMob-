@@ -1,0 +1,3 @@
+@echo off
+cd /d "%~dp0"
+".venv-mt5\Scripts\python.exe" membership\connector.py run

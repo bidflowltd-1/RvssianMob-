@@ -26,7 +26,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.29.0'
+VERSION='0.30.0'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -40,6 +40,13 @@ strategy_book=None
 snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{},'reading':None,'last_action':None,
           'background':os.environ.get('AURUM_BACKGROUND')=='1'}
 broker=None
+member_lease={}
+
+def paired_controls(account):
+    if (account and member_lease.get('account')==f"{account['server']}:{account['account']}"
+            and member_lease.get('expires',0)>time.monotonic()):
+        return member_lease
+    return {}
 live_feed=None
 uno_process=None
 market_reports={}
@@ -57,6 +64,9 @@ def scalp_access():
     if snapshot.get('connection') != 'connected' or not account.get('connected'):
         return dict(account=None, premium=False, enabled=False)
     key = f"{account['server']}:{account['account']}"
+    paired=paired_controls(account)
+    if paired:
+        return dict(account=key,premium=paired['premium'],enabled=paired['scalp'],managed=True)
     try:
         members = json.loads((DATA/'premium-accounts.json').read_text(encoding='utf8'))
     except (OSError, ValueError):
@@ -286,7 +296,7 @@ def worker(symbol):
                     # Commit the evaluated bar before any broker action to avoid duplicate orders after a crash.
                     state['last_bar']=bars[-1].time
                     write_state()
-                    if state['armed'] and allowed:
+                    if (state['armed'] or (not state['live'] and paired_controls(status).get('main'))) and allowed:
                         try:
                             result=broker.execute(latest.direction,latest.atr,state['risk_percent'],
                                state['daily_limit'],state['max_lots'],state['magic'],dry_run=not state['live'],
@@ -317,8 +327,12 @@ def worker(symbol):
                     for market in strategy['rules'].get('symbols',list(SUPPORTED_SYMBOLS)):
                         try:
                             adapter=broker.for_symbol(market)
+                            execution_settings=state
+                            if not state['armed'] and not state['live'] and paired_controls(current_status).get('main'):
+                                state.setdefault('pattern_attempts',{})
+                                execution_settings=dict(state,armed=True,live=False)
                             result=run_pattern(adapter,market_reports.get(market),account,strategy['rules'],
-                                               state,write_state,
+                                               execution_settings,write_state,
                                                lambda kind,detail:log(kind,{'strategy_id':strategy['id'],**detail}),
                                                feedback=snapshot.get('feedback'),revision=strategy['id'])
                             result['strategy_id']=strategy['id']
@@ -432,7 +446,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         with lock:
             if path=='/api/status':
-                self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access()),'settings':state})
+                self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access(),
+                              member_paper_main=bool(paired_controls(snapshot.get('account')).get('main'))),'settings':state})
                 return
             if path=='/api/training':self.reply(200,training_status);return
             if path=='/api/trades':self.reply(200,account_trades);return
@@ -464,9 +479,38 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         try:
             body=self.json_body()
+            if self.path in ('/api/member-control','/api/member-permit'):
+                if self.client_address[0] not in ('127.0.0.1','::1'):
+                    self.reply(403,{'error':'Local connector required.'});return
+                with lock:
+                    account=snapshot.get('account') or {}
+                    if (snapshot.get('connection')!='connected' or not account.get('connected')
+                            or body.get('account')!=f"{account['server']}:{account['account']}"):
+                        raise ValueError('MT5 account changed or disconnected.')
+                    if state['armed'] or state['live']:
+                        member_lease.clear()
+                        raise ValueError('Local execution controls take priority. Disarm locally to use member paper controls.')
+                    if self.path=='/api/member-permit':
+                        state['member_permit']=body['account']
+                        write_state()
+                        self.reply(200,{'ok':True});return
+                    if state.get('member_permit')!=body['account']:
+                        raise ValueError('Local control is paused. Resume the connector from the paired Windows terminal.')
+                    if any(type(body.get(k)) is not bool for k in ('main','scalp','premium')):
+                        raise ValueError('Invalid bot selection.')
+                    if restart_required or training_status['status'] in ('queued','running'):
+                        member_lease.clear()
+                        raise ValueError('Waiting for local training or restart.')
+                    member_lease.update(account=body['account'],premium=body['premium'],
+                           main=body['premium'] and body['main'],scalp=body['premium'] and body['scalp'],
+                           expires=time.monotonic()+45)
+                    self.reply(200,{'main':member_lease['main'],'scalp':member_lease['scalp']})
+                return
             if self.path=='/api/scalp':
                 with lock:
                     access=scalp_access()
+                    if access.get('managed'):
+                        self.reply(409,{'error':'Change your Scalp selection in the member dashboard.'});return
                     if not access['premium']:
                         self.reply(403,{'error':'Premium access required.'})
                         return
@@ -518,6 +562,9 @@ class Handler(BaseHTTPRequestHandler):
                                 if (key=='live' or changes.get('live',state['live'])) and not account.get('trade_allowed'):
                                     raise ValueError('Enable Algo Trading in MT5 and use a trade-enabled account before allowing live orders.')
                             changes[key]=body[key]
+                    if 'armed' in changes or 'live' in changes:
+                        changes['member_permit']=None
+                        member_lease.clear()
                     state.update(changes)
                     write_state();log('settings',{k:state[k] for k in body})
                     self.reply(200,{'settings':state})
