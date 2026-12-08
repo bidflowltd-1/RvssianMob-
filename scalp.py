@@ -2,6 +2,8 @@
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
+from statistics import mean
+from market_sessions import session_totals
 
 from outcome_model import trade_outcome
 from personal_strategy import summary
@@ -12,6 +14,8 @@ HOLD = 12
 TARGET_WIN_RATE = .57
 STRATEGIES = {'fib-balanced': ('Balanced Fib', .50, .786),
               'fib-deep': ('Deep Fib', .618, .786)}
+COMPRESSION = 'compression-retest'
+DAILY_LIMIT = 5
 
 
 @dataclass(frozen=True)
@@ -93,10 +97,66 @@ def plans(bars, latest_only=False):
                                  time=bar.time, retracement=retrace)
 
 
-def replay(bars, cost=.02):
-    ledger = {name: [] for name in STRATEGIES}
-    busy = dict.fromkeys(STRATEGIES,-1)
-    for i,name,plan in plans(bars):
+def compression_plans(bars, latest_only=False):
+    """Wait for a compressed range to break, then require its first retest."""
+    m2,m3,m5 = [aggregate(bars,m) for m in (2,3,5)]
+    m2_ends = [b.time+120 for b in m2]
+    frames = [(track_swings(frame),[b.time+period for b in frame],period)
+              for frame,period in ((m3,180),(m5,300))]
+    pending = None
+    first = max(20,len(bars)-7) if latest_only else 20
+    for i in range(first,len(bars)):
+        bar,previous = bars[i],bars[i-1]
+        at = bar.time+60
+        trends = []
+        for swings,ends,period in frames:
+            j=bisect_right(ends,at)-1
+            if j>=0 and at-ends[j]<period:
+                trends.append(swings[j]['direction'])
+        history = bars[i-20:i]
+        if len(trends)!=2 or not trends[0] or trends[0]!=trends[1] or bar.time-history[0].time!=1200:
+            pending=None
+            continue
+        side=trends[0]
+        ranges=[b.high-b.low for b in history]
+        width=mean(ranges)
+        if width<=0:
+            continue
+        edge=max(b.high for b in history) if side==1 else min(b.low for b in history)
+        extreme=bar.low if side==1 else bar.high
+        if pending:
+            idx,old_side,level,normal=pending
+            penetration=side*(extreme-level)
+            if side!=old_side or i-idx>5 or penetration<-.25*normal:
+                pending=None
+            elif penetration<=.10*normal:
+                pending=None
+                j=bisect_right(m2_ends,at)-1
+                confirms=(j>=0 and at-m2_ends[j]<120
+                          and side*(m2[j].close-m2[j].open)>0
+                          and side*(bar.close-(previous.high if side==1 else previous.low))>0)
+                if confirms and side*(bar.close-level)>=.10*normal:
+                    entry=bar.close+(bar.spread if side==1 else 0)
+                    stop=extreme-side*bar.spread
+                    risk=side*(entry-stop)
+                    if risk>0 and bar.spread<=.20*risk and (not latest_only or i==len(bars)-1):
+                        yield i,COMPRESSION,dict(direction=side,stop=stop,target=entry+side*1.5*risk,
+                            zone=sorted((entry-side*.15*risk,entry+side*.10*risk)),time=bar.time)
+        if pending is None and mean(ranges[-5:])<.8*mean(ranges[:-5]) and side*(bar.close-edge)>=.15*width:
+            pending=(i,side,edge,width)
+
+
+def all_plans(bars, latest_only=False):
+    from heapq import merge
+    return merge(plans(bars,latest_only), compression_plans(bars,latest_only),key=lambda row:row[0])
+
+
+def replay(bars, cost=.02, opportunities=None):
+    ledger = {name: [] for name in (*STRATEGIES,COMPRESSION)}
+    busy = dict.fromkeys(ledger,-1)
+    for i,name,plan in all_plans(bars):
+        if opportunities is not None:
+            opportunities[name].append(bars[i].time+60)
         if i<=busy[name]:
             continue
         out = trade_outcome(bars,i,plan,len(bars),cost,period=60,max_hold=HOLD)
@@ -107,13 +167,18 @@ def replay(bars, cost=.02):
     return ledger
 
 
-def daily_review(ledger, day):
+def daily_review(ledger, day, opportunities=None):
     reviews = {}
     for key, rows in ledger.items():
-        values = [r['net_r'] for r in rows if day-20*DAY <= r['closed'] < day]
+        sample = [r for r in rows if day-20*DAY <= r['closed'] < day]
+        values = [r['net_r'] for r in sample]
         stats = summary(values)
         reviews[key] = dict(stats, meets_target=len(values)>=12 and stats['win_rate']>=TARGET_WIN_RATE
                             and stats['net_r']>0)
+        if opportunities is not None:
+            reviews[key]['sessions']=session_totals(
+                [t for t in opportunities[key] if day-20*DAY<=t<day],
+                [(r['entry'],r['net_r']) for r in sample])
     qualified = [key for key, review in reviews.items() if review['meets_target']]
     preferred = max(qualified,key=lambda key:reviews[key]['mean_r']) if qualified else None
     return dict(as_of=day, preferred=preferred, variants=reviews)

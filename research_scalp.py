@@ -5,7 +5,7 @@ from pathlib import Path
 
 from personal_strategy import summary
 from research_retests import load_market
-from scalp import DAY, STRATEGIES, daily_review, replay
+from scalp import DAY, COMPRESSION, STRATEGIES, daily_review, replay
 
 
 if __name__=='__main__':
@@ -27,7 +27,7 @@ if __name__=='__main__':
             trades.append(trade)
     result=dict(source='Exness XAUUSDm tick archives',archives=[p.name for p in args.archives],
                 first=bars[0].time,last=bars[-1].time,ticks=ticks,excluded=excluded,candles=len(bars),
-                base={k:summary([r['net_r'] for r in ledger[k]]) for k in STRATEGIES},
-                stress={k:summary([r['net_r'] for r in stress[k]]) for k in STRATEGIES},
+                base={k:summary([r['net_r'] for r in ledger[k]]) for k in (*STRATEGIES,COMPRESSION)},
+                stress={k:summary([r['net_r'] for r in stress[k]]) for k in (*STRATEGIES,COMPRESSION)},
                 daily_selector=summary([r['net_r'] for r in trades]),daily_review=daily_review(ledger,end+DAY))
     print(json.dumps(result,indent=2))

@@ -1,5 +1,6 @@
 """Compare setups on closed M15 candles with H1 and H4 context."""
 from bisect import bisect_right
+from market_sessions import session_totals
 from swing_structure import track_swings
 from collections import defaultdict
 from chart_ideas import discover
@@ -130,18 +131,25 @@ def retest_signals(candles, breakouts):
         yield setup
 
 
-def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R, retest_regimes=False):
+def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R, retest_regimes=False, sessions=False):
     results = []
+    opportunities, session_trades = [], []
     target_hits=0
     regimes = {key: dict(trades=0, target_hits=0, net_r=0.) for key in ('choppy','directional')}
     next_signal = start
     for i in range(max(start, LOOKBACK), end-1):
         setup = signals[i-LOOKBACK]
-        if i < next_signal or 'direction' not in setup:
+        if 'direction' not in setup:
+            continue
+        if sessions:
+            opportunities.append(candles[i].time+900)
+        if i < next_signal:
             continue
         outcome = trade_outcome(candles, i, setup, end, extra_cost_r)
         if outcome:
             results.append(outcome['net_r'])
+            if sessions:
+                session_trades.append((candles[i+1].time,outcome['net_r']))
             target_hits+=outcome['target_first']
             if retest_regimes:
                 key = 'choppy' if setup['retest']['efficiency'] <= .25 else 'directional'
@@ -159,6 +167,7 @@ def replay(candles, signals, start, end, extra_cost_r=EXTRA_COST_R, retest_regim
         drawdown = max(drawdown, peak-equity)
     n = len(results)
     return dict(**({'regimes': regimes} if retest_regimes else {}),
+                **({'sessions':session_totals(opportunities,session_trades)} if sessions else {}),
                 trades=n, target_hits=target_hits, target_rate=target_hits/n if n else None,
                 target_interval=wilson_interval(target_hits,n),
                 wins=len(wins), losses=len(losses), flat=n-len(wins)-len(losses),
@@ -272,7 +281,7 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
                                diagnostics=rejection_report(candles,candidates,setups,forecasts,split),
                                outcome_model=outcome_model,
                                raw_holdout=replay(candles, setups, split, len(candles),
-                                                  retest_regimes=name == RETEST),
+                                                  retest_regimes=name == RETEST, sessions=True),
                                cost_sensitivity=[dict(extra_cost_r=cost,
                                    **replay(candles, signals, split, len(candles),cost))
                                    for cost in (0., EXTRA_COST_R, .05)],
@@ -281,7 +290,7 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
                                    **replay(candles,signals,len(candles)*k//4,len(candles)*(k+1)//4))
                                    for k in range(4)],
                                history=replay(candles, signals, LOOKBACK, split),
-                               holdout=replay(candles, signals, split, len(candles))))
+                               holdout=replay(candles, signals, split, len(candles),sessions=True)))
     start = split if personal_test_time is None else next(
         i for i, bar in enumerate(candles) if bar.time+M15 >= personal_test_time)
     personal, trades = evaluate_personal(candles, personal_candidates, start)

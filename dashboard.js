@@ -426,6 +426,12 @@ function renderStrategyComparison(data){
   if(!data.rows.length)add(strategyComparison,'p','Waiting for broker history or a saved research report.');
   add(strategyComparison,'p','For a new execution version, open Settings → Strategy. Version selection disarms Aurum and selects paper mode.');
 }
+function sessionTable(parent,title,rows){
+  tradeTable(parent,title,['Session (UTC)','Setups','Closed','Wins','Net R','R/trade'],
+    Object.entries(rows).map(([name,row])=>[name,row.setups,row.trades,row.wins,
+      row.net_r.toFixed(2),row.average_r?.toFixed(2)??'—']));
+}
+const sessionHours='Fixed UTC buckets · Asia 00–07 · London 07–13 · overlap 13–17 · New York 17–22 · rollover 22–00.';
 function renderMarketReports(reports) {
   const report=reports?.XAUUSDm;
   const sandbox=$('compressionTrialBody');
@@ -654,6 +660,13 @@ function renderMarketReports(reports) {
         add('p', `${result.trades} trades · ${result.wins} wins · ${result.losses} losses · ${result.flat} flat · ${pct(result.win_rate)} win rate · net ${num(result.net_r)} R · average ${num(result.expectancy_r)} R · max drawdown ${num(result.max_drawdown_r)} R · profit factor ${num(result.profit_factor)}`, details);
       }
       if(strategy.raw_holdout)add('p', `Recent setups before model selection · ${strategy.raw_holdout.trades} trades · ${num(strategy.raw_holdout.net_r)} R`, details);
+      if(strategy.raw_holdout?.sessions){
+        const sessions=add('details','',details);
+        add('summary','Session performance and setup frequency',sessions);
+        add('p',sessionHours,sessions);
+        sessionTable(sessions,'Structure-confirmed replay before model filters',strategy.raw_holdout.sessions);
+        if(strategy.holdout?.sessions)sessionTable(sessions,'Trades passing the full model',strategy.holdout.sessions);
+      }
       if(strategy.raw_holdout?.regimes){
         for(const [key,group] of Object.entries(strategy.raw_holdout.regimes)){
           const label=key==='choppy'?'Choppy':'Directional';
@@ -1032,7 +1045,7 @@ $('tradeControlCard').append(scalpControls('scalpOverview'));
 const scalpPanel=document.createElement('article');
 scalpPanel.append(scalpControls('scalpDetail'));
 let scalpEnabled=false;
-const scalpNames={'fib-balanced':'Balanced Fib · 50–78.6%','fib-deep':'Deep Fib · 61.8–78.6%'};
+const scalpNames={'fib-balanced':'Balanced Fib · 50–78.6%','fib-deep':'Deep Fib · 61.8–78.6%','compression-retest':'Compression breakout retest'};
 scalpPanel.insertAdjacentHTML('beforeend',`
   <h2>Gold scalp signals</h2>
   <p>M3 and M5 set the structure. A closed M2 candle and an M1 break confirm entry. Stops use M1/M2 extremes. Targets use nearby M1/M2 levels within the M5 swing.</p>
@@ -1040,8 +1053,11 @@ scalpPanel.insertAdjacentHTML('beforeend',`
     <option value="daily">Daily review recommendation</option>
     <option value="fib-balanced">Balanced Fib · 50–78.6%</option>
     <option value="fib-deep">Deep Fib · 61.8–78.6%</option>
+    <option value="compression-retest">Compression breakout retest</option>
   </select></label>
   <div id="scalpSignal" role="status"></div>
+  <p id="scalpQuota"></p>
+  <p id="scalpRisk" role="status"></p>
   <div id="scalpReview"></div>
   <section id="scalpResearch"><h3>Exness gold backtest</h3></section>`);
 const scalpVariant=scalpPanel.querySelector('#scalpVariant');
@@ -1070,6 +1086,13 @@ function renderScalpSignal(){
     +' · Entry zone '+plan.zone.map(v=>priceText('XAUUSDm',v)).join('–')+' · Paper signal';
   else message='WAIT · '+(report?.status==='Confirmed paper setup.'?'Selected strategy is waiting for a qualifying setup.':report?.status||'Waiting for scalp analysis.');
   if(output.textContent!==message)output.textContent=message;
+  const fresh=Boolean(scalpEnabled&&quoteFresh('XAUUSDm'));
+  const quota=fresh&&report?.daily_count!=null
+    ? report.daily_count+' / '+report.daily_limit+' paper setups today (UTC) · '+report.session : '';
+  const risk=fresh?Object.entries(report?.risky||{}).map(([id,idea])=>scalpNames[id]+' · '+(idea.direction===1?'BUY':'SELL')+' · '+idea.reasons.join(' ')):[];
+  if($('scalpQuota').textContent!==quota)setText('scalpQuota',quota);
+  const riskMessage=risk.length?'Risky · '+risk.join(' / '):'';
+  if($('scalpRisk').textContent!==riskMessage)setText('scalpRisk',riskMessage);
   const signature=JSON.stringify(review);
   if(signature===scalpReviewSignature)return;
   scalpReviewSignature=signature;
@@ -1079,6 +1102,15 @@ function renderScalpSignal(){
     const rows=Object.entries(review.variants).map(([id,r])=>[scalpNames[id],r.trades,
       r.win_rate==null?'—':(r.win_rate*100).toFixed(1)+'%',r.net_r.toFixed(2),r.meets_target?'Qualifies':'Observe']);
     tradeTable(host,'Daily review · '+stamp(review.as_of)+' · '+Math.min(20,Math.max(0,review.history_days||0)).toFixed(1)+' of 20 days covered',['Strategy','Trades','Win rate','Net R','Status'],rows);
+    const sessions=document.createElement('details');
+    const title=document.createElement('summary');
+    title.textContent='Session performance and setup frequency';
+    const notes=document.createElement('p');
+    notes.textContent=sessionHours;
+    sessions.append(title,notes);
+    for(const [id,variant] of Object.entries(review.variants))
+      if(variant.sessions)sessionTable(sessions,scalpNames[id],variant.sessions);
+    host.append(sessions);
   }
 }
 async function renderScalpResearch(){

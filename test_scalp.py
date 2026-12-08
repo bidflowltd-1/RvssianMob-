@@ -1,4 +1,9 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from market_sessions import session, session_totals
+from scalp_feed import reserve_signal
 from scalp import Candle, DAY, aggregate, daily_review
 from outcome_model import trade_outcome
 
@@ -22,3 +27,20 @@ class ScalpTests(unittest.TestCase):
         setup=dict(direction=1, stop=99, target=103, zone=(99.9,100.2))
         self.assertEqual(trade_outcome(bars,0,setup,len(bars),period=60,max_hold=12)['reason'],'stop')
         self.assertIsNone(trade_outcome(bars,0,setup,len(bars)))
+
+    def test_daily_signal_cap_survives_new_connections(self):
+        with TemporaryDirectory() as folder:
+            database=Path(folder)/'signals.sqlite'
+            account=('Demo',55)
+            for i in range(5):
+                self.assertEqual(reserve_signal(database,account,i*60,True),(True,i+1))
+            self.assertEqual(reserve_signal(database,account,4*60,True),(True,5))
+            self.assertEqual(reserve_signal(database,account,5*60,True),(False,5))
+            self.assertEqual(reserve_signal(database,account,DAY,True),(True,1))
+
+    def test_session_reports_setup_frequency_and_profit_independently(self):
+        asia=3600
+        overlap=13*3600
+        totals=session_totals([asia,asia,overlap],[(asia,-1),(overlap,2)])
+        self.assertEqual(totals[session(asia)]['setups'],2)
+        self.assertEqual(totals[session(overlap)]['net_r'],2)
