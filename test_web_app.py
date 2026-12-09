@@ -67,6 +67,33 @@ class WebAppTests(unittest.TestCase):
                 post('settings',{'armed':True})
             self.assertIsNone(post('scalp-orders',{'mode':'off'})['mode'])
 
+            state.update(armed=True,live=True,member_permit='Demo:42')
+            with self.assertRaises(HTTPError):
+                post('scalp-orders',request)
+            with self.assertRaises(HTTPError):
+                post('scalp-orders',{**request,'account':'Demo:43','switch_main':True})
+            self.assertTrue(state['armed'])
+            self.assertTrue(state['live'])
+            self.assertEqual(post('scalp-orders',{**request,'switch_main':True})['mode'],'demo')
+            self.assertFalse(state['armed'])
+            self.assertFalse(state['live'])
+            self.assertIsNone(state['member_permit'])
+
+            with self.assertRaises(HTTPError):
+                post('settings',{'armed':True,'live':True,'switch_scalp':True})
+            self.assertEqual(server.scalp_control['mode'],'demo')
+            result=post('settings',{'armed':True,'live':False,'switch_scalp':True})['settings']
+            self.assertTrue(result['armed'])
+            self.assertFalse(result['live'])
+            self.assertFalse(server.scalp_control)
+
+            account.update(server='Live',order_mode='live')
+            with self.assertRaises(HTTPError):
+                post('scalp-orders',{**request,'switch_main':True})
+            live={**request,'account':'Live:42','mode':'live','confirm':'LIVE','switch_main':True}
+            self.assertEqual(post('scalp-orders',live)['mode'],'live')
+            self.assertFalse(state['armed'])
+
     def test_order_controls_require_a_json_object(self):
         headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json'}
         request=Request(self.url+'/api/scalp-orders',b'[]',headers)

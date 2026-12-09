@@ -29,7 +29,7 @@ from intraday_scalp import STRATEGIES as SCALP_STRATEGIES
 from scalp import HOLD as SCALP_HOLD
 from scalp_orders import MAGIC as SCALP_MAGIC, COMMENT as SCALP_COMMENT, run_order as run_scalp_order
 
-VERSION='0.33.1'
+VERSION='0.33.2'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -107,18 +107,30 @@ def scalp_access():
     return dict(account=key, premium=False, enabled=False, status=status)
 
 
-def write_state():
+def write_state(values=None):
     temp=STATE_FILE.with_suffix('.tmp')
-    temp.write_text(json.dumps(state,indent=2))
+    temp.write_text(json.dumps(state if values is None else values,indent=2))
     os.replace(temp,STATE_FILE)
 
 def scalp_execution():
     account=snapshot.get('account') or {}
+    connected=snapshot.get('connection')=='connected' and bool(account.get('connected'))
+    blocked=None
+    if not connected:
+        blocked='Connect MT5 to enable Scalp orders.'
+    elif not account.get('order_mode'):
+        blocked='Sign into an MT5 demo or live account.'
+    elif not account.get('trade_allowed'):
+        blocked='Enable Algo Trading in MT5 and sign in with trading permission.'
+    elif training_status['status'] in ('queued','running'):
+        blocked='Wait for training to finish.'
+    elif restart_required or update_lock.locked():
+        blocked='Wait for the update to finish or restart Aurum after an update.'
     return dict(mode=scalp_control.get('mode'),strategy=scalp_control.get('strategy'),
                 account_mode=account.get('order_mode'),
-                account=f"{account['server']}:{account['account']}" if account.get('connected') else None,
-                ready=(snapshot.get('connection')=='connected' and bool(account.get('trade_allowed'))),
-                status=scalp_order_status)
+                account=f"{account['server']}:{account['account']}" if connected else None,
+                main_active=state['armed'] or state['live'], ready=blocked is None,
+                status=blocked or scalp_order_status)
 
 
 def disarm_scalp(message='Scalp broker orders are disarmed.'):
@@ -608,7 +620,8 @@ class Handler(BaseHTTPRequestHandler):
                     if body=={'mode':'off'}:
                         disarm_scalp()
                     else:
-                        if not isinstance(body,dict) or set(body)!={'mode','account','strategy','confirm'}:
+                        required={'mode','account','strategy','confirm'}
+                        if set(body) not in (required,required|{'switch_main'}) or type(body.get('switch_main',False)) is not bool:
                             raise ValueError('Choose an account mode and Scalp strategy.')
                         mode,strategy=body['mode'],body['strategy']
                         execution=scalp_execution()
@@ -617,14 +630,16 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError('Confirm the order mode for the connected MT5 account.')
                         if not isinstance(strategy,str) or strategy not in SCALP_STRATEGIES:
                             raise ValueError('Choose an available Scalp strategy.')
-                        if (not execution['ready'] or state['armed'] or state['live'] or restart_required
-                                or update_lock.locked() or training_status['status'] in ('queued','running')):
-                            raise ValueError('Connect a trade-enabled account, disarm Main and wait for training to finish.')
+                        if not execution['ready']:
+                            raise ValueError(execution['status'])
+                        if execution['main_active'] and not body.get('switch_main'):
+                            raise ValueError('Main is on. Refresh and confirm switching to Scalp.')
                         account=snapshot['account']
                         armed_at=int(time.time())//60*60+60
+                        changes=dict(armed=False,live=False,member_permit=None)
+                        write_state({**state,**changes})
+                        state.update(changes)
                         member_lease.clear()
-                        state['member_permit']=None
-                        write_state()
                         scalp_control.update(mode=mode,strategy=strategy,armed_at=armed_at,evaluated=None,
                                              account=(account['account'],account['server']))
                         scalp_order_status=f'Scalp armed for MT5 {mode} orders. Waiting for a new setup.'
@@ -662,10 +677,13 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(202,training_status)
                 return
             if self.path=='/api/settings':
-                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance'}:raise ValueError('Unknown setting.')
+                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance','switch_scalp'}:raise ValueError('Unknown setting.')
+                switch_scalp=body.get('switch_scalp',False)
+                if type(switch_scalp) is not bool or (switch_scalp and body!={'armed':True,'live':False,'switch_scalp':True}):
+                    raise ValueError('Switching from Scalp starts Main in paper mode.')
                 with lock:
                     changes={}
-                    if scalp_control and (body.get('armed') or body.get('live')):
+                    if scalp_control and (body.get('armed') or body.get('live')) and not switch_scalp:
                         raise ValueError('Disarm Scalp before enabling Main execution.')
                     if 'appearance' in body:
                         if body['appearance'] not in ('ambient','classic'):raise ValueError('Choose Ambient or Classic.')
@@ -696,9 +714,13 @@ class Handler(BaseHTTPRequestHandler):
                         changes['live']=False
                     if 'armed' in changes or 'live' in changes:
                         changes['member_permit']=None
-                        member_lease.clear()
+                    write_state({**state,**changes})
                     state.update(changes)
-                    write_state();log('settings',{k:v for k,v in changes.items() if k!='member_permit'})
+                    if 'member_permit' in changes:
+                        member_lease.clear()
+                    if switch_scalp:
+                        disarm_scalp('Scalp disarmed. Main paper mode is on.')
+                    log('settings',{k:v for k,v in changes.items() if k!='member_permit'})
                     self.reply(200,{'settings':state})
                 return
             if self.path=='/api/strategies':

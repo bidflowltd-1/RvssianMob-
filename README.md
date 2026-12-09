@@ -1,22 +1,33 @@
 # Aurum Bot
 
-## MT5 Scalp orders
+## Install Aurum on Windows
 
-The **Scalp** screen has a separate **MT5 Scalp orders** control for XAUUSDm. Choose **Intraday pullbacks and sweeps** (Fibonacci optional) or **Opening-range first retest** and arm orders on the connected MT5 account. The arm button shows whether MT5 reports a demo or real-money account. Sign into the corresponding terminal account before arming. Switching accounts or restarting disarms new Scalp entries. Main and Scalp order execution use the same terminal connection, one at a time.
+The Aurum v0.33.1 desktop preview is available as `AurumSetup.exe`. Ask the Aurum operator for the installer. It is an unsigned test build and includes the Aurum launcher, private trading dashboard, member connector, and Python runtime.
 
-Scalp uses the configured risk per trade, daily loss limit and maximum lot size. A signal must be fresh, inside its entry zone and leave at least 1.5R to the target after the broker rounds prices. The bot records at most five order attempts per UTC day per account. Each submitted order carries a broker stop and target. Aurum checks for a timed exit after 12 completed M1 candles while MT5 is connected, including after you disarm new entries. Keep the terminal and Aurum running to manage timed exits.
+1. On a 64-bit Windows PC, install your broker's official **MetaTrader 5** terminal and sign in to a demo account. The tested broker setup uses Exness and the `XAUUSDm` and `BTCUSDm` symbols.
+2. Run **AurumSetup.exe**, then open **Aurum** from the Windows Start menu. If Aurum does not find MT5, click **Select MT5 terminal** and choose `terminal64.exe`.
+3. Click **Open dashboard**. On the first visit, use **Copy dashboard token** in the launcher and paste it into the private dashboard at `http://127.0.0.1:8765`. Keep this token private.
+4. Verify the MT5 account and symbols in the dashboard before arming a bot. The installer starts with the bots disarmed.
 
-The member portal and signal preview use their existing paper controls. Arm broker orders in the authenticated Aurum dashboard.
+Keep Windows and MT5 running for automated trading. Use one Aurum instance per trading PC. When moving from a source checkout to the installer, disarm and stop the old instance before opening the installed dashboard. The desktop edition keeps its settings and logs in `%LOCALAPPDATA%\Aurum\data` and uses a newer installer for updates.
+
+The [public member portal](https://aurum-member-portal.onrender.com/) works in a browser. Tailscale is optional for opening the private trading dashboard from a phone or another device. Members do not need to join the operator's Tailscale network.
+
+For development or a GitHub Desktop checkout, use [First run from source](#first-run-from-source).
 
 ## Member website and crypto subscriptions
 
-Open **Start-Member-Portal.cmd** for the local member and admin website. The preview includes a test crypto checkout, independent bot selections and outbound Windows pairing. [Setup and deployment guide](membership/README.md)
+The [hosted preview](https://aurum-member-portal.onrender.com/) supports account creation and sign-in. Checkout is disabled. For a local test of checkout and terminal pairing, run **Start-Member-Portal.cmd**. See the [member portal setup guide](membership/README.md).
 
-Under **Overview → My bots**, Main uses the existing arm and disarm controls. Premium accounts can independently select Aurum Scalp here or in the Scalp tab. Selection is saved locally and Scalp waits for strategy rules. Opening either view does not activate a bot.
+The member connector applies paired paper selections. If the connector reports an account mismatch, check the account number and broker server in the private Windows dashboard. Sign back into the paired account, or disconnect and pair again from the member portal to use the current account for paper sync.
 
-For this single-owner Windows installation, the operator provisions Premium access in `private/premium-accounts.json` as a JSON list of strings in the form `["MT5-server:login"]`. Each MT5 account has its own Scalp selection. Keep the dashboard admin token private. Hosted member sign-in and subscription checkout require a separate service.
+## Switch between Main and Scalp
 
-A Windows MT5 bot for Exness gold and Bitcoin, controlled through a phone app. The Windows MT5 terminal must be installed, signed in and left running. The active strategy reads broker candles, qualifies setups, and submits orders through that terminal. The dashboard shows connection, training results, decisions, account trades, risk controls and updates.
+Open **Trading overview → My bots** in the private Windows dashboard. For XAUUSDm, choose **Intraday pullbacks and sweeps** (Fibonacci optional) or **Opening-range first retest**, then click **Start Scalp** or **Switch to Scalp**. The button shows the order mode MT5 reports for the signed-in account. Sign into an MT5 demo account for demo orders or a live account for real-money orders, then confirm the account in Aurum.
+
+Switching to Scalp stops new Main entries and clears Main's broker-order permission. **Switch to Main paper** stops new Scalp entries and starts Main in paper mode. **Stop Scalp** stops new Scalp entries. Restarting Aurum or switching MT5 accounts disarms Scalp. The connector is only needed for member paper sync.
+
+Scalp uses the configured risk per trade, daily loss limit and maximum lot size. A signal must be fresh, inside its entry zone and leave at least 1.5R to the target after the broker rounds prices. The bot records at most five order attempts per UTC day per account. Each submitted order carries a broker stop and target. Aurum checks for a timed exit after 12 completed M1 candles while MT5 is connected, including after you disarm new entries. Keep the terminal and Aurum running to manage timed exits.
 
 ## BTC Uno Reverse paper monitor
 
@@ -24,7 +35,7 @@ Aurum starts the BTCUSDm paper monitor automatically during normal and backgroun
 
 After an aligned H1/H4 setup confirms on M15, the monitor waits up to four more M15 candles for a better close inside the 61.8%–78.6% Fibonacci zone. A wick touching 100%, a move to the target before entry, or a loss of higher-timeframe alignment cancels the setup. The monitor records a paper entry only if a fresh quote still qualifies. Run **Run-Entry-Study.cmd** to replay the entry comparison on your MT5 history.
 
-## First run
+## First run from source
 
 Aurum supports `XAUUSDm` (gold) and `BTCUSDm` (Bitcoin). Run one Aurum instance. Pattern execution watches both by default; select gold only, Bitcoin only, or both in the strategy version form. The startup `--symbol` option selects the primary H1 benchmark and the market traded when using the previous H1 strategy.
 
@@ -38,7 +49,9 @@ Each market loads its own H1 candles, scores its own model, and stores its own v
 
 Python 3.15 currently has no MetaTrader5 wheel. If you have only Python 3.15, install 64-bit Python 3.12 alongside it. The Python install manager may accept `py install 3.12`. Run `py -0p` in Command Prompt to confirm 3.12 appears. The launcher searches for installed 64-bit Python 3.10 through 3.14 and creates `.venv-mt5`, so an older `.venv` made with Python 3.15 does not interfere. If a compatible environment already exists in `.venv-mt5`, it is reused. If pip still reports no matching distribution with a supported 64-bit Python, check access to the official Python package index.
 
-After installing an update, stop the old command window and restart the bot. The dashboard's **Code updates** pull button requires a Git clone; when running files extracted from a ZIP, replace them from the latest ZIP and restart. Check the dashboard's version display to confirm the new process loaded.\n\nThe dashboard blocks arming until a trade-enabled MT5 account and gold history are connected. If that connection fails later, the bot disarms. Restarting always disarms it.
+After installing an update, stop the old command window and restart the bot. The dashboard's **Code updates** pull button requires a Git clone; when running files extracted from a ZIP, replace them from the latest ZIP and restart. Check the dashboard's version display to confirm the new process loaded.
+
+The dashboard blocks arming until a trade-enabled MT5 account and gold history are connected. If that connection fails later, the bot disarms. Restarting always disarms it.
 
 Pattern execution can evaluate the most recent closed M15 setup while its candle and executable entry zone remain valid. It records at most one submission intent per market per M15 candle. The previous H1 strategy waits for a new H1 candle. The bot disarms on account changes and starts disarmed after every restart.
 

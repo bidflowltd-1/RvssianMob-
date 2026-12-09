@@ -824,13 +824,11 @@ async function refresh(){
   if(location.hash==='#scalp')renderScalpResearch();
   const scalpStatus=access?.status||(!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
     access.enabled?'Enabled · gold paper signals':'Off');
-  for(const id of ['scalpOverview','scalpDetail']){
-    setText(id,scalpStatus);
-    const toggle=$(id+'Toggle');
-    toggle.checked=Boolean(access?.enabled);
-    toggle.disabled=!access?.premium || access.managed || scalpSaving;
-    toggle.dataset.account=access?.account || '';
-  }
+  setText('scalpDetail',scalpStatus);
+  const scalpSignalToggle=$('scalpDetailToggle');
+  scalpSignalToggle.checked=Boolean(access?.enabled);
+  scalpSignalToggle.disabled=!access?.premium || access.managed || scalpSaving;
+  scalpSignalToggle.dataset.account=access?.account || '';
   const uno=r.uno_paper;
   let paperStatus=uno?.message || 'Waiting for the BTC paper monitor.';
   if(uno?.due)paperStatus+=' · '+priceText('BTCUSDm',uno.low)+'–'+priceText('BTCUSDm',uno.high)+' until '+stamp(uno.due);
@@ -840,10 +838,10 @@ async function refresh(){
   const ready=r.connection==='connected' && r.account?.connected && r.bars>0;
   const liveReady=ready && r.account.trade_allowed;
   const scalpArmed=Boolean(r.scalp_execution?.mode);
-  $('arm').disabled=!ready || scalpArmed || (s.live && !liveReady);
-  $('arm').textContent=s.live?'Start live bot':'Start paper mode';
+  $('arm').disabled=!ready || s.armed || (s.live && !liveReady);
+  $('arm').textContent=scalpArmed?'Switch to Main paper':s.live?'Start Main broker orders':'Start Main paper';
   $('live').disabled=!liveReady || scalpArmed;
-  setText('tradeStatus',scalpArmed?'Disarm Scalp to use Main order controls.'
+  setText('tradeStatus',scalpArmed?'Scalp is running. Switching to Main stops new Scalp entries.'
     :!ready?'Connect to MT5 and load symbol history to start paper mode.'
     :liveReady?'Paper and live controls are available.'
     :!r.account.account_trade_allowed?'MT5 account does not permit orders. Paper mode is available.'
@@ -950,7 +948,7 @@ function renderEvents(events){
       }
     }
     if(d.request)add('p',`Requested entry ${d.request.price} · stop ${d.request.sl} · target ${d.request.tp} · ${d.request.volume} lots`);
-    if(d.mode==='live')add('p',`MT5 status ${d.retcode} · order ${d.order||'—'} · deal ${d.deal||'—'} · fill ${d.fill_price??'—'} · ${d.broker_comment||''}`);
+    if(d.retcode!=null)add('p',`MT5 status ${d.retcode} · order ${d.order||'-'} · deal ${d.deal||'-'} · fill ${d.fill_price??'-'} · ${d.broker_comment||''}`);
     div.append(more);
     return div;
   }));
@@ -980,7 +978,14 @@ $('connect').onclick=async()=>{
   else notice('Enter your admin token.');
 };
 $('token').onkeydown=event=>{if(event.key==='Enter')$('connect').click();};
-$('arm').onclick=async()=>{try{await api('settings',{armed:true});notice('Bot armed.');await refresh()}catch(err){notice(err.message)}};
+$('arm').onclick=async()=>{
+  const switching=Boolean(scalpOrderAccount?.mode);
+  try{
+    await api('settings',switching?{armed:true,live:false,switch_scalp:true}:{armed:true});
+    notice(switching?'Main paper mode is on. Scalp entries are off.':'Main is armed.');
+    await refresh();
+  }catch(err){notice(err.message)}
+};
 $('stop').onclick=async()=>{try{await api('settings',{armed:false});notice('Bot disarmed. Live orders disabled.');await refresh()}catch(err){notice(err.message)}};
 $('live').onchange=async e=>{try{await api('settings',{live:e.target.checked});notice(e.target.checked?'Live orders enabled.':'Paper mode enabled.');await refresh()}catch(err){notice(err.message);await refresh()}};
 $('save').onclick=async()=>{try{await api('settings',{risk_percent:+$('risk').value,daily_limit:+$('daily').value,max_lots:+$('lots').value});notice('Limits saved.');await refresh()}catch(err){notice(err.message)}};
@@ -1031,7 +1036,7 @@ appearancePanel.querySelector('button').onclick=async()=>{
 let scalpSaving=false;
 function scalpControls(id){
   const panel=document.createElement('div');
-  panel.innerHTML='<h3>Aurum Scalp</h3><label><input type="checkbox" disabled> Select Aurum Scalp</label><p></p>';
+  panel.innerHTML='<h3>Scalp paper signals</h3><label><input type="checkbox" disabled> Enable paper signals</label><p></p>';
   panel.querySelector('p').id=id;
   if(['127.0.0.1','localhost'].includes(location.hostname)){
     const portal=document.createElement('a');
@@ -1046,63 +1051,68 @@ function scalpControls(id){
   toggle.onchange=async()=>{
     if(scalpSaving)return;
     scalpSaving=true;
-    for(const name of ['scalpOverviewToggle','scalpDetailToggle'])$(name).disabled=true;
+    toggle.disabled=true;
     try{await api('scalp',{account:toggle.dataset.account,enabled:toggle.checked});}
     catch(error){notice(error.message);}
     finally{scalpSaving=false;await refresh();}
   };
   return panel;
 }
-$('tradeControlCard').append(scalpControls('scalpOverview'));
 const scalpPanel=document.createElement('article');
 scalpPanel.append(scalpControls('scalpDetail'));
+scalpPanel.insertAdjacentHTML('afterbegin','<p><a href="#trading">Open broker order controls in My bots</a></p>');
 const scalpOrderPanel=document.createElement('section');
 scalpOrderPanel.innerHTML=`
-  <h3>MT5 Scalp orders</h3>
+  <h3>Aurum Scalp</h3>
   <label>Order strategy <select id="scalpOrderStrategy">
     <option value="intraday">Intraday pullbacks and sweeps</option>
     <option value="opening-range">Opening-range first retest</option>
   </select></label>
   <p id="scalpOrderStatus" role="status"></p>
-  <button type="button" id="scalpOrderArm" disabled>Arm Scalp</button>
-  <button type="button" id="scalpOrderStop" disabled>Disarm Scalp</button>`;
-scalpPanel.append(scalpOrderPanel);
+  <button type="button" id="scalpOrderArm" disabled>Start Scalp</button>`;
+$('tradeControlCard').append(scalpOrderPanel);
 let scalpOrderAccount=null;
 let scalpOrderPending=false;
 function renderScalpOrders(data){
   if(!scalpOrderPanel.isConnected)return;
   scalpOrderAccount=data;
   const orderMode=data?.account_mode;
-  const modeLabel=orderMode==='live'?'real-money':orderMode;
+  const modeLabel=orderMode==='live'?'live':orderMode;
   const active=Boolean(data?.mode);
   setText('scalpOrderStatus',data?.status||'Waiting for MT5 status.');
-  setText('scalpOrderArm',modeLabel?'Arm '+modeLabel+' orders':'Arm Scalp');
-  $('scalpOrderArm').disabled=scalpOrderPending||active||!data?.ready||!orderMode;
-  $('scalpOrderStop').disabled=scalpOrderPending||!active;
+  const action=data?.main_active?'Switch to':'Start';
+  setText('scalpOrderArm',active?'Stop Scalp':`${action} Scalp${modeLabel?' ('+modeLabel+')':''}`);
+  $('scalpOrderArm').disabled=scalpOrderPending||(!active&&(!data?.ready||!orderMode));
   $('scalpOrderStrategy').disabled=scalpOrderPending||active;
   if(data?.strategy)$('scalpOrderStrategy').value=data.strategy;
 }
 async function saveScalpOrders(body){
   scalpOrderPending=true;
   renderScalpOrders(scalpOrderAccount);
-  try{scalpOrderAccount=await api('scalp-orders',body);}
-  catch(err){notice(err.message);}
+  let errorMessage='';
+  try{
+    scalpOrderAccount=await api('scalp-orders',body);
+    await refresh();
+  }
+  catch(err){errorMessage=err.message;}
   finally{
     scalpOrderPending=false;
     renderScalpOrders(scalpOrderAccount);
+    if(errorMessage)setText('scalpOrderStatus',errorMessage);
   }
 }
 scalpOrderPanel.querySelector('#scalpOrderArm').onclick=()=>{
   const selected=scalpOrderAccount;
+  if(selected?.mode){saveScalpOrders({mode:'off'});return;}
   const strategy=$('scalpOrderStrategy').value;
   if(!selected?.ready||!selected.account_mode)return;
   const label=$('scalpOrderStrategy').selectedOptions[0].textContent;
   const mode=selected.account_mode;
   const description=mode==='live'?'real-money':'MT5 demo';
-  if(!window.confirm('Arm '+description+' XAUUSDm orders for '+selected.account+' using '+label+'?'))return;
-  saveScalpOrders({mode,account:selected.account,strategy,confirm:mode.toUpperCase()});
+  const switchText=selected.main_active?'Stop new Main entries and start':'Start';
+  if(!window.confirm(`${switchText} automatic ${description} XAUUSDm orders for ${selected.account} using ${label}?`))return;
+  saveScalpOrders({mode,account:selected.account,strategy,confirm:mode.toUpperCase(),switch_main:selected.main_active});
 };
-scalpOrderPanel.querySelector('#scalpOrderStop').onclick=()=>saveScalpOrders({mode:'off'});
 let scalpEnabled=false;
 const scalpNames={'fib-balanced':'Balanced Fib · 50–78.6%','fib-deep':'Deep Fib · 61.8–78.6%','compression-retest':'Compression breakout retest'};
 scalpPanel.insertAdjacentHTML('beforeend',`
