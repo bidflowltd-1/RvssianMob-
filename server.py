@@ -25,8 +25,11 @@ from execution import choose_pattern,run_pattern
 from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
+from intraday_scalp import STRATEGIES as SCALP_STRATEGIES
+from scalp import HOLD as SCALP_HOLD
+from scalp_orders import MAGIC as SCALP_MAGIC, COMMENT as SCALP_COMMENT, run_order as run_scalp_order
 
-VERSION='0.32.2'
+VERSION='0.33.2'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -41,6 +44,8 @@ snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{}
           'background':os.environ.get('AURUM_BACKGROUND')=='1'}
 broker=None
 member_lease={}
+scalp_control={}
+scalp_order_status='Scalp broker orders are disarmed.'
 
 def paired_controls(account):
     if (account and member_lease.get('account')==f"{account['server']}:{account['account']}"
@@ -102,10 +107,64 @@ def scalp_access():
     return dict(account=key, premium=False, enabled=False, status=status)
 
 
-def write_state():
+def write_state(values=None):
     temp=STATE_FILE.with_suffix('.tmp')
-    temp.write_text(json.dumps(state,indent=2))
+    temp.write_text(json.dumps(state if values is None else values,indent=2))
     os.replace(temp,STATE_FILE)
+
+def scalp_execution():
+    account=snapshot.get('account') or {}
+    connected=snapshot.get('connection')=='connected' and bool(account.get('connected'))
+    blocked=None
+    if not connected:
+        blocked='Connect MT5 to enable Scalp orders.'
+    elif not account.get('order_mode'):
+        blocked='Sign into an MT5 demo or live account.'
+    elif not account.get('trade_allowed'):
+        blocked='Enable Algo Trading in MT5 and sign in with trading permission.'
+    elif training_status['status'] in ('queued','running'):
+        blocked='Wait for training to finish.'
+    elif restart_required or update_lock.locked():
+        blocked='Wait for the update to finish or restart Aurum after an update.'
+    return dict(mode=scalp_control.get('mode'),strategy=scalp_control.get('strategy'),
+                account_mode=account.get('order_mode'),
+                account=f"{account['server']}:{account['account']}" if connected else None,
+                main_active=state['armed'] or state['live'], ready=blocked is None,
+                status=blocked or scalp_order_status)
+
+
+def disarm_scalp(message='Scalp broker orders are disarmed.'):
+    global scalp_order_status
+    scalp_control.clear()
+    scalp_order_status=message
+
+
+def process_scalp(adapter,status):
+    global scalp_order_status
+    account=status['account'],status['server']
+    mode=status.get('order_mode')
+    if mode in ('demo','live') and status['trade_allowed']:
+        try:
+            for result in adapter.close_timed(SCALP_MAGIC,account,SCALP_COMMENT,60,SCALP_HOLD,mode):
+                log('exit',{'engine':'scalp','symbol':'XAUUSDm','mode':mode,**result})
+            pattern_logs.pop('scalp-exit',None)
+        except Exception as exc:
+            scalp_order_status=f'Scalp order processing paused while checking timed exits: {exc}'
+            if pattern_logs.get('scalp-exit')!=str(exc):
+                log('blocked',{'engine':'scalp','symbol':'XAUUSDm','reason':str(exc)})
+                pattern_logs['scalp-exit']=str(exc)
+            return
+    if not scalp_control:
+        return
+    if (scalp_control['account']!=account or scalp_control['mode']!=mode or not status['trade_allowed']
+            or restart_required or training_status['status'] in ('queued','running')):
+        disarm_scalp('Scalp disarmed after the account, permissions or bot status changed.')
+        return
+    result=run_scalp_order(adapter,status,scalp_control,live_feed.read() if live_feed else {},
+                           state,DATA/'scalp-orders.sqlite',log)
+    if result is not None:
+        scalp_order_status=result
+
 
 def log(kind,detail):
     record={'time':int(time.time()),'kind':kind,'detail':detail}
@@ -120,8 +179,8 @@ def run_update(pull=False):
         with lock:
             if restart_required:
                 return {'message':'Code was updated. Restart Aurum to load it.'}
-            if pull and state['armed']:
-                raise ValueError('Disarm the bot before pulling code.')
+            if pull and (state['armed'] or scalp_control):
+                raise ValueError('Disarm Main and Scalp before pulling code.')
             if pull and training_status['status'] in ('queued','running'):
                 raise ValueError('Wait for training to finish before pulling code.')
         result=update_code(ROOT,pull)
@@ -266,6 +325,12 @@ def worker(symbol):
             status=broker.status()
             if not status['connected']:
                 raise RuntimeError('MT5 terminal is disconnected.')
+            with lock:
+                try:
+                    process_scalp(broker.for_symbol('XAUUSDm'),status)
+                except Exception as exc:
+                    if scalp_control:
+                        disarm_scalp(f'Scalp disarmed: {exc}')
             if time.monotonic()-account_poll>10:
                 refresh_account_trades(broker.mt5)
                 account_poll=time.monotonic()
@@ -372,6 +437,8 @@ def worker(symbol):
                             pattern_logs[decision['symbol']]=signature
         except Exception as exc:
             with lock:
+                if scalp_control:
+                    disarm_scalp('Scalp disarmed after the MT5 connection failed.')
                 if state['armed'] or state['live']:
                     state['armed']=False
                     state['live']=False
@@ -406,7 +473,7 @@ def m15_selection(report,symbol,active,account,feedback,now=None):
 def refresh_account_trades(mt5):
     global account_trades
     try:
-        report=trade_snapshot(mt5,state['magic'])
+        report=trade_snapshot(mt5,state['magic'],SCALP_MAGIC)
     except Exception as exc:
         report={'error':str(exc)}
     if 'account' in report:
@@ -429,11 +496,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)))
         self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(body)
     def authorized(self):
-        return TOKEN and hmac.compare_digest(self.headers.get('X-Admin-Token',''),TOKEN)
+        token=self.headers.get('X-Admin-Token','')
+        return bool(TOKEN) and hmac.compare_digest(token.encode('utf8'),TOKEN.encode('utf8'))
     def json_body(self):
-        length=int(self.headers.get('Content-Length','0'))
-        if length>16384:raise ValueError('Request too large.')
-        return json.loads(self.rfile.read(length))
+        lengths=self.headers.get_all('Content-Length') or []
+        if self.headers.get('Transfer-Encoding') is not None or len(lengths)!=1:
+            raise ValueError('Send one Content-Length and a JSON request body.')
+        length=int(lengths[0])
+        if not 0<length<=16384 or self.headers.get_content_type()!='application/json':
+            raise ValueError('Send a JSON request body of at most 16 KB.')
+        self.connection.settimeout(5)
+        raw=self.rfile.read(length)
+        if len(raw)!=length:
+            raise ValueError('Incomplete request body.')
+        body=json.loads(raw)
+        if not isinstance(body,dict):
+            raise ValueError('Send a JSON object.')
+        return body
     def do_GET(self):
         path=urlparse(self.path).path
         assets={'/manifest.webmanifest':'application/manifest+json',
@@ -465,7 +544,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,json.loads(report.read_text(encoding='utf8')) if report.exists() else {})
             return
         if path=='/api/live':
-            self.reply(200,{**live_feed.read(),'bot_magic':state['magic']} if live_feed else {'error':'Live reader is starting.'})
+            self.reply(200,{**live_feed.read(),'bot_magic':state['magic'],'scalp_magic':SCALP_MAGIC}
+                       if live_feed else {'error':'Live reader is starting.'})
             return
         if path=='/api/updates':
             try:self.reply(200,run_update())
@@ -474,6 +554,7 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             if path=='/api/status':
                 self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access(),
+                              scalp_execution=scalp_execution(),
                               member_paper_main=bool(paired_controls(snapshot.get('account')).get('main'))),'settings':state})
                 return
             if path=='/api/training':self.reply(200,training_status);return
@@ -503,6 +584,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
         self.reply(404,{'error':'Unknown route.'})
     def do_POST(self):
+        global scalp_order_status
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         try:
             body=self.json_body()
@@ -514,7 +596,7 @@ class Handler(BaseHTTPRequestHandler):
                     if (snapshot.get('connection')!='connected' or not account.get('connected')
                             or body.get('account')!=f"{account['server']}:{account['account']}"):
                         raise ValueError('MT5 account changed or disconnected.')
-                    if state['armed'] or state['live']:
+                    if state['armed'] or state['live'] or scalp_control:
                         member_lease.clear()
                         raise ValueError('Local execution controls take priority. Disarm locally to use member paper controls.')
                     if self.path=='/api/member-permit':
@@ -532,6 +614,37 @@ class Handler(BaseHTTPRequestHandler):
                            main=body['premium'] and body['main'],scalp=body['premium'] and body['scalp'],
                            expires=time.monotonic()+45)
                     self.reply(200,{'main':member_lease['main'],'scalp':member_lease['scalp']})
+                return
+            if self.path=='/api/scalp-orders':
+                with lock:
+                    if body=={'mode':'off'}:
+                        disarm_scalp()
+                    else:
+                        required={'mode','account','strategy','confirm'}
+                        if set(body) not in (required,required|{'switch_main'}) or type(body.get('switch_main',False)) is not bool:
+                            raise ValueError('Choose an account mode and Scalp strategy.')
+                        mode,strategy=body['mode'],body['strategy']
+                        execution=scalp_execution()
+                        if (mode not in ('demo','live') or mode!=execution['account_mode']
+                                or body['account']!=execution['account'] or body['confirm']!=mode.upper()):
+                            raise ValueError('Confirm the order mode for the connected MT5 account.')
+                        if not isinstance(strategy,str) or strategy not in SCALP_STRATEGIES:
+                            raise ValueError('Choose an available Scalp strategy.')
+                        if not execution['ready']:
+                            raise ValueError(execution['status'])
+                        if execution['main_active'] and not body.get('switch_main'):
+                            raise ValueError('Main is on. Refresh and confirm switching to Scalp.')
+                        account=snapshot['account']
+                        armed_at=int(time.time())//60*60+60
+                        changes=dict(armed=False,live=False,member_permit=None)
+                        write_state({**state,**changes})
+                        state.update(changes)
+                        member_lease.clear()
+                        scalp_control.update(mode=mode,strategy=strategy,armed_at=armed_at,evaluated=None,
+                                             account=(account['account'],account['server']))
+                        scalp_order_status=f'Scalp armed for MT5 {mode} orders. Waiting for a new setup.'
+                    log('scalp_settings',scalp_execution())
+                    self.reply(200,scalp_execution())
                 return
             if self.path=='/api/scalp':
                 with lock:
@@ -558,14 +671,20 @@ class Handler(BaseHTTPRequestHandler):
                     if training_status['status'] in ('queued','running'):
                         raise ValueError('Training is already queued or running.')
                     state.update(armed=False,live=False)
+                    disarm_scalp()
                     write_state()
                     training_status.update(status='queued',message='Training queued. Bot disarmed.')
                     self.reply(202,training_status)
                 return
             if self.path=='/api/settings':
-                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance'}:raise ValueError('Unknown setting.')
+                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance','switch_scalp'}:raise ValueError('Unknown setting.')
+                switch_scalp=body.get('switch_scalp',False)
+                if type(switch_scalp) is not bool or (switch_scalp and body!={'armed':True,'live':False,'switch_scalp':True}):
+                    raise ValueError('Switching from Scalp starts Main in paper mode.')
                 with lock:
                     changes={}
+                    if scalp_control and (body.get('armed') or body.get('live')) and not switch_scalp:
+                        raise ValueError('Disarm Scalp before enabling Main execution.')
                     if 'appearance' in body:
                         if body['appearance'] not in ('ambient','classic'):raise ValueError('Choose Ambient or Classic.')
                         changes['appearance']=body['appearance']
@@ -586,7 +705,7 @@ class Handler(BaseHTTPRequestHandler):
                                 account=snapshot.get('account') or {}
                                 if snapshot['connection']!='connected' or not account.get('connected') or not snapshot.get('bars'):
                                     raise ValueError('Connect an MT5 account and load market history before arming.')
-                                if (key=='live' or changes.get('live',state['live'])) and not account.get('trade_allowed'):
+                                if (key=='live' or body.get('live',state['live'])) and not account.get('trade_allowed'):
                                     raise ValueError('Enable Algo Trading in MT5 and use a trade-enabled account before allowing live orders.')
                             changes[key]=body[key]
                     if changes.get('armed') is False:
@@ -595,9 +714,13 @@ class Handler(BaseHTTPRequestHandler):
                         changes['live']=False
                     if 'armed' in changes or 'live' in changes:
                         changes['member_permit']=None
-                        member_lease.clear()
+                    write_state({**state,**changes})
                     state.update(changes)
-                    write_state();log('settings',{k:v for k,v in changes.items() if k!='member_permit'})
+                    if 'member_permit' in changes:
+                        member_lease.clear()
+                    if switch_scalp:
+                        disarm_scalp('Scalp disarmed. Main paper mode is on.')
+                    log('settings',{k:v for k,v in changes.items() if k!='member_permit'})
                     self.reply(200,{'settings':state})
                 return
             if self.path=='/api/strategies':
@@ -641,13 +764,17 @@ def load_market(symbol):
     STATE_FILE=market_dir/'state.json'
     LOG_FILE=market_dir/'events.jsonl'
     state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
+    previously_armed=state['armed'] or state['live']
     state.update(armed=False,live=False)
+    disarm_scalp()
     strategy_book=StrategyBook(market_dir/'strategies.json',name=f'{symbol} structure')
     if not state.get('pattern_execution_migrated'):
         if strategy_book.active()['rules'].get('engine')!='patterns':
             rules={**strategy_book.active()['rules'],'engine':'patterns','symbols':list(SUPPORTED_SYMBOLS)}
             strategy_book.create('M15 patterns · H1/H4 confirmation',rules)
         state['pattern_execution_migrated']=True
+        write_state()
+    elif previously_armed:
         write_state()
     snapshot['symbol']=symbol
 

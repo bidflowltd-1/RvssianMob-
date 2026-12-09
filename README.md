@@ -19,7 +19,15 @@ For development or a GitHub Desktop checkout, use [First run from source](#first
 
 The [hosted preview](https://aurum-member-portal.onrender.com/) supports account creation and sign-in. Checkout is disabled. For a local test of checkout and terminal pairing, run **Start-Member-Portal.cmd**. See the [member portal setup guide](membership/README.md).
 
-The member connector applies paired paper selections. Broker-order controls are available from the private Windows dashboard. Details for the Scalp broker-order preview are on the [`scalp-demo-live-orders` branch](https://github.com/bidflowltd-1/RvssianMob-/tree/scalp-demo-live-orders).
+The member connector applies paired paper selections. If the connector reports an account mismatch, check the account number and broker server in the private Windows dashboard. Sign back into the paired account, or disconnect and pair again from the member portal to use the current account for paper sync.
+
+## Switch between Main and Scalp
+
+Open **Trading overview → My bots** in the private Windows dashboard. For XAUUSDm, choose **Intraday pullbacks and sweeps** (Fibonacci optional) or **Opening-range first retest**, then click **Start Scalp** or **Switch to Scalp**. The button shows the order mode MT5 reports for the signed-in account. Sign into an MT5 demo account for demo orders or a live account for real-money orders, then confirm the account in Aurum.
+
+Switching to Scalp stops new Main entries and clears Main's broker-order permission. **Switch to Main paper** stops new Scalp entries and starts Main in paper mode. **Stop Scalp** stops new Scalp entries. Restarting Aurum or switching MT5 accounts disarms Scalp. The connector is only needed for member paper sync.
+
+Scalp uses the configured risk per trade, daily loss limit and maximum lot size. A signal must be fresh, inside its entry zone and leave at least 1.5R to the target after the broker rounds prices. The bot records at most five order attempts per UTC day per account. Each submitted order carries a broker stop and target. Aurum checks for a timed exit after 12 completed M1 candles while MT5 is connected, including after you disarm new entries. Keep the terminal and Aurum running to manage timed exits.
 
 ## BTC Uno Reverse paper monitor
 

@@ -2,14 +2,6 @@
 
 Run the member website on its own machine or process. The Windows trading dashboard and its admin token belong to each terminal owner. The public site should only expose the membership service through HTTPS. The member service binds to loopback for a reverse proxy.
 
-## Hosted preview
-
-Open the [Aurum member portal](https://aurum-member-portal.onrender.com/) in a browser to create an account or sign in. Checkout is disabled in this preview. Readers testing Premium or payment confirmation can use the local demo below.
-
-The portal runs separately from the private Windows trading dashboard. Each member installs Aurum and MT5 on their own Windows PC. Member sign-in and outbound terminal pairing do not require Tailscale.
-
-Use the [`render-member-portal` branch](https://github.com/bidflowltd-1/RvssianMob-/tree/render-member-portal) for the Render Blueprint and hosted configuration.
-
 ## Local preview
 
 Run **Start-Member-Portal.cmd**, then open http://127.0.0.1:8790. Create a member account, choose Premium, and select **Simulate payment confirmation** on the test invoice. The simulation credits the same 30-day entitlement as a verified payment. Demo mode uses a separate database from live mode. Main and Scalp selections start off. Scalp is a selectable strategy slot awaiting rules.
@@ -33,7 +25,7 @@ Start `python membership/portal.py serve`. Test valid, incorrect-asset, underpai
 ## Pair a member's Windows MT5 terminal
 
 1. Install Aurum 0.30.0 or later beside MT5. Keep MT5 signed in and Aurum running. Disarm local execution and disable its live order setting before delegating paper control.
-2. In the member dashboard, create a one-time pairing code. In the installed Aurum launcher, click **Pair member account** and enter the pairing code for the hosted portal. From a source checkout, run **Pair-Member-Terminal.cmd** and enter the portal origin and code. Pairing binds one connector to the member and the exact MT5 server/login. Pairing a replacement resets bot selections and revokes the prior credential.
+2. In the member dashboard, create a one-time pairing code. Run **Pair-Member-Terminal.cmd** on the Windows PC, enter the portal origin and pairing code. Pairing binds one connector to the member and the exact MT5 server/login. Pairing a replacement resets bot selections and revokes the prior credential.
 3. Select Main, Scalp, or both in **My bots**. The connector only initiates outbound HTTPS (HTTP loopback for local testing). The local admin token stays on the Windows machine. Successful sync grants a 45-second paper-control lease. Disconnecting, subscription expiry, a terminal switch, or loss of connectivity ends new delegated activity on lease expiry or sooner. Main uses the existing risk checks in paper mode. Scalp records selection only until the strategy is implemented.
 4. On later starts, run `.venv-mt5\Scripts\python.exe membership\connector.py run` locally. On the terminal dashboard, manual arming, disarming or changing the live toggle cancels remote permission. Restart the connector locally to resume after disarming. Use **Disconnect terminal** in the portal to revoke the credential. No subscription or browser control authorizes real-money orders.
 

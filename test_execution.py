@@ -10,6 +10,7 @@ from unittest.mock import patch
 from broker import MT5Broker
 from execution import choose_pattern,run_pattern
 from strategies import DEFAULT_RULES,StrategyBook
+from scalp_orders import MAGIC as SCALP_MAGIC, run_order as run_scalp_order
 
 
 class FakeMT5:
@@ -25,6 +26,7 @@ class FakeMT5:
     TRADE_RETCODE_PLACED=10008
     TIMEFRAME_M15=15
     TIMEFRAME_H1=60
+    TIMEFRAME_M1=1
 
     def __init__(self):
         self.account=Row(login=123,server='Exness-test',currency='GBP',equity=10000,balance=10000,
@@ -54,8 +56,9 @@ class FakeMT5:
         self.sent.append(dict(request))
         return Row(retcode=10009,order=111,deal=222,comment='done',price=request['price'])
     def copy_rates_from_pos(self,*args):
-        at=int(time.time())//900*900
-        return [dict(time=at-i*900) for i in range(24,0,-1)]
+        step,count=(60,12) if args[1]==self.TIMEFRAME_M1 else (900,24)
+        at=int(time.time())//step*step
+        return [dict(time=at-i*step) for i in range(count,0,-1)]
 
 
 class ExecutionTests(unittest.TestCase):
@@ -87,6 +90,80 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(self.mt5.sent[-1]['tp'],102)
             self.assertEqual(self.mt5.sent[-1]['comment'],'Aurum pattern')
         self.assertEqual(len(self.mt5.sent),2)
+
+    def test_scalp_routes_only_the_armed_account_mode_and_reserves_before_send(self):
+        at=int(time.time())//60*60
+        plan=dict(direction=1,atr=1,zone=[99.9,100.2],stop=99,target=102,time=at-60)
+        report=dict(account=123,server='Exness-test',sampled_at=at+1,
+                    scalp={'order_plans':{'intraday':plan}})
+        control=dict(mode='demo',account=(123,'Exness-test'),strategy='intraday',armed_at=at-60)
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'orders.sqlite'
+            record=lambda kind,detail:self.events.append(kind)
+            def submit(at):
+                return run_scalp_order(self.adapter,self.adapter.status(),control,report,
+                                       self.settings,path,record,at+1)
+            self.assertIn('disarmed',submit(at))
+            self.assertFalse(self.mt5.sent)
+            self.mt5.account.trade_mode=0
+            self.mt5.on_send=lambda:self.assertEqual(self.events[-1],'order_intent')
+            self.assertIn('Demo',submit(at))
+            self.assertEqual(self.mt5.sent[-1]['magic'],SCALP_MAGIC)
+            control.pop('evaluated')
+            self.assertIn('already exists',submit(at))
+            self.assertEqual(len(self.mt5.sent),1)
+            self.mt5.account.trade_mode=2
+            control.update(mode='live',evaluated=None)
+            plan['time']=at
+            report['sampled_at']=at+61
+            self.assertIn('Live',submit(at+60))
+            self.assertEqual(len(self.mt5.sent),2)
+
+    def test_scalp_blocks_a_mode_change_after_broker_check(self):
+        plan=dict(zone=[99.9,100.2],stop=99,target=102)
+        self.mt5.account.trade_mode=0
+        def change_account(request):
+            self.mt5.account.trade_mode=2
+            return Row(retcode=0)
+        with patch.object(self.mt5,'order_check',side_effect=change_account):
+            with self.assertRaisesRegex(RuntimeError,'account type changed'):
+                self.adapter.execute(1,1,.25,1,1,SCALP_MAGIC,dry_run=False,plan=plan,
+                                     expected_account=(123,'Exness-test'),order_mode='demo')
+        self.assertFalse(self.mt5.sent)
+
+    def test_scalp_rechecks_account_after_persisting_order_intent(self):
+        self.mt5.account.trade_mode=0
+        plan=dict(zone=[99.9,100.2],stop=99,target=102)
+        def change_account(request):
+            self.mt5.account.login=456
+        with self.assertRaisesRegex(RuntimeError,'account or order permissions changed'):
+            self.adapter.execute(1,1,.25,1,1,SCALP_MAGIC,dry_run=False,plan=plan,
+                                 expected_account=(123,'Exness-test'),order_mode='demo',
+                                 before_submit=change_account)
+        self.assertFalse(self.mt5.sent)
+
+    def test_timed_exit_aborts_if_position_volume_changes_during_check(self):
+        self.mt5.account.trade_mode=0
+        position=Row(magic=SCALP_MAGIC,comment='Aurum scalp',ticket=8,type=0,volume=.02,
+                     time=int(time.time())-900)
+        self.mt5.positions=[position]
+        def change_volume(request):
+            position.volume=.01
+            return Row(retcode=0)
+        with patch.object(self.mt5,'order_check',side_effect=change_volume):
+            results=self.adapter.close_timed(SCALP_MAGIC,(123,'Exness-test'),'Aurum scalp',60,12,'demo')
+        self.assertEqual(results,[])
+        self.assertFalse(self.mt5.sent)
+
+    def test_scalp_timed_exit_only_closes_its_own_expired_position(self):
+        self.mt5.account.trade_mode=0
+        self.mt5.positions=[
+            Row(magic=SCALP_MAGIC,comment='Aurum scalp',ticket=8,type=0,volume=.01,time=int(time.time())-900),
+            Row(magic=SCALP_MAGIC,comment='Aurum scalp',ticket=9,type=0,volume=.01,time=int(time.time())-60),
+            Row(magic=526041,comment='Aurum pattern',ticket=10,type=0,volume=.01,time=int(time.time())-900),
+        ]
+        results=self.adapter.close_timed(SCALP_MAGIC,(123,'Exness-test'),'Aurum scalp',60,12,'demo')
+        self.assertEqual([row['position'] for row in results],[8])
 
     def test_intent_is_saved_before_send_and_restart_cannot_duplicate(self):
         self.mt5.on_send=lambda:self.assertEqual(self.events[:2],['saved','order_intent'])
