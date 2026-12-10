@@ -718,6 +718,35 @@ function renderMarketReports(reports) {
       add('summary','Aurum Personal · market-specific stop and exit research (Exness)',risk);
       renderRisk(report.personal.risk_shadow,risk);
     }
+    function renderLifecycle(studies,parent){
+      if(!studies||studies.error){add('p',studies?.error||'Retrain to generate lifecycle research.',parent);return;}
+      add('p','Research only. Earlier observed session closures shorten planned windows; unexpected gaps are censored. Stop/target first, early-exit signals act at next open. Four expanding chronological test blocks.',parent);
+      for(const [fee,v] of Object.entries(studies)){
+        const g=add('details','',parent);
+        g.open=(v.market==='gold'&&fee==='5.0')||(v.market==='btc'&&fee==='10.0');
+        add('summary',fee+' bps additional cost · '+v.market,g);
+        const c=v.counts;
+        add('p','Usable '+(c.usable||0)+' · shortened for inferred closures '+(c['session shortened']||0)+' · usable but not complete 12h '+(c['usable but not complete 12h']||0)+' · unexpected gaps '+(c['unanticipated gap; censored matched cohort']||0)+' · closure too close '+(c['predicted closure too close']||0),g);
+        const format=h=>h.trades+'/'+h.opportunities+' fills · '+num(h.net_r)+'R net · '+num(h.mean_per_opportunity)+'R/opportunity · '+num(h.max_drawdown_r)+'R drawdown';
+        add('p','Rolling regime-selected: '+format(v.adaptive),g);
+        add('p','Baseline on selected regime opportunities: '+format(v.matched_baseline),g);
+        for(const [p,h] of Object.entries(v.policies))add('p',p+' · '+format(h),g);
+        const folds=add('details','',g);
+        add('summary','Four chronological validation folds and selections',folds);
+        for(const [i,f] of v.folds.entries())add('p','Fold '+(i+1)+' · '+format(f.adaptive)+' · '+(Object.entries(f.selected).map(([s,p])=>s+': '+p).join(' / ')||'No regime qualified'),folds);
+        const regimes=add('details','',g);
+        add('summary','Regime expectancy and lifecycle exit reasons',regimes);
+        for(const [state,policies] of Object.entries(v.regimes))for(const [p,h] of Object.entries(policies))add('p',state+' · '+p+' · '+format(h),regimes);
+        for(const [p,reasons] of Object.entries(v.exit_reasons))add('p',p+': '+Object.entries(reasons).map(([r,n])=>r+' '+n).join(' / '),regimes);
+        add('p',v.notes,g);
+      }
+    }
+    if(report.personal){
+      const life=add('details','');
+      life.open=true;
+      add('summary','Aurum Personal · lifecycle research summary (Exness)',life);
+      renderLifecycle(report.personal.lifecycle_shadow,life);
+    }
     if(report.external_btc_research){
       const archive=add('details','');
       archive.open=true;
@@ -736,6 +765,9 @@ function renderMarketReports(reports) {
         const risk=add('details','',archive);
         add('summary','Market-specific BTC stop and exit research · archive',risk);
         renderRisk(v.risk_research,risk);
+        const life=add('details','',archive);
+        add('summary','Lifecycle research summary · BTC archive',life);
+        renderLifecycle(v.lifecycle_research,life);
         for(const [name,costs] of Object.entries(v.studies||{})){
           for(const [fee,study] of Object.entries(costs)){
             const group=add('details','',archive);

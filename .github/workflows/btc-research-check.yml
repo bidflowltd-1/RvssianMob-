@@ -7,6 +7,8 @@ on:
       - 'movement_research.py'
       - 'entry_research.py'
       - 'market_risk.py'
+      - 'session_lifecycle.py'
+      - 'test_session_lifecycle.py'
       - 'test_market_risk.py'
       - 'test_entry_research.py'
       - 'test_movement_research.py'
@@ -22,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest -v test_movement_research test_regime_quality test_entry_research test_market_risk
-      - run: python -m py_compile analyzer.py btc_archive_research.py movement_research.py entry_research.py market_risk.py server.py
+      - run: python -m unittest -v test_movement_research test_regime_quality test_entry_research test_market_risk test_session_lifecycle
+      - run: python -m py_compile analyzer.py btc_archive_research.py movement_research.py entry_research.py market_risk.py session_lifecycle.py server.py
       - run: node --check dashboard.js
       - run: python btc_archive_research.py --months 60
