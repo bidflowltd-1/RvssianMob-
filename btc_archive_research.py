@@ -103,6 +103,21 @@ def candidates(bars):
                     aligned[i].append((name,setup))
     return raw,aligned
 
+def confirmed(bars,source):
+    """Wait one closed candle for directional follow-through; enter next open."""
+    out=defaultdict(list)
+    for i,items in source.items():
+        if i+1>=len(bars) or bars[i+1].time-bars[i].time!=900:
+            continue
+        name,setup=items[0]
+        b=bars[i+1]
+        side=setup["direction"]
+        if side*(b.close-bars[i].close)<=0 or side*(b.close-setup["stop"])<=0:
+            continue
+        plan=dict(setup,zone=[b.close-.15*setup["atr"],b.close+.15*setup["atr"]])
+        out[i+1].append((name,plan))
+    return out
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--months",type=int,default=24,choices=range(3,61),metavar="3-60")
@@ -117,10 +132,10 @@ def main():
             bars=load(month)
             if not bars:
                 raise ValueError("Empty month")
-            for b in bars:
-                if b.time in all_rows:
-                    raise ValueError("Duplicate timestamp")
-                all_rows[b.time]=b
+            month_rows={b.time:b for b in bars}
+            if len(month_rows)!=len(bars) or all_rows.keys() & month_rows.keys():
+                raise ValueError("Duplicate timestamp")
+            all_rows.update(month_rows)
             loaded.append(month)
         except Exception as exc:
             missing.append(dict(month=month,error=str(exc)))
@@ -136,7 +151,7 @@ def main():
                 missing_intervals=sum((b.time-a.time)//900-1 for a,b in zip(bars,bars[1:])),
                 raw_decisions=len(raw),aligned_decisions=len(aligned),
                 studies={name:{str(fee):evaluate(bars,rows,start,fee_bps=fee,extra_r=.02)
-                               for fee in (10.,20.)} for name,rows in (("raw",raw),("aligned",aligned))})
+                               for fee in (10.,20.)} for name,rows in (("raw",raw),("aligned",aligned),("aligned confirmation",confirmed(bars,aligned)))})
     path=FOLDER/"report.json"
     tmp=path.with_suffix(".tmp")
     tmp.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
