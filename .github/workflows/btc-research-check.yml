@@ -5,6 +5,8 @@ on:
     paths:
       - 'btc_archive_research.py'
       - 'movement_research.py'
+      - 'entry_research.py'
+      - 'test_entry_research.py'
       - 'test_movement_research.py'
       - '.github/workflows/btc-research-check.yml'
 permissions:
@@ -18,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest -v test_movement_research test_regime_quality
-      - run: python -m py_compile analyzer.py btc_archive_research.py movement_research.py server.py
+      - run: python -m unittest -v test_movement_research test_regime_quality test_entry_research
+      - run: python -m py_compile analyzer.py btc_archive_research.py movement_research.py entry_research.py server.py
       - run: node --check dashboard.js
-      - run: python btc_archive_research.py --months 24
+      - run: python btc_archive_research.py --months 60
