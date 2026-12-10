@@ -310,6 +310,12 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
         personal['movement_shadow'] = evaluate_movement(candles, personal_candidates, start)
     except Exception as error:
         personal['movement_shadow'] = {'error': type(error).__name__ + ': ' + str(error)}
+    try:
+        from entry_research import evaluate as evaluate_entries
+        personal['entry_shadow'] = {str(fee):evaluate_entries(candles,personal_candidates,start,fee)
+                                    for fee in (0.,5.,10.)}
+    except Exception as error:
+        personal['entry_shadow'] = {'error': type(error).__name__ + ': ' + str(error)}
     if personal_ledger is not None:
         personal_ledger.update(trades)
     return dict(gold_opportunity=gold_opportunity,swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,

@@ -16,6 +16,7 @@ from math import isfinite
 from collections import defaultdict
 from analyzer import Candle,LOOKBACK,SETUPS,signal,retest_signals,structure_context
 from movement_research import evaluate
+from entry_research import evaluate as evaluate_entries
 
 ROOT=Path(__file__).resolve().parent
 FOLDER=ROOT/"private"/"btc-research"
@@ -120,7 +121,7 @@ def confirmed(bars,source):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--months",type=int,default=24,choices=range(3,61),metavar="3-60")
+    parser.add_argument("--months",type=int,default=60,choices=range(3,61),metavar="3-60")
     args=parser.parse_args()
     FOLDER.mkdir(parents=True,exist_ok=True)
     all_rows={}
@@ -152,11 +153,17 @@ def main():
                 raw_decisions=len(raw),aligned_decisions=len(aligned),
                 studies={name:{str(fee):evaluate(bars,rows,start,fee_bps=fee,extra_r=.02)
                                for fee in (10.,20.)} for name,rows in (("raw",raw),("aligned",aligned),("aligned confirmation",confirmed(bars,aligned)))})
+    report['entry_research']={str(fee):evaluate_entries(bars,aligned,start,fee) for fee in (10.,20.)}
     path=FOLDER/"report.json"
     tmp=path.with_suffix(".tmp")
     tmp.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
     os.replace(tmp,path)
     print("Saved",path,"candles",len(bars),"aligned decisions",len(aligned),flush=True)
+    print("COVERAGE",json.dumps(dict(months=len(loaded),missing=missing,gaps=report["missing_intervals"],raw=len(raw),aligned=len(aligned))),flush=True)
+    for fee,study in report["entry_research"].items():
+        print("ENTRY_RESEARCH",fee,json.dumps(dict(selected=study["selected_policy"],counts=study["counts"],
+            median_cost_r=study["median_baseline_estimated_cost_r"],
+            policies={p:r["holdout"] for p,r in study["policies"].items()})),flush=True)
 
 if __name__=="__main__":
     main()

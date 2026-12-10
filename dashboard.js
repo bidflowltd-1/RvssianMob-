@@ -653,6 +653,37 @@ function renderMarketReports(reports) {
       add('summary','Aurum Personal · price movement and exit research (Exness)',movement);
       renderMovement(report.personal.movement_shadow,movement);
     }
+    function renderEntryStudies(studies,parent){
+      if(!studies||studies.error){add('p',studies?.error||'Retrain to generate cost-aware research.',parent);return;}
+      add('p','Same scheduled opportunities; no-fill is zero return per opportunity. 2R actual-fill target, 6h maximum hold. Training and validation select policy before final holdout.',parent);
+      for(const [fee,v] of Object.entries(studies)){
+        const group=add('details','',parent);
+        group.open=fee==='20.0'||fee==='0.0';
+        add('summary',fee+' bps additional round-trip scenario',group);
+        add('p','Frozen selected policy: '+(v.selected_policy||'None qualified')+' · median historical decision spread '+num(v.median_decision_spread_bps)+' bps · median estimated baseline cost '+num(v.median_baseline_estimated_cost_r)+'R',group);
+        for(const [p,r] of Object.entries(v.policies)){
+          const h=r.holdout;
+          add('p',p+' · '+h.trades+'/'+h.opportunities+' filled · '+num(h.net_r)+'R net · '+num(h.mean_per_opportunity)+'R/opportunity · '+num(h.mean_r)+'R/trade · '+num(h.max_drawdown_r)+'R drawdown',group);
+        }
+        const context=add('details','',group);
+        add('summary','Baseline by setup, direction and UTC session',context);
+        for(const c of v.contexts||[])add('p',c.setup+' · '+(c.side>0?'long':'short')+' · '+c.session+' · '+c.trades+' trades · '+num(c.mean_r)+'R mean',context);
+        const diagnostic=add('details','',group);
+        add('summary','Coverage and rejected entries',diagnostic);
+        for(const [reason,n] of Object.entries(v.counts||{}))add('p',reason+': '+n,diagnostic);
+        for(const [p,counts] of Object.entries(v.rejections||{}))add('p',p+': '+Object.entries(counts).map(([r,n])=>r+' '+n).join(' · '),diagnostic);
+      }
+    }
+    if(report.personal){
+      const entries=add('details','');
+      add('summary','Aurum Personal · cost-aware entry research (Exness)',entries);
+      const c=report.broker_history_coverage;
+      if(c)add('p','Broker M15 loaded '+c.loaded_m15+' / requested '+c.requested_m15+' · analyzed '+c.analyzed_m15+' · terminal max bars '+c.terminal_maxbars+' · H1 '+c.loaded_h1+' · H4 '+c.loaded_h4,entries);
+      const d=report.recorded_deal_costs;
+      if(d)add('p','Recorded charges across '+d.deals+' recent execution deals: commission '+num(d.commission)+' · fee '+num(d.fee)+' · swap '+num(d.swap)+' '+d.currency+'. '+d.scope,entries);
+      add('p','Historical candle spreads are proxies, not executable quotes. Extra fee scenarios are assumptions, not the recorded account commission rate.',entries);
+      renderEntryStudies(report.personal.entry_shadow,entries);
+    }
     if(report.external_btc_research){
       const archive=add('details','');
       archive.open=true;
@@ -663,6 +694,11 @@ function renderMarketReports(reports) {
         add('p',v.candles+' M15 candles · '+v.loaded_months.length+' months · '+v.missing_intervals+' missing intervals · '+v.raw_decisions+' raw / '+v.aligned_decisions+' H1/H4 aligned decision candles',archive);
         add('p','Coverage: '+new Date(v.first*1000).toISOString()+' to '+new Date(v.last*1000).toISOString(),archive);
         for(const m of v.missing_months||[])add('p','Unavailable month '+m.month+': '+m.error,archive);
+        const entry=add('details','',archive);
+        entry.open=true;
+        add('summary','Cost-aware entry research · five-year archive',entry);
+        add('p','BTCUSDT spot price proxy; short simulations are hypothetical, not spot short-sale executions.',entry);
+        renderEntryStudies(v.entry_research,entry);
         for(const [name,costs] of Object.entries(v.studies||{})){
           for(const [fee,study] of Object.entries(costs)){
             const group=add('details','',archive);
