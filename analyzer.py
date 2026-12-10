@@ -324,6 +324,14 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
                                      for fee in (0.,5.,10.)}
     except Exception as error:
         personal['risk_shadow']={'error':type(error).__name__+': '+str(error)}
+    try:
+        from session_lifecycle import evaluate as evaluate_lifecycle
+        if symbol in ('XAUUSDm','BTCUSDm'):
+            market='gold' if symbol=='XAUUSDm' else 'btc'
+            personal['lifecycle_shadow']={str(fee):evaluate_lifecycle(candles,personal_candidates,market,fee)
+                                         for fee in (0.,5.,10.)}
+    except Exception as error:
+        personal['lifecycle_shadow']={'error':type(error).__name__+': '+str(error)}
     if personal_ledger is not None:
         personal_ledger.update(trades)
     return dict(gold_opportunity=gold_opportunity,swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
