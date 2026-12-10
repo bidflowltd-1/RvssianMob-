@@ -634,6 +634,44 @@ function renderMarketReports(reports) {
         }
       }
     }
+    function renderMovement(v,parent){
+      if(!v||v.error){add('p',v?.error||'Retrain to build the movement study.',parent);return;}
+      add('p','Full 12h price path (not realised profit): '+v.excursion.samples+' nonoverlapping samples · median MFE '+num(v.excursion.median_mfe_r)+'R · median MAE '+num(v.excursion.median_mae_r)+'R',parent);
+      for(const [name,result] of Object.entries({baseline:v.baseline,adaptive:v.adaptive,'matched baseline':v.matched_baseline})){
+        add('p',name+' · '+result.trades+' trades · '+num(result.net_r)+'R net · '+num(result.mean_r)+'R mean · '+num(result.max_drawdown_r)+'R drawdown',parent);
+      }
+      add('p','Assumptions: '+v.fee_bps+' bps round-trip price cost plus '+v.extra_r+'R; stop first if intrabar order unknown. Exploratory policy search, not proven edge.',parent);
+      const variants=add('details','',parent);
+      add('summary','Fixed targets, timeouts, trailing and partial exit comparisons',variants);
+      for(const p of v.policies||[])add('p',p.mode+' · '+p.target_r+'R · '+p.minutes+' min max · '+p.trades+' trades · '+num(p.mean_r)+'R mean · target median '+num(p.median_target_minutes)+' min',variants);
+      const segments=add('details','',parent);
+      add('summary','Chronological adaptive holdout segments',segments);
+      for(const [i,p] of (v.segments||[]).entries())add('p','Segment '+(i+1)+' · '+p.trades+' trades · '+num(p.net_r)+'R net',segments);
+    }
+    if(report.personal){
+      const movement=add('details','');
+      add('summary','Aurum Personal · price movement and exit research (Exness)',movement);
+      renderMovement(report.personal.movement_shadow,movement);
+    }
+    if(report.external_btc_research){
+      const archive=add('details','');
+      archive.open=true;
+      add('summary','Independent BTC archive research · Binance spot (not Exness)',archive);
+      const v=report.external_btc_research;
+      if(v.error)add('p',v.error,archive);
+      else{
+        add('p',v.candles+' M15 candles · '+v.loaded_months.length+' months · '+v.missing_intervals+' missing intervals · '+v.raw_decisions+' raw / '+v.aligned_decisions+' H1/H4 aligned decision candles',archive);
+        add('p','Coverage: '+new Date(v.first*1000).toISOString()+' to '+new Date(v.last*1000).toISOString(),archive);
+        for(const m of v.missing_months||[])add('p','Unavailable month '+m.month+': '+m.error,archive);
+        for(const [name,costs] of Object.entries(v.studies||{})){
+          for(const [fee,study] of Object.entries(costs)){
+            const group=add('details','',archive);
+            add('summary',name+' · '+fee+' bps cost scenario',group);
+            renderMovement(study,group);
+          }
+        }
+      }
+    }
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
     if(report.swing_structure){
       const details=add('details','');
