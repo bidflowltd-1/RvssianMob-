@@ -610,7 +610,7 @@ function renderMarketReports(reports) {
             add('p',name+' · '+result.trades+' trades · '+pct(result.win_rate)+' wins · '+num(result.net_r)+'R net · '+num(result.max_drawdown_r)+'R drawdown',details);
           }
         }
-        add('p','Resolved independent forecasts: '+v.forecast.scored+' · Brier '+num(v.forecast.brier)+' vs family baseline '+num(v.forecast.baseline_brier),details);
+        add('p','Resolved forecasts (nonoverlapping within each setup/direction/target): '+v.forecast.scored+' · Brier '+num(v.forecast.brier)+' vs family baseline '+num(v.forecast.baseline_brier),details);
         const why=add('details','',details);
         why.open=true;
         add('summary','Candidate qualification counts (across all target variants)',why);
