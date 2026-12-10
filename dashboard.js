@@ -565,6 +565,36 @@ function renderMarketReports(reports) {
         add('p',`${row.setup} ${row.side} · ${row.qualifies?'qualifies for shadow tracking':'skipped'} · estimated win rate ${pct(row.probability)} · ${row.observations} prior group outcomes`,details);
       }
     }
+    if(report.personal){
+      const v2=report.personal.v2_shadow;
+      const details=add('details','');
+      details.open=true;
+      add('summary','Aurum Personal v2 · adaptive shadow learning',details);
+      add('p','Research only · no broker orders. Separate learning for each market.',details);
+      if(!v2){
+        add('p','No v2 report yet. Run Retrain both markets in Learning status.',details);
+      }else if(v2.error){
+        add('p','V2 research unavailable: '+v2.error,details);
+      }else{
+        for(const [key,result] of Object.entries(v2.results||{})){
+          const label=key==='contextual'?'Adaptive selection':'Fixed-priority baseline';
+          add('p',label+' · '+result.trades+' trades · '+pct(result.win_rate)+' wins · '+num(result.net_r)+'R net · '+num(result.max_drawdown_r)+'R drawdown',details);
+        }
+        const f=v2.forecast||{};
+        add('p','Resolved holdout forecasts: '+(f.scored||0)+' · Brier '+num(f.brier)+' vs neutral baseline '+num(f.baseline_brier)+' (lower is better)',details);
+        if(!v2.latest?.length)add('p','Latest closed candle has no aligned entry.',details);
+        for(const row of v2.latest||[]){
+          add('p',row.setup+' · '+(row.side===1?'Buy':'Sell')+' · '+row.regime+' · '+(row.eligible?'Shadow eligible':'Skipped')+' · estimated profitable-close probability '+pct(row.probability)+' · mean '+num(row.mean_r)+'R · effective sample '+num(row.effective_n),details);
+        }
+        if(v2.periods?.length){
+          const periods=add('details','',details);
+          add('summary','Chronological holdout segments',periods);
+          for(const [i,period] of v2.periods.entries()){
+            add('p','Segment '+(i+1)+' · adaptive '+period.contextual.trades+' trades / '+num(period.contextual.net_r)+'R · baseline '+period.baseline.trades+' trades / '+num(period.baseline.net_r)+'R',periods);
+          }
+        }
+      }
+    }
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
     if(report.swing_structure){
       const details=add('details','');
