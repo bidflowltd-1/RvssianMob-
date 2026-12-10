@@ -1,0 +1,24 @@
+name: BTC archive research check
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'btc_archive_research.py'
+      - 'movement_research.py'
+      - 'test_movement_research.py'
+      - '.github/workflows/btc-research-check.yml'
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_movement_research test_regime_quality
+      - run: python -m py_compile analyzer.py btc_archive_research.py movement_research.py server.py
+      - run: node --check dashboard.js
+      - run: python btc_archive_research.py --months 24
