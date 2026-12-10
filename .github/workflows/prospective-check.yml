@@ -1,0 +1,25 @@
+name: Prospective observation check
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'prospective.py'
+      - 'test_prospective.py'
+      - 'server.py'
+      - 'analyzer.py'
+      - 'dashboard.js'
+      - '.github/workflows/prospective-check.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_prospective test_movement_research test_regime_quality test_entry_research test_market_risk test_session_lifecycle
+      - run: python -m py_compile prospective.py analyzer.py server.py
+      - run: node --check dashboard.js
