@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import sqlite3
+import socket
 import hmac
 import json
 import os
@@ -26,7 +27,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.32.2'
+VERSION='0.32.3'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -684,6 +685,16 @@ def run_uno_paper(stop):
         uno_forward.mt5.shutdown()
 
 
+class AurumHTTPServer(ThreadingHTTPServer):
+    """Prevent two Windows dashboard servers from sharing the same port."""
+    def server_bind(self):
+        if os.name == 'nt':
+            self.allow_reuse_address = False
+            self.allow_reuse_port = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
     global live_feed,uno_process
     import multiprocessing
@@ -694,7 +705,7 @@ def main():
     parser.add_argument('--symbol',default='XAUUSDm',choices=SUPPORTED_SYMBOLS,help='Exness market to run.')
     args=parser.parse_args()
     if len(TOKEN)<24:raise SystemExit('Set AURUM_ADMIN_TOKEN to a unique value of at least 24 characters.')
-    with ThreadingHTTPServer((args.host,args.port),Handler) as http:
+    with AurumHTTPServer((args.host,args.port),Handler) as http:
         load_market(args.symbol)
         live_feed=LiveFeed()
         context=multiprocessing.get_context('spawn')
