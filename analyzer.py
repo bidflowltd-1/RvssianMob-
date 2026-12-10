@@ -239,6 +239,7 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
     gold_opportunity = None
     strategies = []
     personal_candidates = defaultdict(list)
+    prospective_candidates = []
     breakouts = [signal(candles[i-LOOKBACK:i], candles[i], SETUPS[0])
                  for i in range(LOOKBACK,len(candles))]
     for name in SETUPS:
@@ -277,6 +278,24 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
             gold_opportunity=dict(plan=setups[-1],candidate=forecasts[-1]['checks']['costs'],
                                   reference=forecasts[-1]['qualified'])
         latest = signals[-1]
+        # Capture only the latest observed decision; never backfill a forward ledger.
+        try:
+            from regime_quality import classify
+            raw=candidates[-1]
+            side=raw.get('direction')
+            candle=candles[-1]
+            state,quality=classify(candles,len(candles)-1)
+            prospective_candidates.append(dict(setup=name,plan=raw if side in (-1,1) else None,
+                aligned=bool(side in (-1,1) and h1[-1]==side and h4[-1]==side),
+                forecast_qualified=bool(side in (-1,1) and h1[-1]==side and h4[-1]==side and forecasts[-1]['qualified']),
+                reason=latest.get('why',raw.get('why','No setup')),
+                close=candle.close,regime=state,data_quality=quality,
+                h1=h1[-1],h4=h4[-1],confidence=latest.get('confidence'),
+                body_fraction=abs(candle.close-candle.open)/max(candle.high-candle.low,1e-12),
+                range_atr=(candle.high-candle.low)/raw['atr'] if raw.get('atr',0)>0 else None))
+        except Exception:
+            # Observation metadata must not affect the existing trading analysis.
+            pass
         strategies.append(dict(name=name, signal=latest,
                                diagnostics=rejection_report(candles,candidates,setups,forecasts,split),
                                outcome_model=outcome_model,
@@ -334,7 +353,7 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
         personal['lifecycle_shadow']={'error':type(error).__name__+': '+str(error)}
     if personal_ledger is not None:
         personal_ledger.update(trades)
-    return dict(gold_opportunity=gold_opportunity,swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
+    return dict(prospective_candidates=prospective_candidates,gold_opportunity=gold_opportunity,swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
                 candles=len(candles), strategies=strategies, model=model, reaction=market_reaction(candles),
                 context={'H4': h4[-1], 'H1': h1[-1]},
                 coverage={name: {'count': len(bars), 'first': bars[0].time if bars else None}
