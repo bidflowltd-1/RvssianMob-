@@ -27,7 +27,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.32.4'
+VERSION='0.32.5'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -161,6 +161,12 @@ def refresh_market_reports(mt5, force=False):
                 hourly = load_candles(symbol, mt5.TIMEFRAME_H1, 43848, info.point)
                 four_hourly = load_candles(symbol, mt5.TIMEFRAME_H4, 11040, info.point)
                 report = analyze(candles, hourly, four_hourly,symbol=symbol)
+                report['broker_history_coverage']={
+                    'terminal_maxbars':getattr(mt5.terminal_info(),'maxbars',None),
+                    'requested_m15':175392,'loaded_m15':len(candles),
+                    'analyzed_m15':report['candles'],
+                    'loaded_m15_first':candles[0].time if candles else None,
+                    'loaded_h1':len(hourly),'loaded_h4':len(four_hourly)}
                 report.update(account=int(report_account.login),server=report_account.server)
                 report['built_at'] = time.time()
                 rebuilt=True
@@ -491,6 +497,15 @@ class Handler(BaseHTTPRequestHandler):
                         strategies.append(dict(setup,entry_floor=MIN_TARGET_PROBABILITY+group.get('penalty',0.)))
                     selection=m15_selection(report,symbol,active,snapshot.get('account'),snapshot.get('feedback'))
                     reports[symbol]=dict(report,strategies=strategies,selection=selection)
+                    if ((account_trades.get('account'),account_trades.get('server'))==
+                            (report.get('account'),report.get('server')) and report.get('account') is not None):
+                        deals=[d for d in account_trades.get('deals',[]) if d['symbol']==symbol]
+                        reports[symbol]['recorded_deal_costs']={
+                            'currency':account_trades.get('currency'),
+                            'deals':len(deals),'history_from':account_trades.get('history_from'),
+                            'commission':sum(d['commission'] for d in deals),
+                            'fee':sum(d['fee'] for d in deals),'swap':sum(d['swap'] for d in deals),
+                            'scope':'Latest up to 500 account execution deals across markets; not a per-trade rate.'}
                     if symbol=='BTCUSDm':
                         archive=DATA/'btc-research'/'report.json'
                         try:
