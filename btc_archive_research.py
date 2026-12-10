@@ -18,6 +18,7 @@ from analyzer import Candle,LOOKBACK,SETUPS,signal,retest_signals,structure_cont
 from movement_research import evaluate
 from entry_research import evaluate as evaluate_entries
 from market_risk import evaluate as evaluate_risk
+from session_lifecycle import evaluate as evaluate_lifecycle
 
 ROOT=Path(__file__).resolve().parent
 FOLDER=ROOT/"private"/"btc-research"
@@ -156,6 +157,7 @@ def main():
                                for fee in (10.,20.)} for name,rows in (("raw",raw),("aligned",aligned),("aligned confirmation",confirmed(bars,aligned)))})
     report['entry_research']={str(fee):evaluate_entries(bars,aligned,start,fee) for fee in (10.,20.)}
     report['risk_research']={str(fee):evaluate_risk(bars,aligned,start,"btc",fee) for fee in (10.,20.)}
+    report['lifecycle_research']={str(fee):evaluate_lifecycle(bars,aligned,"btc",fee) for fee in (10.,20.)}
     path=FOLDER/"report.json"
     tmp=path.with_suffix(".tmp")
     tmp.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
@@ -171,6 +173,10 @@ def main():
         print("RISK_RESEARCH",fee,json.dumps(dict(selected=study["selected_policy"],counts=study["counts"],
             policies={p:dict(holdout=r["holdout"],reasons=r["reasons"]) for p,r in study["policies"].items()},
             forward=study["forward"])),flush=True)
+
+    for fee,study in report["lifecycle_research"].items():
+        print("LIFECYCLE_RESEARCH",fee,json.dumps(dict(counts=study["counts"],policies=study["policies"],
+            adaptive=study["adaptive"],matched_baseline=study["matched_baseline"],folds=study["folds"])),flush=True)
 
 if __name__=="__main__":
     main()
