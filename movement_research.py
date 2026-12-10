@@ -70,6 +70,7 @@ def evaluate(candles,candidates,start,*,fee_bps=0.,extra_r=.02):
     excursion=[]
     times=defaultdict(list)
     counts=defaultdict(int)
+    selected_policies=defaultdict(int)
     pending=None
     busy=-1
     for i in sorted(candidates):
@@ -80,11 +81,10 @@ def evaluate(candles,candidates,start,*,fee_bps=0.,extra_r=.02):
             pending=None
         if i<=busy:
             continue
-        for name,setup,*_ in candidates[i]:
-            outcome=path(candles,i,setup)
-            if outcome is not None:
-                break
-        else:
+        # Pick setup by fixed priority before observing the next open.
+        name,setup,*_=candidates[i][0]
+        outcome=path(candles,i,setup)
+        if outcome is None:
             counts["no valid fill or contiguous 48-bar window"]+=1
             continue
         rows,notional_r=outcome
@@ -115,6 +115,7 @@ def evaluate(candles,candidates,start,*,fee_bps=0.,extra_r=.02):
         if selected is not None:
             value=results[selected][0]
             chosen.append(value)
+            selected_policies[str(selected)]+=1
             matched.append(base)
             periods[min(3,4*(i-start)//max(1,len(candles)-start))].append(value)
     return dict(method="next open; stop first; complete 48-bar windows; exploratory past-only selection",
@@ -122,6 +123,6 @@ def evaluate(candles,candidates,start,*,fee_bps=0.,extra_r=.02):
                 excursion=dict(samples=len(excursion),median_mfe_r=median(x[0] for x in excursion) if excursion else None,
                                median_mae_r=median(x[1] for x in excursion) if excursion else None),
                 baseline=stats(baseline),adaptive=stats(chosen),matched_baseline=stats(matched),
-                segments=[stats(v) for v in periods],
+                selected_policies=dict(selected_policies),segments=[stats(v) for v in periods],
                 policies=[dict(target_r=p[0],minutes=p[1]*15,mode=p[2],
                                median_target_minutes=median(times[p]) if times[p] else None,**stats(fixed[p])) for p in POLICIES])
