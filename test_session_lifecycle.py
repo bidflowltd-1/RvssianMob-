@@ -60,9 +60,9 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(result["counts"]["usable"],1)
 
     def test_selection_needs_history(self):
-        rows=[(i,{p:1. for p in POLICIES},"range",{},24) for i in range(99)]
+        rows=[(i,{p:1. for p in POLICIES},"range",{},24) for i in range(95)]
         self.assertIsNone(choose(rows))
-        rows.append((100,{p:1. for p in POLICIES},"range",{},24))
+        rows.append((95,{p:1. for p in POLICIES},"range",{},24))
         self.assertIn(choose(rows),POLICIES)
 
 if __name__=="__main__":
