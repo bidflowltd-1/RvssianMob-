@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS observations(
  exit REAL, resolved REAL, r REAL, max_fav REAL DEFAULT 0, max_adv REAL DEFAULT 0,
  filtered INTEGER DEFAULT 0,
  PRIMARY KEY(account,server,symbol,bar,setup));
+CREATE INDEX IF NOT EXISTS observations_status ON observations(status);
 CREATE TABLE IF NOT EXISTS fills(
  account INTEGER, server TEXT, symbol TEXT, deal INTEGER, observed REAL,
  requested REAL, filled REAL, adverse_bps REAL,
@@ -159,8 +160,15 @@ def summary(db,account,server,symbol,now):
     counts=Counter(r["status"] for r in rows)
     reasons=Counter(r["reason"] for r in rows if r["status"] in ("rejected","censored"))
     groups=defaultdict(list)
+    qualification=Counter()
+    blocked=Counter()
     for r in rows:
         data=json.loads(r["payload"])
+        qualification["raw directional"]+=int(r["side"] in (-1,1))
+        qualification["H1/H4 aligned"]+=int(bool(data.get("aligned")))
+        qualification["historical forecast qualified"]+=int(bool(data.get("forecast_qualified")))
+        qualification["cost and risk filtered quote entries"]+=int(bool(r["filtered"]))
+        if not data.get("forecast_qualified"):blocked[data.get("reason","not qualified")]+=1
         if r["status"]=="resolved":
             groups["all raw quote entries"].append(r["r"])
             if data.get("aligned"):groups["H1/H4 aligned"].append(r["r"])
@@ -169,7 +177,7 @@ def summary(db,account,server,symbol,now):
     fills=db.execute("SELECT adverse_bps FROM fills WHERE account=? AND server=? AND symbol=?",key).fetchall()
     slip=[r[0] for r in fills]
     return dict(version=VERSION,updated_at=now,first_observed=rows[0]["observed"] if rows else None,
-                counts=dict(counts),reasons=dict(reasons),observed_candles=len({r["bar"] for r in rows}),
+                counts=dict(counts),reasons=dict(reasons),qualification=dict(qualification),blocked_reasons=dict(blocked),observed_candles=len({r["bar"] for r in rows}),
                 last_observed=rows[-1]["observed"] if rows else None,
                 spreads=dict(samples=len(spreads),median_bps=median(spreads) if spreads else None,
                              p90_bps=spreads[int(.9*(len(spreads)-1))] if spreads else None,
@@ -188,6 +196,7 @@ class Observer:
         self.reports={}
         self.error=None
         self.dropped=0
+        self.missed=0
         self.thread=threading.Thread(target=self.run,daemon=True)
     def start(self):self.thread.start()
     def submit(self,kind,data):
@@ -197,7 +206,7 @@ class Observer:
             return False
     def read(self,account,server,symbol):
         with self.lock:
-            return dict(self.reports.get((account,server,symbol),{}),error=self.error,dropped_messages=self.dropped)
+            return dict(self.reports.get((account,server,symbol),{}),error=self.error,dropped_messages=self.dropped,missed_decisions=self.missed)
     def close(self):
         self.stop.set();self.thread.join(timeout=3)
     def run(self):
@@ -217,7 +226,8 @@ class Observer:
                         for _ in range(128):
                             try:kind,data=self.queue.get_nowait()
                             except queue.Empty:break
-                            if kind=="decision":observe(db,data,report,now)
+                            if kind=="decision":
+                                if not observe(db,data,report,now):self.missed+=1
                             elif kind=="fill":record_fill(db,data,now)
                         if now-last_summary>=15:
                             db.execute("DELETE FROM quotes WHERE minute<?",(int((now-30*86400)//60),))
