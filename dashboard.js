@@ -665,6 +665,12 @@ function renderMarketReports(reports) {
           const h=r.holdout;
           add('p',p+' · '+h.trades+'/'+h.opportunities+' filled · '+num(h.net_r)+'R net · '+num(h.mean_per_opportunity)+'R/opportunity · '+num(h.mean_r)+'R/trade · '+num(h.max_drawdown_r)+'R drawdown',group);
         }
+        const q=add('details','',group);
+        add('summary','Why training and validation did not qualify',q);
+        for(const [p,d] of Object.entries(v.qualification||{})){
+          const r=v.policies[p];
+          add('p',p+' · train '+r.train.trades+' fills / '+num(r.train.mean_per_opportunity)+'R per opportunity · lower '+num(d.training_lower_r)+'R · validation '+r.validation.trades+' fills / '+num(r.validation.mean_per_opportunity)+'R · '+(d.reasons.join(' / ')||'qualified'),q);
+        }
         const context=add('details','',group);
         add('summary','Baseline by setup, direction and UTC session',context);
         for(const c of v.contexts||[])add('p',c.setup+' · '+(c.side>0?'long':'short')+' · '+c.session+' · '+c.trades+' trades · '+num(c.mean_r)+'R mean',context);
@@ -684,6 +690,34 @@ function renderMarketReports(reports) {
       add('p','Historical candle spreads are proxies, not executable quotes. Extra fee scenarios are assumptions, not the recorded account commission rate.',entries);
       renderEntryStudies(report.personal.entry_shadow,entries);
     }
+    function renderRisk(studies,parent){
+      if(!studies||studies.error){add('p',studies?.error||'Retrain to generate market-risk research.',parent);return;}
+      add('p','Research only: equal initial price risk (1R), original or wider stop; actual-fill targets; same scheduled 12h windows. No-fill is zero per opportunity. Not live position sizing.',parent);
+      for(const [fee,v] of Object.entries(studies)){
+        const g=add('details','',parent);
+        add('summary',fee+' bps additional round-trip · '+v.market,g);
+        add('p','Selected by training and validation: '+(v.selected_policy||'None qualified')+' · cap '+v.profile.cap+'R · minimum '+v.profile.min_atr+' ATR',g);
+        const f=v.forward;
+        add('p','Frozen forward replay from '+new Date(f.from_utc*1000).toISOString()+' · '+f.candidate+' · '+f.specification,g);
+        for(const [p,h] of Object.entries(f.results))add('p',p+' · '+h.trades+'/'+h.opportunities+' fills · '+num(h.net_r)+'R net · '+num(h.mean_per_opportunity)+'R/opportunity',g);
+        const q=add('details','',g);
+        add('summary','All historical policies and qualification reasons',q);
+        for(const [p,r] of Object.entries(v.policies)){
+          const h=r.holdout;
+          add('p',p+' · '+h.trades+'/'+h.opportunities+' fills · '+num(h.net_r)+'R net · '+num(h.mean_per_opportunity)+'R/opportunity · '+num(h.max_drawdown_r)+'R drawdown',q);
+          add('p','Train '+r.train.trades+' fills · lower '+num(r.training_lower_r)+'R · validation '+r.validation.trades+' fills / '+num(r.validation.mean_per_opportunity)+'R/opportunity · '+(r.reasons.join(' / ')||'qualified'),q);
+        }
+        const sessions=add('details','',g);
+        add('summary','Historical results by fixed UTC session, setup and direction',sessions);
+        for(const d of v.sessions||[])add('p',d.policy+' · '+d.setup+' · '+(d.direction>0?'long':'short')+' · '+d.session+' · '+d.trades+'/'+d.opportunities+' fills · '+num(d.net_r)+'R net',sessions);
+        for(const [reason,n] of Object.entries(v.counts||{}))add('p',reason+': '+n,g);
+      }
+    }
+    if(report.personal){
+      const risk=add('details','');
+      add('summary','Aurum Personal · market-specific stop and exit research (Exness)',risk);
+      renderRisk(report.personal.risk_shadow,risk);
+    }
     if(report.external_btc_research){
       const archive=add('details','');
       archive.open=true;
@@ -699,6 +733,9 @@ function renderMarketReports(reports) {
         add('summary','Cost-aware entry research · five-year archive',entry);
         add('p','BTCUSDT spot price proxy; short simulations are hypothetical, not spot short-sale executions.',entry);
         renderEntryStudies(v.entry_research,entry);
+        const risk=add('details','',archive);
+        add('summary','Market-specific BTC stop and exit research · archive',risk);
+        renderRisk(v.risk_research,risk);
         for(const [name,costs] of Object.entries(v.studies||{})){
           for(const [fee,study] of Object.entries(costs)){
             const group=add('details','',archive);
