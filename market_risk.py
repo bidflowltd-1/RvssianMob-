@@ -7,7 +7,6 @@ from collections import Counter, defaultdict
 from math import sqrt
 from datetime import datetime, timezone
 from movement_research import stats
-from entry_research import features, simulate
 
 WINDOW=48
 FORWARD_FROM=int(datetime(2026,12,11,tzinfo=timezone.utc).timestamp())
@@ -117,6 +116,9 @@ def qualification(train,valid):
 
 def evaluate(bars,candidates,start,market,fee):
     profile=PROFILES[market]
+    # The exploratory historical split excludes future replay candles.
+    historical_end=next((i for i,b in enumerate(bars) if b.time>=FORWARD_FROM),len(bars))
+    start=min(start,historical_end*3//4)
     boundary=int(start*.8)
     rows={p:[[],[],[]] for p in POLICIES}
     reject=defaultdict(Counter)
@@ -175,7 +177,7 @@ def evaluate(bars,candidates,start,market,fee):
                 rejections={p:dict(v) for p,v in reject.items()},
                 sessions=[dict(policy=k[0],setup=k[1],direction=k[2],session=k[3],**summarize(v))
                           for k,v in sorted(sessions.items())],
-                forward=dict(from_utc=FORWARD_FROM,specification="market-risk-v1 fixed candidate, not qualified",
+                forward=dict(from_utc=FORWARD_FROM,specification="market-risk-v1 fixed candidate, historical replay of subsequently closed bars, not a live ledger or qualified policy",
                              candidate=label(profile["forward"]),baseline=label(BASE),
                              results={label(p):summarize(v) for p,v in forward.items()},
                              exclusions=dict(forward_reject),
