@@ -143,22 +143,30 @@ def evaluate(bars,candidates,start,fee_bps=0.):
         return out
     results={p:dict(zip(("train","validation","holdout"),map(summary,rows))) for p,rows in cohorts.items()}
     ranked=[]
+    diagnostics={}
     for p in POLICIES:
         train=results[p]["train"]
         valid=results[p]["validation"]
-        if train["trades"]>=MIN_TRAIN and valid["trades"]>=MIN_VALID and valid["mean_per_opportunity"]>0:
-            rows=[v or 0. for v in cohorts[p][0]]
-            n=len(rows)
+        rows=[v or 0. for v in cohorts[p][0]]
+        n=len(rows)
+        lower=None
+        if n>1:
             mean=sum(rows)/n
             var=sum((v-mean)**2 for v in rows)/(n-1)
             lower=mean-2.58*sqrt(max(.01,var)/n)
-            if lower>0:
-                ranked.append((lower,p))
+        reasons=[]
+        if train["trades"]<MIN_TRAIN:reasons.append("fewer than 40 training fills")
+        if valid["trades"]<MIN_VALID:reasons.append("fewer than 20 validation fills")
+        if valid["mean_per_opportunity"] is None or valid["mean_per_opportunity"]<=0:
+            reasons.append("nonpositive validation expectancy")
+        if lower is None or lower<=0:reasons.append("nonpositive training lower bound")
+        diagnostics[p]=dict(training_lower_r=lower,reasons=reasons)
+        if not reasons:ranked.append((lower,p))
     selected=max(ranked)[1] if ranked else None
     matched=[] if selected is None else [b for a,b in zip(cohorts[selected][2],cohorts["baseline"][2]) if a is not None]
     return dict(version="cost-aware-v1",fee_bps=fee_bps,counts=dict(counts),
                 selected_policy=selected,selection_rule="training positive heuristic bound and validation positive; frozen holdout",
-                policies=results,matched_baseline=summary(matched),rejections={p:dict(r) for p,r in rejects.items()},
+                qualification=diagnostics,policies=results,matched_baseline=summary(matched),rejections={p:dict(r) for p,r in rejects.items()},
                 median_decision_spread_bps=median(spreads) if spreads else None,
                 median_baseline_estimated_cost_r=median(fees) if fees else None,
                 contexts=[dict(setup=k[0],side=k[1],session=k[2],**stats(v)) for k,v in sorted(groups.items())])
