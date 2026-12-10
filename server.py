@@ -27,7 +27,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.32.7'
+VERSION='0.32.8'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -49,6 +49,8 @@ def paired_controls(account):
         return member_lease
     return {}
 live_feed=None
+prospective_observer=None
+prospective_sent={}
 uno_process=None
 market_reports={}
 account_trades={'error':'Waiting for MT5 account trades.'}
@@ -112,6 +114,9 @@ def log(kind,detail):
     record={'time':int(time.time()),'kind':kind,'detail':detail}
     with LOG_FILE.open('a',encoding='utf8') as f:f.write(json.dumps(record,default=str)+'\n')
     snapshot['last_action']=record
+    if kind=='order' and prospective_observer is not None:
+        try:prospective_observer.submit('fill',dict(detail))
+        except Exception:pass
 
 def run_update(pull=False):
     global restart_required
@@ -174,6 +179,16 @@ def refresh_market_reports(mt5, force=False):
             if not after or (after.login,after.server)!=(report_account.login,report_account.server):
                 raise RuntimeError('MT5 account changed during candle analysis.')
             report['timing']=read_candle_clock(mt5,symbol,report['last'])
+            # Nonblocking handoff to an independent read-only observer.
+            try:
+                key=(int(after.login),after.server,report['last'])
+                if (prospective_observer is not None and report['timing']['ready']
+                        and 0<=time.time()-(report['last']+900)<=120
+                        and prospective_sent.get(symbol)!=key and report.get('prospective_candidates')):
+                    if prospective_observer.submit('decision',dict(account=key[0],server=key[1],bar=key[2],
+                            symbol=symbol,setups=report['prospective_candidates'])):
+                        prospective_sent[symbol]=key
+            except Exception:pass
             if rebuilt and symbol=='XAUUSDm' and getattr(after,'trade_mode',None)==getattr(mt5,'ACCOUNT_TRADE_MODE_DEMO',0):
                 try:
                     report['gold_trial']=observe(DATA/'gold-forward.sqlite',int(after.login),after.server,candles,
@@ -497,6 +512,9 @@ class Handler(BaseHTTPRequestHandler):
                         strategies.append(dict(setup,entry_floor=MIN_TARGET_PROBABILITY+group.get('penalty',0.)))
                     selection=m15_selection(report,symbol,active,snapshot.get('account'),snapshot.get('feedback'))
                     reports[symbol]=dict(report,strategies=strategies,selection=selection)
+                    if prospective_observer is not None:
+                        try:reports[symbol]['prospective']=prospective_observer.read(report.get('account'),report.get('server'),symbol)
+                        except Exception:pass
                     if ((account_trades.get('account'),account_trades.get('server'))==
                             (report.get('account'),report.get('server')) and report.get('account') is not None):
                         deals=[d for d in account_trades.get('deals',[]) if d['symbol']==symbol]
@@ -717,7 +735,7 @@ class AurumHTTPServer(ThreadingHTTPServer):
 
 
 def main():
-    global live_feed,uno_process
+    global live_feed,uno_process,prospective_observer
     import multiprocessing
     multiprocessing.freeze_support()
     parser=argparse.ArgumentParser()
@@ -734,6 +752,12 @@ def main():
         uno_process=context.Process(target=run_uno_paper,args=(uno_stop,),daemon=True)
         live_feed.start()
         try:
+            from prospective import Observer
+            prospective_observer=Observer(DATA/'prospective-v1.sqlite',live_feed)
+            prospective_observer.start()
+        except Exception:
+            prospective_observer=None
+        try:
             uno_process.start()
             threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
             print(f'Aurum {VERSION} dashboard for {args.symbol} listening on http://{args.host}:{args.port}')
@@ -745,5 +769,6 @@ def main():
                 if uno_process.is_alive():
                     uno_process.terminate()
                     uno_process.join(timeout=2)
+            if prospective_observer is not None:prospective_observer.close()
             live_feed.close()
 if __name__=='__main__':main()
