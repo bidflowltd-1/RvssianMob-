@@ -294,6 +294,8 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
     start = split if personal_test_time is None else next(
         i for i, bar in enumerate(candles) if bar.time+M15 >= personal_test_time)
     personal, trades = evaluate_personal(candles, personal_candidates, start)
+    from personal_v2 import evaluate as evaluate_personal_v2
+    personal['v2_shadow'] = evaluate_personal_v2(candles, personal_candidates, start)
     if personal_ledger is not None:
         personal_ledger.update(trades)
     return dict(gold_opportunity=gold_opportunity,swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
