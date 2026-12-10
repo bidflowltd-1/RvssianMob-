@@ -111,6 +111,8 @@ Position size uses the broker's order profit calculation from entry to the two-A
 
 ## Aurum Personal
 
+**Aurum Personal v2** is a separate research-only panel in Signals for each market. Pull the updated source, restart Aurum, and use **Learning status → Retrain both markets** to rebuild reports with the v2 contextual model. The panel compares adaptive selection with a fixed-priority baseline, reports held-out forecast error and chronological replay segments, and does not authorize orders. Existing v1 and execution logic are unchanged. For an installed desktop build, obtain an updated installer containing these changes; pulling a source checkout does not replace the installed application.
+
 In **Signals**, expand **Aurum Personal · shadow strategy** under gold or Bitcoin. The panel shows the latest closed-candle assessment and the recent chronological replay. **Retrain both markets** rebuilds each market's profile from its broker history. The profile is saved with the market's analyzer report. This strategy runs in observation mode.
 
 Personal v1 uses Aurum's H1/H4 alignment and M15 breakouts, sweeps and retests. It retains the entry zone and stop, and places the target one stop distance from the signal close. It estimates the chance of a profitable close and the mean return after costs for each setup family, direction and eight-hour UTC block. Twenty-four prior observations worth of weight come from other groups in the same setup family, with a neutral prior for an empty history. Eligibility requires 60 resolved family observations, 12 in the group, an estimated win rate of at least 55% and positive estimated net R. Outcomes enter training only after their exit candle closes.
