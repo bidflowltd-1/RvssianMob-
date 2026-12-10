@@ -595,6 +595,38 @@ function renderMarketReports(reports) {
         }
       }
     }
+    if(report.personal){
+      const v=report.personal.v21_shadow;
+      const details=add('details','');
+      details.open=true;
+      add('summary','Aurum Personal v2.1 · hierarchical shadow research',details);
+      add('p','Research only. Matched close-anchored target multiples; actual fill reward/risk may differ.',details);
+      if(!v)add('p','No v2.1 report yet. Restart updated Aurum and retrain both markets.',details);
+      else if(v.error)add('p','V2.1 research unavailable: '+v.error,details);
+      else{
+        for(const [target,policies] of Object.entries(v.results||{})){
+          add('h4',target+'R target comparison',details);
+          for(const [name,result] of Object.entries(policies)){
+            add('p',name+' · '+result.trades+' trades · '+pct(result.win_rate)+' wins · '+num(result.net_r)+'R net · '+num(result.max_drawdown_r)+'R drawdown',details);
+          }
+        }
+        add('p','Resolved forecasts (nonoverlapping within each setup/direction/target): '+v.forecast.scored+' · Brier '+num(v.forecast.brier)+' vs family baseline '+num(v.forecast.baseline_brier),details);
+        const why=add('details','',details);
+        why.open=true;
+        add('summary','Candidate qualification counts (across all target variants)',why);
+        for(const [reason,count] of Object.entries(v.rejections||{}))add('p',reason+': '+count,why);
+        for(const [level,count] of Object.entries(v.eligible_levels||{}))add('p','Eligible using '+level+' evidence: '+count,why);
+        if(!v.latest?.length)add('p','Latest candle: no aligned setup.',details);
+        for(const row of v.latest||[])add('p',row.setup+' · '+row.target+'R · '+row.regime+' · '+row.level+' · '+row.reason+' · '+row.n+' observations · '+num(row.mean_r)+'R mean',details);
+        const segments=add('details','',details);
+        add('summary','Chronological holdout segments',segments);
+        for(const [i,segment] of (v.periods||[]).entries()){
+          for(const [target,policies] of Object.entries(segment)){
+            add('p','Segment '+(i+1)+' · '+target+'R · '+Object.entries(policies).map(([p,r])=>p+' '+r.trades+' trades / '+num(r.net_r)+'R').join(' · '),segments);
+          }
+        }
+      }
+    }
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
     if(report.swing_structure){
       const details=add('details','');
