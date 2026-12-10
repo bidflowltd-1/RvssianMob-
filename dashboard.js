@@ -741,6 +741,30 @@ function renderMarketReports(reports) {
         add('p',v.notes,g);
       }
     }
+    if(report.prospective){
+      const p=report.prospective;
+      const obs=add('details','');
+      obs.open=true;
+      add('summary','Aurum Personal · forward observation and execution intelligence',obs);
+      if(p.error)add('p','Observation error: '+p.error,obs);
+      else if(!p.version)add('p','Waiting for first local observation summary.',obs);
+      else{
+        const c=p.counts||{},q=p.qualification||{},s=p.spreads||{},e=p.execution||{};
+        add('p','Observed '+p.observed_candles+' fresh M15 candles · '+(c.open||0)+' open paper setups · '+(c.resolved||0)+' resolved · '+(c.rejected||0)+' no fills · '+(c.censored||0)+' censored',obs);
+        add('p','Raw '+(q['raw directional']||0)+' · H1/H4 aligned '+(q['H1/H4 aligned']||0)+' · historical forecast qualified '+(q['historical forecast qualified']||0)+' · cost/risk filtered '+(q['cost and risk filtered quote entries']||0),obs);
+        add('p','Live spread last 7 days: '+s.samples+' sampled minutes · median '+num(s.median_bps)+' bps · P90 '+num(s.p90_bps)+' bps',obs);
+        add('p','Recorded new broker entry fills '+e.fills+' · median adverse requested-versus-filled difference '+num(e.median_adverse_bps)+' bps',obs);
+        for(const [k,v] of Object.entries(p.paper||{}))add('p',k+' · '+v.resolved+' resolved · '+num(v.mean_r)+'R mean · '+v.wins+' positive',obs);
+        const details=add('details','',obs);
+        add('summary','Spread by UTC session and rejection details',details);
+        for(const v of s.sessions||[])add('p',v.session+' · '+v.samples+' samples · '+num(v.median_bps)+' bps median',details);
+        for(const [reason,n] of Object.entries(p.blocked_reasons||{}))add('p',reason+': '+n,details);
+        for(const [reason,n] of Object.entries(p.reasons||{}))add('p',reason+': '+n,details);
+        add('p',p.note,obs);
+        add('p','Observer updated '+stamp(p.updated_at)+' · no historical backfill or live order authority.',obs);
+      }
+      add('p','Observer-wide queue drops '+(p.dropped_messages||0)+' · fresh-decision handoffs missed '+(p.missed_decisions||0),obs);
+    }
     if(report.personal){
       const life=add('details','');
       life.open=true;
