@@ -5,6 +5,7 @@ from math import sqrt
 from outcome_model import trade_outcome, MAX_HOLD
 from personal_strategy import summary
 from personal_v2 import Memory, regime, PERIOD
+from regime_quality import classify
 
 TARGETS = (1., 1.5, 2.)
 
@@ -72,6 +73,8 @@ def evaluate(candles, candidates, start):
     busy = dict.fromkeys(ledger,-1)
     rejection = Counter()
     usage = Counter()
+    quality = Counter()
+    old_unknown = new_unknown = recovered = 0
     forecasts = []
     latest = []
     for i, bar in enumerate(candles):
@@ -84,7 +87,14 @@ def evaluate(candles, candidates, start):
         rows = candidates.get(i,())
         if not rows:
             continue
-        state = regime(candles,i)
+        old_state = regime(candles,i)
+        state, quality_reason = classify(candles,i)
+        if start <= i and i+MAX_HOLD < len(candles):
+            # Count decision candles once, rather than tripling counts for targets.
+            quality[quality_reason] += 1
+            old_unknown += int(old_state == 'unknown')
+            new_unknown += int(state == 'unknown')
+            recovered += int(old_state == 'unknown' and state != 'unknown')
         block = (now//3600%24)//8
         for target in TARGETS:
             options = []
@@ -104,7 +114,7 @@ def evaluate(candles, candidates, start):
                 plan = dict(setup,target=bar.close+side*target*risk)
                 options.append((keys,plan,verdict,strict,strict_ok))
                 if i == len(candles)-1:
-                    latest.append(dict(setup=name,side=side,regime=state,target=target,**verdict))
+                    latest.append(dict(setup=name,side=side,regime=state,quality=quality_reason,target=target,**verdict))
                 if start <= i and i+MAX_HOLD < len(candles):
                     rejection[verdict["reason"]] += 1
                     if verdict["reason"] == "eligible":
@@ -140,7 +150,9 @@ def evaluate(candles, candidates, start):
     def results(lo,hi):
         return {str(t):{p:summary([r for i,r in ledger[t,p] if lo<=i<hi])
                         for p in policies} for t in TARGETS}
-    return dict(version="Aurum Personal v2.1",results=results(start,len(candles)),
+    return dict(version="Aurum Personal v2.1 gap-aware",regime_quality=dict(
+                    counts=dict(quality), old_unknown=old_unknown, new_unknown=new_unknown,
+                    recovered=recovered),results=results(start,len(candles)),
                 latest=latest,rejections=dict(rejection),eligible_levels=dict(usage),
                 forecast=dict(scored=n,brier=sum((p-y)**2 for p,b,y in forecasts)/n if n else None,
                               baseline_brier=sum((b-y)**2 for p,b,y in forecasts)/n if n else None),

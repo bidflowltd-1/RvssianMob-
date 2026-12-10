@@ -611,6 +611,13 @@ function renderMarketReports(reports) {
           }
         }
         add('p','Resolved forecasts (nonoverlapping within each setup/direction/target): '+v.forecast.scored+' · Brier '+num(v.forecast.brier)+' vs family baseline '+num(v.forecast.baseline_brier),details);
+        if(v.regime_quality){
+          const q=v.regime_quality;
+          add('h4','Market data quality · gap-aware regime',details);
+          add('p','Unknown regimes: '+q.old_unknown+' before / '+q.new_unknown+' after · '+q.recovered+' recovered decision candles',details);
+          for(const [reason,count] of Object.entries(q.counts||{}))add('p',reason+': '+count,details);
+          add('p','Recurring short breaks are inferred from historical timestamps; unverified gaps and reopening warm-up remain blocked.',details);
+        }else add('p','Gap-aware report not loaded. Restart the updated server and retrain.',details);
         const why=add('details','',details);
         why.open=true;
         add('summary','Candidate qualification counts (across all target variants)',why);
