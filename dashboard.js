@@ -755,6 +755,16 @@ function renderMarketReports(reports) {
         add('p','Live spread last 7 days: '+s.samples+' sampled minutes · median '+num(s.median_bps)+' bps · P90 '+num(s.p90_bps)+' bps',obs);
         add('p','Recorded new broker entry fills '+e.fills+' · median adverse requested-versus-filled difference '+num(e.median_adverse_bps)+' bps',obs);
         for(const [k,v] of Object.entries(p.paper||{}))add('p',k+' · '+v.resolved+' resolved · '+num(v.mean_r)+'R mean · '+v.wins+' positive',obs);
+        const h=p.coverage;
+        if(h){
+          add('p','Observation health (new diagnostics): '+(h.minutes.fresh||0)+'/'+h.monitored_minutes+' monitored minutes with a fresh quote · '+(h.unmonitored_minutes??'—')+' unmonitored minutes between records',obs);
+          add('p','Median fresh decision delay '+num(h.median_decision_delay_seconds)+' seconds after candle close',obs);
+          const health=add('details','',obs);
+          add('summary','Observer coverage and missed-candle diagnostics',health);
+          for(const [reason,n] of Object.entries(h.minutes||{}))add('p',reason+': '+n+' minutes',health);
+          for(const [reason,n] of Object.entries(h.decisions||{}))add('p',reason+': '+n+' candle handoffs',health);
+          add('p','Fresh minutes have at least one fresh sample, not continuous tick coverage. Diagnostics begin after this update; unsent candles are not counted as observed.',health);
+        }
         const details=add('details','',obs);
         add('summary','Spread by UTC session and rejection details',details);
         for(const v of s.sessions||[])add('p',v.session+' · '+v.samples+' samples · '+num(v.median_bps)+' bps median',details);
