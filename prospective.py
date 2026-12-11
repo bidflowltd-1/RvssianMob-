@@ -12,7 +12,7 @@ from statistics import median
 from collections import Counter, defaultdict
 from market_risk import PROFILES
 
-VERSION="prospective-v1"
+VERSION="prospective-v1.1"
 MAX_SIGNAL_AGE=120
 MAX_QUOTE_AGE=10
 MAX_GAP=30
@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS observations(
  filtered INTEGER DEFAULT 0,
  PRIMARY KEY(account,server,symbol,bar,setup));
 CREATE INDEX IF NOT EXISTS observations_status ON observations(status);
+CREATE TABLE IF NOT EXISTS coverage_minutes(
+ account INTEGER, server TEXT, symbol TEXT, minute INTEGER, status TEXT,
+ PRIMARY KEY(account,server,symbol,minute));
+CREATE TABLE IF NOT EXISTS decision_coverage(
+ account INTEGER, server TEXT, symbol TEXT, bar INTEGER, status TEXT, delay REAL,
+ PRIMARY KEY(account,server,symbol,bar));
 CREATE TABLE IF NOT EXISTS fills(
  account INTEGER, server TEXT, symbol TEXT, deal INTEGER, observed REAL,
  requested REAL, filled REAL, adverse_bps REAL,
@@ -46,6 +52,55 @@ def valid_quote(report,symbol,now):
             return bid,ask,t
     except (KeyError,TypeError,ValueError):pass
     return None
+
+def quote_status(report,symbol,now):
+    if report.get("error"):return "reader error"
+    if report.get("stale"):return "reader stale"
+    if not report.get("account") or not report.get("server"):return "account unavailable"
+    q=report.get("quotes",{}).get(symbol,{})
+    if valid_quote(report,symbol,now):return "fresh"
+    if q.get("error"):return "symbol quote unavailable"
+    try:
+        t=float(q["time_msc"])/1000
+        if t>now+2:return "future quote timestamp"
+        if now-t>MAX_QUOTE_AGE:return "old quote timestamp"
+    except (KeyError,TypeError,ValueError):pass
+    return "invalid quote"
+
+def mark_minute(db,account,server,symbol,now,status):
+    # Fresh means at least one fresh sample in the minute, not continuous coverage.
+    db.execute("""INSERT INTO coverage_minutes VALUES(?,?,?,?,?)
+       ON CONFLICT(account,server,symbol,minute) DO UPDATE SET status=excluded.status
+       WHERE coverage_minutes.status!='fresh'""",(account,server,symbol,int(now//60),status))
+
+def mark_decision(db,message,status,now):
+    db.execute("""INSERT INTO decision_coverage VALUES(?,?,?,?,?,?)
+       ON CONFLICT(account,server,symbol,bar) DO UPDATE SET status=excluded.status,delay=excluded.delay
+       WHERE decision_coverage.status!='observed'""",
+       (message["account"],message["server"],message["symbol"],message["bar"],status,now-message["bar"]-900))
+
+def process_pending(db,pending,report,now):
+    """Retry temporary quote failures only within the original fresh-decision window."""
+    completed=0
+    missed=0
+    for key,message in list(pending.items()):
+        age=now-message["bar"]-900
+        if age>MAX_SIGNAL_AGE or age<0:
+            mark_decision(db,message,"expired before fresh quote",now)
+            pending.pop(key)
+            missed+=1
+        elif (report.get("account") and report.get("server") and
+              (message["account"],message["server"])!=(report["account"],report["server"])):
+            mark_decision(db,message,"account changed before observation",now)
+            pending.pop(key)
+            missed+=1
+        elif observe(db,message,report,now):
+            original=db.execute("SELECT MIN(observed) FROM observations WHERE account=? AND server=? AND symbol=? AND bar=?",
+                                tuple(message[k] for k in ("account","server","symbol","bar"))).fetchone()[0]
+            mark_decision(db,message,"observed",original if original is not None else now)
+            pending.pop(key)
+            completed+=1
+    return completed,missed
 
 def open_db(path):
     db=sqlite3.connect(path,timeout=2)
@@ -109,7 +164,10 @@ def settle(db,report,now):
             db.execute("""UPDATE observations SET status='censored',reason=?,resolved=?
                          WHERE account=? AND server=? AND symbol=? AND bar=? AND setup=?""",(reason,now,*key))
         if now-row["last_tick"]>MAX_GAP:
-            censor("quote observation gap; outcome unknown")
+            reason=("account changed" if report.get("account") and report.get("server") and
+                    (row["account"],row["server"])!=(report["account"],report["server"])
+                    else quote_status(report,row["symbol"],now))
+            censor("quote observation gap; outcome unknown: "+("fresh quote after interruption" if reason=="fresh" else reason))
             continue
         if q is None:continue
         bid,ask,t=q
@@ -176,8 +234,16 @@ def summary(db,account,server,symbol,now):
             if r["filtered"]:groups["cost and risk filtered"].append(r["r"])
     fills=db.execute("SELECT adverse_bps FROM fills WHERE account=? AND server=? AND symbol=?",key).fetchall()
     slip=[r[0] for r in fills]
+    minutes=db.execute("SELECT minute,status FROM coverage_minutes WHERE account=? AND server=? AND symbol=? AND minute>=? ORDER BY minute",(*key,int((now-7*86400)//60))).fetchall()
+    coverage=Counter(r["status"] for r in minutes)
+    decisions=db.execute("SELECT status,delay FROM decision_coverage WHERE account=? AND server=? AND symbol=?",key).fetchall()
+    delays=[r["delay"] for r in decisions if r["status"]=="observed"]
+    decision_counts=Counter(r["status"] for r in decisions)
+    return_coverage=dict(minutes=dict(coverage),monitored_minutes=len(minutes),
+                         unmonitored_minutes=minutes[-1]["minute"]-minutes[0]["minute"]+1-len(minutes) if minutes else None,
+                         decisions=dict(decision_counts),median_decision_delay_seconds=median(delays) if delays else None)
     return dict(version=VERSION,updated_at=now,first_observed=rows[0]["observed"] if rows else None,
-                counts=dict(counts),reasons=dict(reasons),qualification=dict(qualification),blocked_reasons=dict(blocked),observed_candles=len({r["bar"] for r in rows}),
+                coverage=return_coverage,counts=dict(counts),reasons=dict(reasons),qualification=dict(qualification),blocked_reasons=dict(blocked),observed_candles=len({r["bar"] for r in rows}),
                 last_observed=rows[-1]["observed"] if rows else None,
                 spreads=dict(samples=len(spreads),median_bps=median(spreads) if spreads else None,
                              p90_bps=spreads[int(.9*(len(spreads)-1))] if spreads else None,
@@ -212,6 +278,9 @@ class Observer:
     def run(self):
         db=None
         last_summary=0
+        pending={}
+        last_account=None
+        last_minute={}
         try:
             db=open_db(self.path)
             while not self.stop.is_set():
@@ -220,19 +289,35 @@ class Observer:
                     report=self.feed.read()
                     with db:
                         settle(db,report,now)
+                        if report.get("account") and report.get("server"):
+                            last_account=(report["account"],report["server"])
                         for symbol in MARKETS:
                             q=valid_quote(report,symbol,now)
                             if q:quote_sample(db,report,symbol,q,now)
+                            if last_account:
+                                status=quote_status(report,symbol,now)
+                                key=(*last_account,symbol)
+                                minute=int(now//60)
+                                old=last_minute.get(key)
+                                if old!=(minute,"fresh") and old!=(minute,status):
+                                    mark_minute(db,*key,now,status)
+                                    last_minute[key]=(minute,status)
                         for _ in range(128):
                             try:kind,data=self.queue.get_nowait()
                             except queue.Empty:break
                             if kind=="decision":
-                                if not observe(db,data,report,now):self.missed+=1
+                                key=tuple(data[k] for k in ("account","server","symbol","bar"))
+                                pending.setdefault(key,data)
+                            elif kind=="coverage":
+                                mark_decision(db,data,data["status"],now)
                             elif kind=="fill":record_fill(db,data,now)
+                        _,missed=process_pending(db,pending,report,now)
+                        self.missed+=missed
                         if now-last_summary>=15:
                             db.execute("DELETE FROM quotes WHERE minute<?",(int((now-30*86400)//60),))
-                            account,server=report.get("account"),report.get("server")
-                            if account and server and not report.get("error"):
+                            db.execute("DELETE FROM coverage_minutes WHERE minute<?",(int((now-30*86400)//60),))
+                            if last_account:
+                                account,server=last_account
                                 results={(account,server,s):summary(db,account,server,s,now) for s in MARKETS}
                                 with self.lock:self.reports=results
                             last_summary=now

@@ -27,7 +27,7 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.32.8'
+VERSION='0.32.9'
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -51,6 +51,7 @@ def paired_controls(account):
 live_feed=None
 prospective_observer=None
 prospective_sent={}
+prospective_coverage_sent={}
 uno_process=None
 market_reports={}
 account_trades={'error':'Waiting for MT5 account trades.'}
@@ -182,12 +183,18 @@ def refresh_market_reports(mt5, force=False):
             # Nonblocking handoff to an independent read-only observer.
             try:
                 key=(int(after.login),after.server,report['last'])
-                if (prospective_observer is not None and report['timing']['ready']
-                        and 0<=time.time()-(report['last']+900)<=120
-                        and prospective_sent.get(symbol)!=key and report.get('prospective_candidates')):
-                    if prospective_observer.submit('decision',dict(account=key[0],server=key[1],bar=key[2],
-                            symbol=symbol,setups=report['prospective_candidates'])):
-                        prospective_sent[symbol]=key
+                age=time.time()-(report['last']+900)
+                if prospective_observer is not None and prospective_sent.get(symbol)!=key:
+                    message=dict(account=key[0],server=key[1],bar=key[2],symbol=symbol)
+                    if report['timing']['ready'] and 0<=age<=120 and report.get('prospective_candidates'):
+                        if prospective_observer.submit('decision',dict(message,setups=report['prospective_candidates'])):
+                            prospective_sent[symbol]=key
+                    elif (120<age<900 and report['timing']['closed_open']==report['last']
+                          and prospective_coverage_sent.get(symbol)!=key):
+                        # A current candle was seen too late. Record coverage only; never reconstruct an entry.
+                        message['status']='analysis or timing late: '+report['timing']['code']
+                        if prospective_observer.submit('coverage',message):
+                            prospective_coverage_sent[symbol]=key
             except Exception:pass
             if rebuilt and symbol=='XAUUSDm' and getattr(after,'trade_mode',None)==getattr(mt5,'ACCOUNT_TRADE_MODE_DEMO',0):
                 try:
