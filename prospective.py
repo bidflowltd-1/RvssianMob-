@@ -95,7 +95,9 @@ def process_pending(db,pending,report,now):
             pending.pop(key)
             missed+=1
         elif observe(db,message,report,now):
-            mark_decision(db,message,"observed",now)
+            original=db.execute("SELECT MIN(observed) FROM observations WHERE account=? AND server=? AND symbol=? AND bar=?",
+                                tuple(message[k] for k in ("account","server","symbol","bar"))).fetchone()[0]
+            mark_decision(db,message,"observed",original if original is not None else now)
             pending.pop(key)
             completed+=1
     return completed,missed
@@ -314,8 +316,8 @@ class Observer:
                         if now-last_summary>=15:
                             db.execute("DELETE FROM quotes WHERE minute<?",(int((now-30*86400)//60),))
                             db.execute("DELETE FROM coverage_minutes WHERE minute<?",(int((now-30*86400)//60),))
-                            account,server=report.get("account"),report.get("server")
-                            if account and server and not report.get("error"):
+                            if last_account:
+                                account,server=last_account
                                 results={(account,server,s):summary(db,account,server,s,now) for s in MARKETS}
                                 with self.lock:self.reports=results
                             last_summary=now
