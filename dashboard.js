@@ -755,6 +755,24 @@ function renderMarketReports(reports) {
         add('p','Live spread last 7 days: '+s.samples+' sampled minutes · median '+num(s.median_bps)+' bps · P90 '+num(s.p90_bps)+' bps',obs);
         add('p','Recorded new broker entry fills '+e.fills+' · median adverse requested-versus-filled difference '+num(e.median_adverse_bps)+' bps',obs);
         for(const [k,v] of Object.entries(p.paper||{}))add('p',k+' · '+v.resolved+' resolved · '+num(v.mean_r)+'R mean · '+v.wins+' positive',obs);
+        const v=p.validation;
+        if(v){
+          const panel=add('details','',obs);
+          panel.open=true;
+          add('summary','Prospective validation scorecard · fixed protocol',panel);
+          const m=v.milestones,o=v.outcomes;
+          add('p','Evidence review: '+(v.review_ready?'Minimum evidence milestones met; manual review only':'Collecting evidence')+' · '+num(m.days)+' / '+m.min_days+' elapsed days since first observation · '+m.filtered_resolved+'/'+m.min_filtered_resolved+' resolved filtered entries',panel);
+          add('p','Protocol registered '+stamp(v.started)+' · '+(v.states.scheduled||0)+' scheduled aligned opportunities · '+v.known_pairs+' known pairs · '+(o.open||0)+' open · '+(o.censored||0)+' censored · '+(o.rejected||0)+' no-fill',panel);
+          add('p','No aligned setup '+(v.states['no aligned setup']||0)+' · overlap skipped '+(v.states['overlap skipped']||0)+' · incomplete setup list '+(v.states['incomplete setup list']||0)+' · unknown fraction '+(m.censored_fraction==null?'—':num(m.censored_fraction*100)+'%'),panel);
+          for(const [fee,r] of Object.entries(v.scenarios)){
+            const a=r.baseline,b=r.filtered;
+            add('p','+'+fee+' bps · baseline '+num(a.known_opportunities?a.net_r:null)+'R · filtered '+num(b.known_opportunities?b.net_r:null)+'R · paired difference '+num(a.known_opportunities?r.paired_difference.net_r:null)+'R · filtered mean per resolved entry '+num(r.filtered_resolved_mean)+'R',panel);
+          }
+          const weekly=add('details','',panel);
+          add('summary','Chronological weekly evidence (observed spread only)',weekly);
+          for(const w of v.weekly)add('p',w.week+' · '+w.known+'/'+w.scheduled+' known · '+w.filtered_resolved+' filtered resolved · baseline '+num(w.baseline_net)+'R · filtered '+num(w.filtered_net)+'R',weekly);
+          add('p',v.notes,panel);
+        }
         const h=p.coverage;
         if(h){
           add('p','Observation health (new diagnostics): '+(h.minutes.fresh||0)+'/'+h.monitored_minutes+' monitored minutes with a fresh quote · '+(h.unmonitored_minutes??'—')+' unmonitored minutes between records',obs);
