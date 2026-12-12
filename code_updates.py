@@ -57,6 +57,9 @@ def update_code(root, pull=False):
         return {'message':f'{branch} is up to date ({old[:8]}).'}
     if not pull:
         return {'message':f'GitHub is reachable. {behind} update commit(s) available on {branch}.'}
+    if (run('symbolic-ref','--short','HEAD')!=branch or run('rev-parse','HEAD')!=old
+            or run('status','--porcelain')):
+        raise ValueError('The branch or checkout changed while fetching. Review it in GitHub Desktop and retry.')
     run('merge', '--ff-only', target, timeout=20,
         failure='Git could not safely apply the update. Review the checkout in GitHub Desktop.')
     return {'message':f'Updated to {target[:8]}. Restart Aurum to load the new code.', 'from':old, 'to':target}

@@ -43,13 +43,14 @@ class CandleClockTests(unittest.TestCase):
             TIMEFRAME_H4=240
             tick=3500
             def account_info(self):return Row(login=123,server='Exness-test',trade_mode=0)
+            def terminal_info(self):return Row(maxbars=100000)
             def symbol_info(self,symbol):return Row(point=.01)
             def symbol_select(self,*args):return True
             def copy_rates_from_pos(self,*args):return [{'time':2700},{'time':3600}]
             def symbol_info_tick(self,symbol):
                 return Row(time=self.tick,time_msc=self.tick*1000,bid=100,ask=100.01)
         mt5=MT5()
-        raw=dict(last=2700,context={'H1':1,'H4':1},strategies=[{
+        raw=dict(last=2700,candles=1,context={'H1':1,'H4':1},strategies=[{
             'name':'Range breakout','signal':dict(time=2700,atr=1,side='BUY',direction=1,
                 zone=[99,101],stop=98,target=104,why='Qualified setup.',
                 assessment={'qualified':True,'probability':.75,'pattern':{'qualified':True}})

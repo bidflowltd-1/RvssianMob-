@@ -8,7 +8,15 @@ ORDER_TYPES = {0:'Buy',1:'Sell',2:'Buy limit',3:'Sell limit',4:'Buy stop',
 ENTRIES = {0:'Entry',1:'Exit',2:'Reversal',3:'Close by'}
 
 
-def trade_snapshot(mt5, magic):
+def trade_source(magic, main_magic, scalp_magic=None):
+    if magic==main_magic:
+        return 'Aurum'
+    if scalp_magic is not None and magic==scalp_magic:
+        return 'Aurum Scalp'
+    return 'Other / manual'
+
+
+def trade_snapshot(mt5, magic, scalp_magic=None):
     before = mt5.account_info()
     terminal = mt5.terminal_info()
     if not before or not terminal or not terminal.connected:
@@ -25,7 +33,7 @@ def trade_snapshot(mt5, magic):
         raise RuntimeError('MT5 account changed while loading trades. Waiting for a fresh snapshot.')
 
     def origin(row):
-        return 'Aurum' if row.magic==magic else 'Other / manual'
+        return trade_source(row.magic,magic,scalp_magic)
 
     open_positions = [
         dict(ticket=int(p.ticket),symbol=p.symbol,side=ORDER_TYPES.get(p.type,str(p.type)),

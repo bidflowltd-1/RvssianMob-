@@ -19,7 +19,17 @@ For development or a GitHub Desktop checkout, use [First run from source](#first
 
 The [hosted preview](https://aurum-member-portal.onrender.com/) supports account creation and sign-in. Checkout is disabled. For a local test of checkout and terminal pairing, run **Start-Member-Portal.cmd**. See the [member portal setup guide](membership/README.md).
 
-The member connector applies paired paper selections. Broker-order controls are available from the private Windows dashboard. Details for the Scalp broker-order preview are on the [`scalp-demo-live-orders` branch](https://github.com/bidflowltd-1/RvssianMob-/tree/scalp-demo-live-orders).
+The member connector applies paired paper selections. Local order controls use the account signed into MT5.
+
+## Scalp in the 0.34.0 source build
+
+Open **Trading overview → My bots**. The Scalp button displays the account mode. Confirming a switch stops new Main entries. **Switch to Main paper** disables Scalp entries and starts Main in paper mode. Restarting or changing MT5 accounts disarms Scalp. Existing Scalp positions still receive timed exit checks while Aurum and MT5 are running with trading permission.
+
+Intraday pullbacks and sweeps use M15 context, M5 structure and M1 confirmation. Fibonacci is optional. Opening-range retests use the first half hour from 07:00 and 13:00 UTC. The demo-only one-hour sweep requires a failed break of the prior hour, a closed M5 reclaim and a subsequent M1 break.
+
+The **Aurum Scalp** tab compares each order strategy separately on up to 30 completed UTC days of XAUUSDm history. The simulation uses next-minute opens with recorded spread, a stop-first convention, a 12-bar timeout and up to five trades per day. It skips missing exit intervals and reports the final seven days separately. Actual execution has a ten-second entry window, price rounding, account risk limits and broker checks. Simulations cannot measure actual fills or establish future profitability.
+
+**Pause new entries after a weak replay** is checked by default in the dashboard. Each UTC day the bot evaluates the latest ten days with data. Eight or more simulated trades totalling −2R or worse after 0.05R extra cost per trade pause new entries until a subsequent daily review clears the condition. Smaller samples are labelled as insufficient and do not trigger this pause. The daily order-attempt limit and broker risk checks apply independently.
 
 ## BTC Uno Reverse paper monitor
 
