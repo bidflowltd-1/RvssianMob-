@@ -88,10 +88,11 @@ def score(db,account,server,symbol,now):
     for fee in FEES:
         a=[net(r,fee) for r in known]
         b=[v if r["filtered"] else 0. for r,v in zip(known,a)]
+        filtered_values=[v for r,v in zip(known,a) if r["filtered"] and r["outcome"]=="resolved"]
         scenarios[str(fee)]=dict(baseline=describe(a,len(scheduled)),
                                   filtered=describe(b,len(scheduled)),
                                   paired_difference=describe([y-x for x,y in zip(a,b)],len(scheduled)),
-                                  filtered_resolved_mean=mean([v for r,v in zip(known,a) if r["filtered"] and r["outcome"]=="resolved"]) if filtered["resolved"] else None)
+                                  filtered_resolved_mean=mean(filtered_values) if filtered_values else None)
     weeks=defaultdict(list)
     for r in scheduled:
         dt=datetime.fromtimestamp(r["registered"],timezone.utc).isocalendar()
@@ -103,7 +104,8 @@ def score(db,account,server,symbol,now):
             filtered_resolved=sum(r["filtered"] and r["outcome"]=="resolved" for r in group),
             baseline_net=sum(net(r,0) for r in usable),
             filtered_net=sum(net(r,0) for r in usable if r["filtered"])))
-    days=max(0.,(now-started)/86400)
+    first=rows[0]["registered"] if rows else None
+    days=max(0.,(now-first)/86400) if first is not None else 0.
     terminal=outcomes["resolved"]+outcomes["censored"]+outcomes["rejected"]+outcomes["missing"]
     unknown=outcomes["censored"]+outcomes["missing"]
     censor_fraction=unknown/terminal if terminal else None
@@ -111,7 +113,7 @@ def score(db,account,server,symbol,now):
                     min_filtered_resolved=MIN_RESOLVED,censored_fraction=censor_fraction,
                     max_censored_fraction=.10)
     ready=days>=MIN_DAYS and filtered["resolved"]>=MIN_RESOLVED and censor_fraction is not None and censor_fraction<=.10
-    return dict(protocol=PROTOCOL,started=started,states=dict(states),outcomes=dict(outcomes),
+    return dict(protocol=PROTOCOL,started=started,first_observed=first,states=dict(states),outcomes=dict(outcomes),
                 filtered_outcomes=dict(filtered),known_pairs=len(known),scenarios=scenarios,weekly=weekly,
                 milestones=milestones,review_ready=ready,
                 notes="Only new observed candles after protocol registration; fixed setup priority, full six-hour reservation even on no-fill. Baseline H1/H4 aligned; candidate adds existing cost/risk filter. Paired known outcomes only; censored/open unknown, no-fill zero. Spread already included; additional bps scenarios exclude actual commissions and swap. No statistical proof, no automatic promotion.")
