@@ -10,7 +10,8 @@ from urllib.request import Request, HTTPRedirectHandler, build_opener
 from urllib.error import HTTPError
 
 ROOT=Path(__file__).resolve().parent.parent
-CONFIG=ROOT/"private"/"member-connector.json"
+DATA=Path(os.environ.get("AURUM_DATA_DIR") or ROOT/"private")
+CONFIG=DATA/"member-connector.json"
 LOCAL="http://127.0.0.1:8765"
 
 
@@ -45,7 +46,7 @@ def endpoint(value):
 
 
 def local(path,body=None):
-    token=(ROOT/"private"/"admin_token.txt").read_text().strip()
+    token=(DATA/"admin_token.txt").read_text().strip()
     return request(LOCAL+"/api/"+path,body,{"X-Admin-Token":token})
 
 
@@ -73,6 +74,7 @@ def main():
     cli=argparse.ArgumentParser()
     cli.add_argument("action",choices=("pair","run","publish","forget"))
     cli.add_argument("--portal")
+    cli.add_argument("--run", action="store_true", help="Start syncing immediately after pairing.")
     args=cli.parse_args()
     origin=endpoint(args.portal or (input("Member website origin [http://127.0.0.1:8790]: ").strip()
                                    if args.action=="pair" else "") or "http://127.0.0.1:8790")
@@ -84,6 +86,8 @@ def main():
         temp.write_text(json.dumps(dict(portal=origin,terminal=terminal,token=result["token"])))
         os.replace(temp,CONFIG)
         print("Paired. Start the connector to apply the member's paper selections.")
+        if args.run:
+            sync_loop()
     elif args.action=="forget":
         CONFIG.unlink(missing_ok=True)
         print("Local credential removed. Disconnect the terminal in the member dashboard to revoke it.")
@@ -93,26 +97,41 @@ def main():
             except (OSError,RuntimeError,ValueError) as error:print(error,flush=True)
             time.sleep(60)
     else:
-        if not CONFIG.exists():
-            raise ValueError("Pair your terminal before starting the connector.")
-        permitted=False
-        detail="Awaiting first synchronization"
-        while CONFIG.exists():
-            try:
-                cfg=json.loads(CONFIG.read_text())
-                portal=endpoint(cfg["portal"])
-                actual=identity()
-                if actual!=cfg["terminal"]:raise RuntimeError("Sign into the paired MT5 account before starting the connector.")
-                if not permitted:
-                    local("member-permit",{"account":actual})
-                    permitted=True
-                control=request(portal+"/sync",dict(terminal=actual,detail=detail),{"Authorization":"Bearer "+cfg["token"]})
-                result=local("member-control",dict(account=actual,**{k:control[k] for k in ("main","scalp","premium")}))
-                detail=("Main paper on" if result["main"] else "Main off")+(" · Scalp signals enabled" if result["scalp"] else " · Scalp off")
-            except (OSError,ValueError,RuntimeError,KeyError) as error:
-                detail=str(error)
+        sync_loop()
+
+
+def sync_loop():
+    if not CONFIG.exists():
+        raise ValueError("Pair your terminal before starting the connector.")
+    permitted=False
+    detail="Awaiting first synchronization"
+    printed=None
+    while CONFIG.exists():
+        try:
+            cfg=json.loads(CONFIG.read_text())
+            portal=endpoint(cfg["portal"])
+            actual=identity()
+            if actual!=cfg["terminal"]:
+                paired_suffix=cfg["terminal"].rsplit(":",1)[-1][-4:]
+                actual_suffix=actual.rsplit(":",1)[-1][-4:]
+                raise RuntimeError(
+                    f"Member paper sync paused. MT5 account ending {actual_suffix} and its server "
+                    f"do not match the pairing for account ending {paired_suffix}. "
+                    "Check the account and server in the local Aurum dashboard. To keep this MT5 "
+                    "account for member paper sync, disconnect and pair again in the member portal. "
+                    "Use My bots in the local dashboard for broker orders.")
+            if not permitted:
+                local("member-permit",{"account":actual})
+                permitted=True
+            control=request(portal+"/sync",dict(terminal=actual,detail=detail),{"Authorization":"Bearer "+cfg["token"]})
+            result=local("member-control",dict(account=actual,**{k:control[k] for k in ("main","scalp","premium")}))
+            detail=("Main paper on" if result["main"] else "Main off")+(" · Scalp signals enabled" if result["scalp"] else " · Scalp off")
+        except (OSError,ValueError,RuntimeError,KeyError) as error:
+            detail=str(error)
+        if detail!=printed:
             print(detail,flush=True)
-            time.sleep(10)
+            printed=detail
+        time.sleep(10)
 
 
 if __name__=="__main__":
