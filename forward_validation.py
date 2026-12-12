@@ -13,6 +13,7 @@ FEES=(0,2,5,10)
 RESERVE=6*3600+120+30
 MIN_RESOLVED=50
 MIN_DAYS=30
+FROZEN_FILTER={"XAUUSDm":(1.25,.35),"BTCUSDm":(1.,.20)}
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS forward_validation(
  account INTEGER, server TEXT, symbol TEXT, bar INTEGER, protocol TEXT,
@@ -48,10 +49,15 @@ def register(db,message,now):
                WHERE account=? AND server=? AND symbol=? AND protocol=? AND state='scheduled'""",(*key,PROTOCOL)).fetchone()[0]
         if last is not None and now<last+RESERVE:state="overlap skipped"
         else:
-            row=db.execute("""SELECT status,filtered FROM observations WHERE account=? AND server=? AND symbol=? AND bar=? AND setup=?""",
+            row=db.execute("""SELECT status,side,entry,stop,risk,payload FROM observations WHERE account=? AND server=? AND symbol=? AND bar=? AND setup=?""",
                            (*key,bar,chosen)).fetchone()
             state="scheduled" if row is not None else "missing observation"
-            if row is not None:filtered=int(row["filtered"])
+            if row is not None and row["status"]=="open" and row["risk"]>0:
+                data=json.loads(row["payload"])
+                width=row["side"]*(data["close"]-row["stop"])/data["plan"]["atr"]
+                proxy=(data["quote_ask"]-data["quote_bid"])/row["risk"]+.02
+                minimum,cap=FROZEN_FILTER[symbol]
+                filtered=int(minimum<=width<=4. and proxy<=cap)
     db.execute("INSERT OR IGNORE INTO forward_validation VALUES(?,?,?,?,?,?,?,?,?)",
                (*key,bar,PROTOCOL,now,chosen,state,filtered))
 
@@ -116,4 +122,4 @@ def score(db,account,server,symbol,now):
     return dict(protocol=PROTOCOL,started=started,first_observed=first,states=dict(states),outcomes=dict(outcomes),
                 filtered_outcomes=dict(filtered),known_pairs=len(known),scenarios=scenarios,weekly=weekly,
                 milestones=milestones,review_ready=ready,
-                notes="Only new observed candles after protocol registration; fixed setup priority, full six-hour reservation even on no-fill. Baseline H1/H4 aligned; candidate adds existing cost/risk filter. Paired known outcomes only; censored/open unknown, no-fill zero. Spread already included; additional bps scenarios exclude actual commissions and swap. No statistical proof, no automatic promotion.")
+                notes="Only new observed candles after protocol registration; fixed setup priority, full six-hour reservation even on no-fill. Baseline H1/H4 aligned; candidate adds frozen cost/risk filter (Gold 1.25 ATR / 0.35R; BTC 1 ATR / 0.20R; maximum 4 ATR). Paired known outcomes only; censored/open unknown, no-fill zero. Spread already included; additional bps scenarios exclude actual commissions and swap. No statistical proof, no automatic promotion.")
