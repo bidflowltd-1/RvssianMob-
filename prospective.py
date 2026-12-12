@@ -11,8 +11,9 @@ from math import isfinite
 from statistics import median
 from collections import Counter, defaultdict
 from market_risk import PROFILES
+import forward_validation
 
-VERSION="prospective-v1.1"
+VERSION="prospective-v1.2"
 MAX_SIGNAL_AGE=120
 MAX_QUOTE_AGE=10
 MAX_GAP=30
@@ -106,6 +107,7 @@ def open_db(path):
     db=sqlite3.connect(path,timeout=2)
     db.row_factory=sqlite3.Row
     db.executescript(SCHEMA)
+    forward_validation.init(db,time.time())
     return db
 
 def quote_sample(db,report,symbol,q,now):
@@ -122,6 +124,7 @@ def observe(db,message,report,now):
     if q is None:return False
     bid,ask,t=q
     if t<bar+900:return False
+    new_candle=db.execute("SELECT 1 FROM observations WHERE account=? AND server=? AND symbol=? AND bar=? LIMIT 1", (account,server,symbol,bar)).fetchone() is None
     profile=PROFILES["gold" if symbol=="XAUUSDm" else "btc"]
     for item in message["setups"]:
         plan=item.get("plan") or {}
@@ -153,6 +156,7 @@ def observe(db,message,report,now):
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
           (account,server,symbol,bar,item["setup"],now,json.dumps(payload,allow_nan=False),status,reason,
            side,entry,stop,target,risk,t,filtered))
+    if new_candle:forward_validation.register(db,message,now)
     return True
 
 def settle(db,report,now):
@@ -242,7 +246,8 @@ def summary(db,account,server,symbol,now):
     return_coverage=dict(minutes=dict(coverage),monitored_minutes=len(minutes),
                          unmonitored_minutes=minutes[-1]["minute"]-minutes[0]["minute"]+1-len(minutes) if minutes else None,
                          decisions=dict(decision_counts),median_decision_delay_seconds=median(delays) if delays else None)
-    return dict(version=VERSION,updated_at=now,first_observed=rows[0]["observed"] if rows else None,
+    validation=forward_validation.score(db,account,server,symbol,now)
+    return dict(version=VERSION,updated_at=now,validation=validation,first_observed=rows[0]["observed"] if rows else None,
                 coverage=return_coverage,counts=dict(counts),reasons=dict(reasons),qualification=dict(qualification),blocked_reasons=dict(blocked),observed_candles=len({r["bar"] for r in rows}),
                 last_observed=rows[-1]["observed"] if rows else None,
                 spreads=dict(samples=len(spreads),median_bps=median(spreads) if spreads else None,
