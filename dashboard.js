@@ -67,6 +67,7 @@ function updateLiveViews(){
         (feedFresh()?'':' · feed delayed'):(liveData?.quotes?.[symbol]?.error||'Waiting for MT5');
     }
   }
+  updateMarketButtons();
   for(const node of signalNodes){
     const {symbol,strategy,report,heading,reason,quoteLine}=node;
     if(node.retestMode){
@@ -84,17 +85,23 @@ function updateLiveViews(){
     const selected=report.selection?.setup===strategy.name;
     const feedbackBlocked=signal.zone && signal.assessment?.probability<strategy.entry_floor;
     const entryReady=selected && inside && !feedbackBlocked;
-    heading.textContent=strategy.name+' · '+(entryReady?signal.side:'WAIT');
+    heading.textContent=entryReady?signal.side:'WAIT';
+    heading.dataset.side=heading.textContent;
     reason.textContent=report.timing&&!report.timing.ready?report.timing.reason:
       feedbackBlocked?`Closed-trade feedback requires ${(strategy.entry_floor*100).toFixed(1)}% target probability.`:
       signal.zone&&!selected?'This setup was not selected by the active strategy.':
       signal.why+(signal.zone&&!inside?(fresh?' Quote is outside the entry zone.':' Waiting for fresh prices and a current closed M15 candle.'):'');
-    if(selected){
+    if(selected || !report.selection?.setup){
       node.entryTile.textContent=entryReady?signal.side:'WAIT';
-      node.entryReason.textContent=strategy.name+' · '+(entryReady?
-        'Price is inside the entry zone. Order submission depends on bot mode and broker risk checks.':reason.textContent);
+      node.entryTile.dataset.side=node.entryTile.textContent;
+      if(!quoteFresh(symbol))node.entryReason.textContent='Waiting for a fresh MT5 price. The last quote may be out of date.';
+      else if(!fresh)node.entryReason.textContent=report.timing?.ready===false?report.timing.reason:'Waiting for this account’s latest completed 15-minute candle.';
+      else if(selected)node.entryReason.textContent=strategy.name+' · '+(entryReady?
+        'Price is inside the entry zone. Orders also depend on bot mode and broker checks.':reason.textContent);
+      else node.entryReason.textContent=report.selection?.reason||'No setup has passed all the entry checks.';
     }
-    quoteLine.textContent=quote?'Bid '+priceText(symbol,quote.bid)+' · Ask '+priceText(symbol,quote.ask)+' · live tick '+stamp(quote.time_msc/1000):'Live quote unavailable';
+    quoteLine.textContent=quote?'Last quote '+stamp(quote.time_msc/1000):'Waiting for a quote from MT5.';
+
   }
 }
 async function pollLive(){
@@ -313,18 +320,54 @@ const analyzerPanel = document.createElement('article');
 analyzerPanel.id='analyzer';
 analyzerPanel.innerHTML = `
   <header class="section-head"><h2>Market analyzer</h2><a href="#sandbox">View paper trials</a></header>
-  <p>H4 trend · H1 structure · M15 entry. Signals use closed candles and live Exness quotes.</p>
-  <div id="marketReports" class="grid"></div>
+  <div class="market-picker" role="group" aria-label="Choose a market">
+    <button type="button" data-market="XAUUSDm" aria-pressed="true"><strong>Gold</strong><span>XAUUSDm</span><small></small><b></b></button>
+    <button type="button" data-market="BTCUSDm" aria-pressed="false"><strong>Bitcoin</strong><span>BTCUSDm</span><small></small><b></b></button>
+  </div>
+  <div class="market-pages" role="group" aria-label="Choose analysis">
+    <button type="button" data-page="signal" aria-pressed="true">Current signal</button>
+    <button type="button" data-page="research" aria-pressed="false">Research</button>
+    <button type="button" data-page="tracking" aria-pressed="false">Feed &amp; tracking</button>
+  </div>
+  <div id="marketReports">Waiting for market history.</div>
+
   <p>Official release calendars · <a href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener noreferrer">Fed decisions</a> · <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">US inflation and jobs</a></p>
   <details><summary>How to read the backtests</summary>
     <p>The outcome model learns whether the target is hit before the stop within 24 M15 candles. Timeouts count as no target. It learns only after an exit candle closes. The replay enters at the next M15 open inside the zone. Stop wins if both levels are touched. Recorded spread is included, plus an assumed 0.02 R per completed trade for additional costs. This allowance is a sensitivity assumption. Actual commission, swap and slippage need verification against Exness fills. Selected trades never overlap within one setup. Models continue learning as outcomes mature throughout each test period.</p>
   </details>`;
 strategyPanel.before(analyzerPanel);
+const marketButtons=analyzerPanel.querySelectorAll('[data-market]');
+const pageButtons=analyzerPanel.querySelectorAll('[data-page]');
+function showAnalysis(){
+  const market=analyzerPanel.querySelector('[data-market][aria-pressed="true"]').dataset.market;
+  const page=analyzerPanel.querySelector('[data-page][aria-pressed="true"]').dataset.page;
+  for(const panel of $('marketReports').querySelectorAll('[data-report]')){
+    panel.hidden=panel.dataset.report!==market;
+    for(const area of panel.querySelectorAll('[data-area]'))area.hidden=area.dataset.area!==page;
+  }
+}
+for(const buttons of [marketButtons,pageButtons]){
+  for(const button of buttons)button.onclick=()=>{
+    for(const item of buttons)item.setAttribute('aria-pressed',String(item===button));
+    showAnalysis();
+  };
+}
+function updateMarketButtons(){
+  for(const button of marketButtons){
+    const symbol=button.dataset.market;
+    const quote=currentQuote(symbol);
+    const fresh=quoteFresh(symbol);
+    button.dataset.fresh=String(Boolean(fresh));
+    button.querySelector('small').textContent=fresh?'Live':quote?'Delayed':'Waiting';
+    button.querySelector('b').textContent=quote?
+      'Bid '+priceText(symbol,quote.bid)+'  ·  Ask '+priceText(symbol,quote.ask):'Waiting for MT5 prices';
+  }
+}
+updateMarketButtons();
 const compressionPanel=document.createElement('article');
 compressionPanel.innerHTML='<header class="section-head"><h2>Gold compression sandbox</h2><a href="#analyzer">View market signals</a></header><div id="compressionTrialBody">Waiting for gold history.</div>';
 const forwardPanel=document.createElement('article');
 forwardPanel.innerHTML='<h2>Gold breakout forward trial</h2><div id="goldTrialBody" role="status">Waiting for the gold market report.</div>';
-
 
 const comparison=document.createElement('section');
 $('learning').append(comparison);
@@ -500,24 +543,49 @@ function renderMarketReports(reports) {
   const num = value => value == null ? '—' : value.toFixed(2);
   const markets = ['XAUUSDm', 'BTCUSDm'].map(symbol => {
     const card = document.createElement('section');
-    const add = (tag, value, parent = card) => {
+    card.dataset.report=symbol;
+    let destination=card;
+    const add = (tag, value, parent = destination) => {
       const node = document.createElement(tag);
       node.textContent = value;
       parent.append(node);
       return node;
     };
-    add('h3', symbol);
+    card.setAttribute('aria-label',symbol==='XAUUSDm'?'Gold analysis':'Bitcoin analysis');
     const report = reports[symbol];
     const threshold=pct(report?.match_threshold??.70);
     if (!report || report.error || !report.context || !report.model || !Array.isArray(report.strategies)) {
       add('p', report?.error || (report ? 'Restart Aurum to load the H4, H1 and M15 report.' : 'Waiting for Exness MT5 history.'));
       return card;
     }
-    const quoteLine=add('p','Waiting for independent live prices.');
+    const signalPage=add('div','',card);
+    signalPage.dataset.area='signal';
+    const research=add('div','',card);
+    research.dataset.area='research';
+    const tracking=add('div','',card);
+    tracking.dataset.area='tracking';
+    add('h3','Strategy research',research);
+    add('p','These studies compare simulated trades. A shadow strategy records what it would have done without placing an order.',research);
+    add('h3','Prices and observation history',tracking);
+    const quoteLine=add('p','Waiting for independent live prices.',tracking);
+    const guide=add('details','',research);
+    add('summary','How to read the numbers',guide);
+    add('p','1R is the amount risked on one trade. Net R adds gains and losses. Drawdown is the largest drop from a previous peak. One basis point (bp) is 0.01%.',guide);
+    add('p','A holdout is a later period used to check earlier model choices. A lower Brier score means more accurate probability estimates. A baseline is the simpler rule used for comparison.',guide);
+    function topic(parent,title,description){
+      const panel=add('details','',parent);
+      panel.className='analysis-topic';
+      const summary=add('summary','',panel);
+      add('strong',title,summary);
+      add('small',description,summary);
+      return panel;
+    }
+    destination=signalPage;
     if(report.timing){
       const timing=report.timing;
-      const details=add('details','');
-      add('summary','Feed and candle timestamps',details);
+      const details=topic(tracking,"Are prices up to date?",
+        "Compare the MT5 quote, the latest closed candle and the computer clock.");
+
       add('p',timing.reason,details);
       if(timing.checked_at){
         add('p',`Windows time ${stamp(timing.checked_at)} · MT5 quote time ${stamp(timing.tick_at)}`,details);
@@ -527,8 +595,9 @@ function renderMarketReports(reports) {
     }
     if(report.chart_study){
       const study=report.chart_study, idea=study.idea;
-      const details=add('details','');
-      add('summary','Learned chart filter · review idea',details);
+      const details=topic(research,"Chart filter suggestions",
+        "Check whether avoiding a three-candle pattern helped in past tests. Applying a filter changes your strategy.");
+
       add('p','Last three M15 candles: '+(study.current||'incomplete')+'. U = up body, D = down body, N = small body.',details);
       if(idea){
         add('p', 'Study skipping '+idea.side+' on '+idea.motif+'. Average next-bar move: '+num(idea.train_bp)+' bp in discovery ('+idea.training+' samples), '+num(idea.test_bp)+' bp in validation ('+idea.validation+'). Gross movement only.',details);
@@ -543,8 +612,9 @@ function renderMarketReports(reports) {
     }
     if(report.btc_pullback){
       const b=report.btc_pullback;
-      const details=add('details','');
-      add('summary','BTC trend pullback · shadow strategy',details);
+      const details=topic(research,"Bitcoin trend pullbacks",
+        "See how often Bitcoin recovered after a dip or rally against the trend.");
+
       add('p',b.latest.side+' · '+b.latest.reason,details);
       add('p',b.resolved+' resolved training examples · '+b.selected.trades+' selected historical entries',details);
       for(const [hour,result] of Object.entries(b.aligned_by_utc||{})){
@@ -553,8 +623,9 @@ function renderMarketReports(reports) {
     }
     if(report.personal){
       const personal=report.personal;
-      const details=add('details','');
-      add('summary','Aurum Personal · shadow strategy',details);
+      const details=topic(research,"Aurum Personal · original rules",
+        "Compare the original entries with different profit targets.");
+
       add('p',`Training used ${personal.resolved} resolved setups. Replay starts ${stamp(personal.first_test)}.`,details);
       const labels={personal:'Selected 1R entries',all_1r:'All aligned 1R entries',all_2r:'All aligned 2R entries',aurum_qualified:'Qualified Aurum patterns (all setup types)'};
       for(const [key,result] of Object.entries(personal.results)){
@@ -567,9 +638,9 @@ function renderMarketReports(reports) {
     }
     if(report.personal){
       const v2=report.personal.v2_shadow;
-      const details=add('details','');
-      details.open=true;
-      add('summary','Aurum Personal v2 · adaptive shadow learning',details);
+      const details=topic(research,"Aurum Personal v2 · choosing a setup",
+        "See how adapting to market conditions compares with a fixed order of preference.");
+
       add('p','Research only · no broker orders. Separate learning for each market.',details);
       if(!v2){
         add('p','No v2 report yet. Run Retrain both markets in Learning status.',details);
@@ -597,9 +668,9 @@ function renderMarketReports(reports) {
     }
     if(report.personal){
       const v=report.personal.v21_shadow;
-      const details=add('details','');
-      details.open=true;
-      add('summary','Aurum Personal v2.1 · hierarchical shadow research',details);
+      const details=topic(research,"Aurum Personal v2.1 · choosing a target",
+        "Compare target distances and see which setups had enough evidence to qualify.");
+
       add('p','Research only. Matched close-anchored target multiples; actual fill reward/risk may differ.',details);
       if(!v)add('p','No v2.1 report yet. Restart updated Aurum and retrain both markets.',details);
       else if(v.error)add('p','V2.1 research unavailable: '+v.error,details);
@@ -649,8 +720,9 @@ function renderMarketReports(reports) {
       for(const [i,p] of (v.segments||[]).entries())add('p','Segment '+(i+1)+' · '+p.trades+' trades · '+num(p.net_r)+'R net',segments);
     }
     if(report.personal){
-      const movement=add('details','');
-      add('summary','Aurum Personal · price movement and exit research (Exness)',movement);
+      const movement=topic(research,"How far did price move?",
+        "Compare potential gains, reversals and different ways to exit a trade.");
+
       renderMovement(report.personal.movement_shadow,movement);
     }
     function renderEntryStudies(studies,parent){
@@ -681,8 +753,9 @@ function renderMarketReports(reports) {
       }
     }
     if(report.personal){
-      const entries=add('details','');
-      add('summary','Aurum Personal · cost-aware entry research (Exness)',entries);
+      const entries=topic(research,"What did entries cost?",
+        "See how spreads, fees and missed entries affected the Exness replay.");
+
       const c=report.broker_history_coverage;
       if(c)add('p','Broker M15 loaded '+c.loaded_m15+' / requested '+c.requested_m15+' · analyzed '+c.analyzed_m15+' · terminal max bars '+c.terminal_maxbars+' · H1 '+c.loaded_h1+' · H4 '+c.loaded_h4,entries);
       const d=report.recorded_deal_costs;
@@ -714,8 +787,9 @@ function renderMarketReports(reports) {
       }
     }
     if(report.personal){
-      const risk=add('details','');
-      add('summary','Aurum Personal · market-specific stop and exit research (Exness)',risk);
+      const risk=topic(research,"Stop placement and exits",
+        "Compare stop distances and exit rules for this market.");
+
       renderRisk(report.personal.risk_shadow,risk);
     }
     function renderLifecycle(studies,parent){
@@ -743,9 +817,9 @@ function renderMarketReports(reports) {
     }
     if(report.prospective){
       const p=report.prospective;
-      const obs=add('details','');
-      obs.open=true;
-      add('summary','Aurum Personal · forward observation and execution intelligence',obs);
+      const obs=topic(tracking,"Signals observed in real time",
+        "Follow paper setups from detection to outcome and check for missed quotes or candles.");
+
       if(p.error)add('p','Observation error: '+p.error,obs);
       else if(!p.version)add('p','Waiting for first local observation summary.',obs);
       else{
@@ -794,15 +868,15 @@ function renderMarketReports(reports) {
       add('p','Observer-wide queue drops '+(p.dropped_messages||0)+' · fresh-decision handoffs missed '+(p.missed_decisions||0),obs);
     }
     if(report.personal){
-      const life=add('details','');
-      life.open=true;
-      add('summary','Aurum Personal · lifecycle research summary (Exness)',life);
+      const life=topic(research,"From entry to exit",
+        "See which market conditions helped and why trades closed.");
+
       renderLifecycle(report.personal.lifecycle_shadow,life);
     }
     if(report.external_btc_research){
-      const archive=add('details','');
-      archive.open=true;
-      add('summary','Independent BTC archive research · Binance spot (not Exness)',archive);
+      const archive=topic(research,"Bitcoin history from Binance",
+        "Compare results on an independent spot market with different prices and fees.");
+
       const v=report.external_btc_research;
       if(v.error)add('p',v.error,archive);
       else{
@@ -831,8 +905,9 @@ function renderMarketReports(reports) {
     }
     const bias = value => ({1:'Bullish', '-1':'Bearish', 0:'Neutral'})[value] || 'Unavailable';
     if(report.swing_structure){
-      const details=add('details','');
-      add('summary','Confirmed swing structure · HH / HL / LH / LL',details);
+      const details=topic(tracking,"Recent highs and lows",
+        "Higher highs and lows suggest an uptrend. Lower highs and lows suggest a downtrend.");
+
       for(const [frame,reading] of Object.entries(report.swing_structure)){
         const high=reading.high,low=reading.low;
         add('p',frame+' · '+(reading.direction===1?'Bullish HH + HL':reading.direction===-1?'Bearish LH + LL':'Neutral / unconfirmed'),details);
@@ -844,35 +919,65 @@ function renderMarketReports(reports) {
       }
       add('p','Five-candle pivots confirm after two later candles close. Equal or conflicting swings are neutral. H1 and H4 must agree with an entry.',details);
     }
-    const context = add('div', '');
+    const decision=add('div','');
+    decision.className='market-decision';
+    const context=add('div','',decision);
+    context.className='market-context';
     const reaction=report.reaction;
     if(reaction){
-      add('h4','Latest M15 market reaction');
+      add('h4','Latest completed 15-minute candle');
       add('p',reaction.action+' · candle closed '+stamp(report.last+900));
       const multiple=value=>Number.isFinite(value)?value.toFixed(2)+'×':'unavailable';
-      add('small','Compared with the prior 20 candles’ median · Range '+multiple(reaction.range_ratio)+' · Spread '+multiple(reaction.spread_ratio));
+      add('small','Compared with the previous 20 candles · Price range '+multiple(reaction.range_ratio)+' the median · Bid–ask spread '+multiple(reaction.spread_ratio)+' the median');
     }
     let entryTile;
-    context.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px';
+
     for (const [frame, value] of [
-      ['H4 trend', bias(report.context.H4)], ['H1 structure', bias(report.context.H1)],
-      ['M15 entry signal', 'WAIT'],
+      ['4-hour trend', bias(report.context.H4)], ['1-hour direction', bias(report.context.H1)],
+      ['15-minute signal', 'WAIT'],
+
     ]) {
       const tile = add('div', '', context);
-      tile.style.cssText = 'background:var(--bg);border-radius:6px;padding:8px;overflow-wrap:anywhere';
+
       add('small', frame, tile);
       const reading=add('div', value, tile);
-      if(frame==='M15 entry signal')entryTile=reading;
+      reading.dataset.side=value;
+      if(frame==='15-minute signal')entryTile=reading;
     }
-    const entryReason=add('p',report.selection?.reason||'Waiting for the active strategy decision.');
-    add('small','Each setup estimates the chance of hitting take-profit before the stop within 24 M15 candles. A timeout counts as a missed target.');
-    add('p', `${report.candles.toLocaleString()} M15 candles · ${stamp(report.first)} to ${stamp(report.last)} · recent test starts ${stamp(report.split)}`);
+    const entryReason=add('p',report.selection?.reason||'Waiting for the active strategy decision.',decision);
+    entryReason.className='market-reason';
+    const directionGuide=add('details','',decision);
+    add('summary','How to read this signal',directionGuide);
+    add('p','Bullish means rising highs and lows. Bearish means falling highs and lows. Neutral means the direction is unclear. Aurum checks whether the 4-hour and 1-hour readings agree before looking for a 15-minute entry.',directionGuide);
+    add('p','WAIT means an entry check is still pending. BUY or SELL means the selected setup has reached its entry zone. Check Trades to see whether a broker order was filled.',directionGuide);
+    add('p',report.candles.toLocaleString()+' completed 15-minute candles · '+stamp(report.first)+' to '+stamp(report.last)+' · recent test starts '+stamp(report.split),tracking);
+    const setupGuide={
+      'Range breakout':'Price closes beyond a recent high or low.',
+      'Liquidity sweep':'Price crosses a recent high or low, then closes back inside the range.',
+      'Breakout retest':'Price returns to a broken level and holds it.'
+    };
+    add('h3','Setups being checked');
     for (const strategy of report.strategies) {
+
       const signal = strategy.signal;
-      const heading=add('h4', `${strategy.name} · WAIT`);
-      const reason=add('p',signal.why);
+      const setup=add('section','',signalPage);
+      setup.className='setup-row';
+      setup.dataset.setup=strategy.name;
+      const label=add('div','',setup);
+      label.className='setup-label';
+      add('strong',strategy.name,label);
+      const heading=add('span','WAIT',label);
+      if(setupGuide[strategy.name])add('small',setupGuide[strategy.name],setup);
+      const reason=add('p',signal.why,setup);
+      destination=setup;
+
       const retestMode=strategy.name==='Breakout retest'?add('small',''):null;
       signalNodes.push({symbol,strategy,report,heading,reason,quoteLine,retestMode,entryTile,entryReason});
+      if(signal.zone)add('p',signal.side+' setup · Entry '+signal.zone.map(value=>priceText(symbol,value)).join(' – ')+
+        ' · Stop '+priceText(symbol,signal.stop)+' · Target '+priceText(symbol,signal.target),setup);
+      destination=add('details','',setup);
+      add('summary','Evidence and past results',destination);
+      add('p','The model estimates whether price hits the target before the stop within six hours. Timeouts count as missed targets.');
       if(signal.retest){
         add('p',retestDescription(symbol,signal.retest));
         const factors=(signal.assessment?.factors||[]).filter(([name,value])=>name!=='Intercept' && value!==0)
@@ -913,7 +1018,7 @@ function renderMarketReports(reports) {
             `No previously scored forecasts in the ${range} band in the recent sample.`);
         }
       }
-      if (signal.zone) add('p', `${signal.side} setup · zone ${signal.zone.map(value=>priceText(symbol,value)).join('–')} · stop ${priceText(symbol,signal.stop)} · target ${priceText(symbol,signal.target)}`);
+
       const details = add('details', '');
       add('summary', `Recent test · ${pct(strategy.holdout.win_rate)} wins · ${strategy.holdout.trades} trades`, details);
       const h=strategy.holdout;
@@ -963,9 +1068,29 @@ function renderMarketReports(reports) {
     return card;
   });
   const host = $('marketReports');
-  const expanded = Array.from(host.querySelectorAll('details'), item => item.open);
+  // Keep open panels tied to their market and setup when optional reports appear or disappear.
+  function indexPanels(root){
+    const panels=new Map();
+    for(const item of root.querySelectorAll('details')){
+      const summary=item.querySelector(':scope > summary');
+      const parent=item.parentElement.closest('details');
+      const label=summary?.querySelector('strong')?.textContent||summary?.textContent||'';
+      const key=[item.closest('[data-report]').dataset.report,item.closest('[data-area]')?.dataset.area,
+        item.closest('[data-setup]')?.dataset.setup,parent?.dataset.panelKey,
+        label.startsWith('Recent test ·')?'Recent test':label].join('/');
+      item.dataset.panelKey=key;
+      panels.set(key,item);
+    }
+    return panels;
+  }
+  const previous=indexPanels(host);
+  const focused=document.activeElement?.closest('summary')?.parentElement?.dataset.panelKey;
   host.replaceChildren(...markets);
-  host.querySelectorAll('details').forEach((item, index) => { item.open = expanded[index] || false; });
+  showAnalysis();
+  const panels=indexPanels(host);
+  for(const [key,panel] of panels)panel.open=previous.get(key)?.open??false;
+  if(focused)panels.get(focused)?.querySelector('summary')?.focus({preventScroll:true});
+
   updateLiveViews();
 }
 function retestDescription(symbol,r){
@@ -1414,7 +1539,7 @@ const appViews=[
     elements:[$('trading'),$('tradeControlCard'),$('decisions')]},
   {key:'scalp',title:'Aurum Scalp',description:'Everyday trading strategy',elements:[scalpPanel]},
   {key:'accountTrades',title:'Account trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
-  {key:'analyzer',title:'Market signals',description:'H4 context · H1 structure · M15 entry',elements:[$('analyzer')]},
+  {key:'analyzer',title:'Market signals',description:'Choose Gold or Bitcoin to see the current decision and what Aurum is waiting for.',elements:[$('analyzer')]},
   {key:'sandbox',title:'Strategy sandbox',description:'Gold paper trials and daily results',elements:[compressionPanel,forwardPanel]},
   {key:'learning',title:'Strategy research',description:'Historical tests, pattern matching and training reports',elements:[$('learning')]},
   {key:'settings',title:'Bot settings',description:'Appearance, risk limits, strategy versions and code updates',elements:[$('strategies'),$('riskPanel'),appearancePanel,$('updates')]},
@@ -1438,7 +1563,7 @@ for(const view of appViews){
     layout.append(...view.elements);
     section.append(layout);
   }else{
-    if(view.key==='analyzer')mountQuotes(section);
+
     section.append(...view.elements);
   }
   $('workspace').append(section);
