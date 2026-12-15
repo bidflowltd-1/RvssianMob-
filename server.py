@@ -27,7 +27,27 @@ from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
-VERSION='0.32.10'
+import demo_execution as demo
+demo_arm={}
+VERSION='0.32.10-demo-test'
+
+def process_demo(account):
+    gold=broker.for_symbol('XAUUSDm')
+    a=gold.mt5.account_info()
+    if not a or a.trade_mode!=gold.mt5.ACCOUNT_TRADE_MODE_DEMO or (a.login,a.server)!=account:
+        demo_arm.clear()
+        return
+    if demo_arm and (demo_arm['account']!=account or not scalp_access().get('enabled') or training_status['status'] in ('queued','running')):
+        demo_arm.clear()
+    if not a.trade_allowed or not gold.mt5.terminal_info().trade_allowed:
+        demo_arm.clear()
+        return
+    for result in gold.close_expired_patterns(demo.MAGIC,account,scalp_demo=True):
+        log('scalp_demo_exit',result)
+    if demo_arm:
+        snapshot['demo_status']=demo.run(gold,account,live_feed.read(),demo_arm['variant'],
+                                         demo_arm['at'],state,write_state,log)
+
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'private'
 DATA.mkdir(exist_ok=True)
@@ -127,7 +147,7 @@ def run_update(pull=False):
         with lock:
             if restart_required:
                 return {'message':'Code was updated. Restart Aurum to load it.'}
-            if pull and state['armed']:
+            if pull and (state['armed'] or demo_arm):
                 raise ValueError('Disarm the bot before pulling code.')
             if pull and training_status['status'] in ('queued','running'):
                 raise ValueError('Wait for training to finish before pulling code.')
@@ -332,12 +352,14 @@ def worker(symbol):
                                 execution_symbols=(strategy['rules'].get('symbols',list(SUPPORTED_SYMBOLS))
                                     if strategy['rules'].get('engine')=='patterns' else [symbol]))
                 if state['live'] and not status['trade_allowed']:
+                    demo_arm.clear()
                     state['armed']=False
                     state['live']=False
                     write_state()
                     log('blocked','MT5 live trading permission was removed. Bot disarmed.')
                 account_id=f"{status['server']}:{status['account']}:{status['symbol']}"
                 if state['last_account']!=account_id:
+                    demo_arm.clear()
                     state['armed']=False
                     state['live']=False
                     state['last_account']=account_id
@@ -399,8 +421,16 @@ def worker(symbol):
                         if pattern_logs.get(decision['symbol'])!=signature:
                             log('pattern_decision',decision)
                             pattern_logs[decision['symbol']]=signature
+                try:
+                    process_demo(account)
+                except Exception as exc:
+                    snapshot['demo_status']=str(exc)
+                    if demo_arm:
+                        demo_arm.clear()
+                        log('scalp_demo_stopped',str(exc))
         except Exception as exc:
             with lock:
+                demo_arm.clear()
                 if state['armed'] or state['live']:
                     state['armed']=False
                     state['live']=False
@@ -502,7 +532,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         with lock:
             if path=='/api/status':
-                self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access(),
+                self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access(),demo_variant=demo_arm.get('variant'),
                               member_paper_main=bool(paired_controls(snapshot.get('account')).get('main'))),'settings':state})
                 return
             if path=='/api/training':self.reply(200,training_status);return
@@ -580,6 +610,29 @@ class Handler(BaseHTTPRequestHandler):
                            expires=time.monotonic()+45)
                     self.reply(200,{'main':member_lease['main'],'scalp':member_lease['scalp']})
                 return
+            if self.path=='/api/scalp-demo':
+                if self.client_address[0] not in ('127.0.0.1','::1'):
+                    self.reply(403,{'error':'Local control only.'});return
+                with lock:
+                    variant=body.get('variant')
+                    if variant is None:
+                        demo_arm.clear()
+                        snapshot['demo_status']='Demo entries off.'
+                    else:
+                        access=scalp_access()
+                        if not access.get('enabled') or access.get('account')!=body.get('account'):
+                            raise ValueError('Enable Scalp for the connected account first.')
+                        if variant not in demo.OPTIONS or training_status['status'] in ('queued','running') or restart_required:
+                            raise ValueError('Select a strategy and wait for training or restart.')
+                        a=snapshot['account']
+                        account=(a['account'],a['server'])
+                        try:broker.check_demo(account)
+                        except Exception as exc:raise ValueError(str(exc))
+                        if update_lock.locked():raise ValueError('Update in progress.')
+                        demo_arm.update(account=account,variant=variant,at=time.time())
+                        snapshot['demo_status']='Waiting for a new completed minute.'
+                    self.reply(200,{'variant':demo_arm.get('variant')})
+                return
             if self.path=='/api/scalp':
                 with lock:
                     access=scalp_access()
@@ -592,6 +645,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Refresh the connected account and try again.')
                     path=DATA/'scalp-preferences.json'
                     selected=json.loads(path.read_text(encoding='utf8')) if path.exists() else {}
+                    if not body['enabled']:demo_arm.clear()
                     selected[access['account']]=body['enabled']
                     temp=path.with_suffix('.tmp')
                     temp.write_text(json.dumps(selected),encoding='utf8')
@@ -604,6 +658,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Finish the code update and restart Aurum before training.')
                     if training_status['status'] in ('queued','running'):
                         raise ValueError('Training is already queued or running.')
+                    demo_arm.clear()
                     state.update(armed=False,live=False)
                     write_state()
                     training_status.update(status='queued',message='Training queued. Bot disarmed.')
@@ -643,12 +698,14 @@ class Handler(BaseHTTPRequestHandler):
                     if 'armed' in changes or 'live' in changes:
                         changes['member_permit']=None
                         member_lease.clear()
+                    if changes.get('armed') is False or changes.get('live') is False:demo_arm.clear()
                     state.update(changes)
                     write_state();log('settings',{k:v for k,v in changes.items() if k!='member_permit'})
                     self.reply(200,{'settings':state})
                 return
             if self.path=='/api/strategies':
                 with lock:
+                    demo_arm.clear()
                     state['armed']=False
                     state['live']=False
                     write_state()
@@ -658,6 +715,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path=='/api/strategies/rollback':
                 with lock:
+                    demo_arm.clear()
                     state['armed']=False
                     state['live']=False
                     write_state()
@@ -667,6 +725,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path=='/api/strategies/activate':
                 with lock:
+                    demo_arm.clear()
                     state['armed']=False
                     state['live']=False
                     write_state()
