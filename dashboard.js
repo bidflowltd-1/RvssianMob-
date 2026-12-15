@@ -1208,9 +1208,21 @@ async function refresh(){
   setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
   const access=r.scalp;
   scalpEnabled=Boolean(access?.enabled);
+  const db=$('demoScalp');
+  db.disabled=!r.demo_variant&&!scalpEnabled;
+  db.textContent=r.demo_variant?'Stop demo entries':'Arm MT5 demo entries';
+  scalpVariant.disabled=Boolean(r.demo_variant);
+  if(r.demo_variant)scalpVariant.value=r.demo_variant;
+  $('demoState').textContent=(r.demo_variant?'Demo on. ':'Demo off. ')+(r.demo_status||'Uses the selected strategy and existing risk limits.');
+  db.onclick=async()=>{
+    db.disabled=true;
+    try{await api('scalp-demo',{variant:r.demo_variant?null:scalpVariant.value,account:access?.account})}
+    catch(e){notice(e.message)}
+    finally{db.disabled=false}
+  };
   renderScalpSignal();
   if(location.hash==='#scalp')renderScalpResearch();
-  const scalpStatus=access?.status||(!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
+  const scalpStatus=r.demo_variant?'MT5 demo entries armed for gold':access?.status||(!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
     access.enabled?'Enabled · gold paper signals':'Off');
   for(const id of ['scalpOverview','scalpDetail']){
     setText(id,scalpStatus);
@@ -1453,6 +1465,8 @@ scalpPanel.insertAdjacentHTML('beforeend',`
     <option value="compression-retest">Compression breakout retest</option>
   </select></label>
   <div id="scalpSignal" role="status"></div>
+  <button type="button" id="demoScalp" disabled>Arm MT5 demo entries</button>
+  <p id="demoState" role="status"></p>
   <p id="scalpQuota"></p>
   <p id="scalpRisk" role="status"></p>
   <div id="scalpReview"></div>

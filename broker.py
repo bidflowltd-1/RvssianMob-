@@ -64,7 +64,7 @@ class MT5Broker:
         if positions is None or orders is None:raise RuntimeError(f'Cannot read {self.symbol} exposure.')
         return bool(positions or orders)
     def execute(self,direction,atr,risk_percent,daily_limit,max_lots,magic,dry_run=True,rules=None,
-                plan=None,expected_account=None,before_submit=None):
+                plan=None,expected_account=None,before_submit=None,scalp_demo=False):
         from strategies import DEFAULT_RULES
         rules = rules or DEFAULT_RULES
         m=self.mt5;status=self.status();symbol=m.symbol_info(self.symbol);tick=m.symbol_info_tick(self.symbol)
@@ -77,7 +77,11 @@ class MT5Broker:
         if not all(isfinite(v) and v>0 for v in (tick.bid,tick.ask)) or tick.ask<tick.bid or not -2<=time.time()-tick.time<=10:
             raise RuntimeError('A fresh valid broker quote is required.')
         if self.occupied():raise RuntimeError(f'{self.symbol} already has an open position or pending order.')
-        if tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds the active strategy limit.')
+        if scalp_demo:
+            if not plan or self.symbol!='XAUUSDm':raise RuntimeError('Gold setup required.')
+            self.check_demo(expected_account)
+            validate_scalp_tick(tick,plan,direction)
+        elif tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds the active strategy limit.')
         net=self.day_net();start_balance=status['balance']-net
         remaining=start_balance*daily_limit/100+net
         cash=min(status['equity']*risk_percent/100,remaining)
@@ -109,7 +113,7 @@ class MT5Broker:
         volume=round(minvol+floor((raw-minvol)/symbol.volume_step+1e-9)*symbol.volume_step,8)
         request=dict(action=m.TRADE_ACTION_DEAL,symbol=self.symbol,volume=volume,type=side,
                      price=entry,sl=stop,tp=target,deviation=10,magic=magic,
-                     comment='Aurum pattern' if plan else 'Aurum structure')
+                     comment='Aurum scalp demo' if scalp_demo else 'Aurum pattern' if plan else 'Aurum structure')
         if symbol.filling_mode & m.SYMBOL_FILLING_FOK:request['type_filling']=m.ORDER_FILLING_FOK
         elif symbol.filling_mode & m.SYMBOL_FILLING_IOC:request['type_filling']=m.ORDER_FILLING_IOC
         elif symbol.trade_exemode!=m.SYMBOL_TRADE_EXECUTION_MARKET:request['type_filling']=m.ORDER_FILLING_RETURN
@@ -135,6 +139,9 @@ class MT5Broker:
                 raise RuntimeError('Price moved beyond the sized risk allowance.')
         if self.occupied():raise RuntimeError('A position or pending order appeared during order checking.')
         if before_submit:before_submit(request)
+        if scalp_demo:
+            validate_scalp_tick(m.symbol_info_tick(self.symbol),plan,direction,worst_entry)
+            self.check_demo(expected_account)
         result=m.order_send(request)
         if result is None or result.retcode not in (m.TRADE_RETCODE_DONE,m.TRADE_RETCODE_DONE_PARTIAL,m.TRADE_RETCODE_PLACED):
             raise RuntimeError(f'Broker rejected order: {result}')
@@ -142,7 +149,16 @@ class MT5Broker:
                     broker_comment=result.comment,fill_price=float(result.price) if result.deal else None,
                     request=request,risk_budget=cash)
 
-    def close_expired_patterns(self,magic,expected_account):
+    def check_demo(self,expected_account):
+        m=self.mt5
+        t=m.terminal_info()
+        a=m.account_info()
+        if (not t or not t.connected or not t.trade_allowed or getattr(t,'tradeapi_disabled',False)
+            or not a or a.trade_mode!=m.ACCOUNT_TRADE_MODE_DEMO or not a.trade_allowed
+            or not getattr(a,'trade_expert',True) or (a.login,a.server)!=expected_account):
+            raise RuntimeError('A trade-enabled matching MT5 demo account is required.')
+
+    def close_expired_patterns(self,magic,expected_account,scalp_demo=False):
         """Close owned pattern positions after 24 completed M15 candles."""
         m=self.mt5
         status=self.status()
@@ -152,13 +168,17 @@ class MT5Broker:
         orders=m.orders_get(symbol=self.symbol)
         if positions is None or orders is None:
             raise RuntimeError('Cannot verify open positions and pending exits.')
-        owned=[p for p in positions if p.magic==magic and p.comment.startswith('Aurum pattern')]
+        if scalp_demo:self.check_demo(expected_account)
+        tag='Aurum scalp demo' if scalp_demo else 'Aurum pattern'
+        owned=[p for p in positions if p.magic==magic and p.comment.startswith(tag)]
         if not owned:return []
-        bars=m.copy_rates_from_pos(self.symbol,m.TIMEFRAME_M15,1,24)
+        from scalp import HOLD
+        frame,period,count=(m.TIMEFRAME_M1,60,HOLD) if scalp_demo else (m.TIMEFRAME_M15,900,24)
+        bars=m.copy_rates_from_pos(self.symbol,frame,1,count)
         if bars is None:raise RuntimeError('M15 history is unavailable for timed exits.')
         results=[]
         for position in owned:
-            if sum(int(bar['time'])>=position.time//900*900 for bar in bars)<24:
+            if sum(int(bar['time'])>=position.time//period*period for bar in bars)<count:
                 continue
             if any(getattr(order,'position_id',0)==position.ticket for order in orders):
                 continue
@@ -168,7 +188,7 @@ class MT5Broker:
             side=m.ORDER_TYPE_SELL if position.type==m.ORDER_TYPE_BUY else m.ORDER_TYPE_BUY
             request=dict(action=m.TRADE_ACTION_DEAL,position=int(position.ticket),symbol=self.symbol,
                          volume=float(position.volume),type=side,price=float(tick.bid if side==m.ORDER_TYPE_SELL else tick.ask),
-                         deviation=10,magic=magic,comment='Aurum pattern timeout')
+                         deviation=10,magic=magic,comment=tag+' timeout')
             info=m.symbol_info(self.symbol)
             if info.filling_mode & m.SYMBOL_FILLING_FOK:request['type_filling']=m.ORDER_FILLING_FOK
             elif info.filling_mode & m.SYMBOL_FILLING_IOC:request['type_filling']=m.ORDER_FILLING_IOC
@@ -180,9 +200,22 @@ class MT5Broker:
             current=self.status()
             if (current['account'],current['server'])!=expected_account or not current['trade_allowed']:
                 raise RuntimeError('Account changed before timed exit submission.')
+            if scalp_demo:self.check_demo(expected_account)
             result=m.order_send(request)
             if result is None or result.retcode not in (m.TRADE_RETCODE_DONE,m.TRADE_RETCODE_DONE_PARTIAL,m.TRADE_RETCODE_PLACED):
                 raise RuntimeError(f'Timed exit rejected: {result}')
             results.append(dict(position=int(position.ticket),order=int(result.order),deal=int(result.deal),
-                                retcode=int(result.retcode),request=request,reason='24 completed M15 candles elapsed.'))
+                                retcode=int(result.retcode),request=request,reason=f'{count} completed M{period//60} candles elapsed.'))
         return results
+
+def validate_scalp_tick(tick,plan,direction,worst=None):
+    now=time.time()
+    stamp=(getattr(tick,'time_msc',0) or tick.time*1000)/1000 if tick else 0
+    if not tick or not -2<=now-stamp<=10 or not plan['time']+60<=stamp<plan['time']+120 or not plan['time']+60<=now<plan['time']+120:
+        raise RuntimeError('Waiting for a current M1 entry tick.')
+    price=tick.ask if direction==1 else tick.bid
+    risk=direction*(price-plan['stop'])
+    if (not 0<tick.bid<=tick.ask or not plan['zone'][0]<=price<=plan['zone'][1]
+        or risk<=0 or tick.ask-tick.bid>.10*risk or direction*(plan['target']-price)<=0
+        or (worst is not None and direction*(price-worst)>0)):
+        raise RuntimeError('Scalp quote outside the original signal limits.')

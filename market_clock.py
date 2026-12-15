@@ -13,7 +13,10 @@ def assess_candles(analyzed_open,current_open,closed_open,tick_at,now=None):
     ready=False
     if now-tick_at < -2 or now-tick_at > 10:
         code='clock_or_quote'
-        reason='MT5 quote time differs from the Windows clock. Check Windows time synchronization and the MT5 connection.'
+        reason=('MT5 quote is ahead of the Windows clock.' if tick_at>now else 'MT5 quote is over 10 seconds old. Check the feed, session and Windows clock.')
+    elif current_open+900<=now<current_open+910:
+        code='rollover'
+        reason='Waiting for MT5 to publish the new M15 candle.'
     elif tick_at<current_open-2 or tick_at>=current_open+900:
         code='history_lag'
         reason='Live quote time and the terminal M15 history disagree. Waiting for MT5 candle history to synchronize.'
@@ -32,6 +35,14 @@ def assess_candles(analyzed_open,current_open,closed_open,tick_at,now=None):
 
 
 def read_candle_clock(mt5,symbol,analyzed_open=None):
+    result=_read_clock(mt5,symbol,analyzed_open)
+    if result.get('code') in ('clock_or_quote','history_lag','rollover'):
+        time.sleep(.15)
+        result=_read_clock(mt5,symbol,analyzed_open)
+    return result
+
+
+def _read_clock(mt5,symbol,analyzed_open):
     rows=mt5.copy_rates_from_pos(symbol,mt5.TIMEFRAME_M15,0,2)
     tick=mt5.symbol_info_tick(symbol)
     if rows is None or len(rows)<2:
