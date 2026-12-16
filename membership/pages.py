@@ -12,10 +12,223 @@ def date(seconds):
     return datetime.fromtimestamp(seconds,timezone.utc).strftime("%d %b %Y %H:%M UTC") if seconds else "—"
 
 
+# The member portal is server-rendered. No client scripts or trading credentials.
+ICONS = {
+    'LayoutDashboard': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>',
+    'Bot': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>',
+    'Monitor': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>',
+    'ChartCandlestick': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5v4"/><rect width="4" height="6" x="7" y="9" rx="1"/><path d="M9 15v2"/><path d="M17 3v2"/><rect width="4" height="8" x="15" y="5" rx="1"/><path d="M17 13v3"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/></svg>',
+    'Wallet': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>',
+    'ShieldCheck': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>',
+    'Layers': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>',
+    'Bitcoin': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.767 19.089c4.924.868 6.14-6.025 1.216-6.894m-1.216 6.894L5.86 18.047m5.908 1.042-.347 1.97m1.563-8.864c4.924.869 6.14-6.025 1.215-6.893m-1.215 6.893-3.94-.694m5.155-6.2L8.29 4.26m5.908 1.042.348-1.97M7.48 20.364l3.126-17.727"/></svg>',
+    'Zap': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>',
+    'ArrowRight': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+    'Radio': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16.247 7.761a6 6 0 0 1 0 8.478"/><path d="M19.075 4.933a10 10 0 0 1 0 14.134"/><path d="M4.925 19.067a10 10 0 0 1 0-14.134"/><path d="M7.753 16.239a6 6 0 0 1 0-8.478"/><circle cx="12" cy="12" r="2"/></svg>',
+    'Activity': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>',
+    'History': '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>',
+}
+
+
+def icon(key):
+    return ICONS[key]
+
+
+def brand():
+    return "<a class='brand' href='/'><img width='40' height='40' src='/icon-192.png' alt=''>Aurum</a>"
+
+
+def document(title, body):
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            "<meta name='theme-color' content='#0c1016'><link rel='icon' href='/icon-192.png'>"
+            "<link rel='stylesheet' href='/style.css'><title>"+esc(title)+" · Aurum Members</title>"
+            "</head><body>"+body+"</body></html>")
+
+
 def page(title,body):
-    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>"
-            "<link rel='stylesheet' href='/style.css'><title>"+esc(title)+" · Aurum</title></head><body><header>"
-            "<a class='brand' href='/'>Aurum</a><span>Members</span></header><main><h1>"+esc(title)+"</h1>"+body+"</main></body></html>")
+    size="wide" if title=="Administration" else "narrow"
+    return document(title,f"<header>{brand()}<a href='/'>Member dashboard</a></header>"
+                    f"<main class='{size}'><h1>{esc(title)}</h1>{body}</main>")
+
+
+def access_page(csrf,signup=False):
+    title="Create your account" if signup else "Welcome back"
+    subtitle="Get gold and Bitcoin market updates with a free account." if signup else "Sign in to your Aurum membership."
+    fields=field("Email","email","email")+field("Password","password","password")
+    if signup:
+        fields=fields.replace("type='password'", "type='password' minlength='12' autocomplete='new-password'")
+        fields+="<small>Use at least 12 characters.</small>"
+        action=form("/signup",csrf,fields,"Create free account")
+        link="Already a member? <a href='/'>Sign in</a>"
+    else:
+        fields=fields.replace("type='password'", "type='password' autocomplete='current-password'")
+        fields+="<details><summary>Administrator sign-in</summary>"+field("Authenticator code","otp","text",False)+"</details>"
+        action=form("/login",csrf,fields,"Sign in")
+        link="New to Aurum? <a href='/?view=signup'>Create an account</a>"
+    return document(title,f"""<main class="access"><article>{brand()}<small class="kicker">Member portal</small>
+        <h1>{title}</h1><p>{subtitle}</p>{action}<p class="foot">{link}</p>
+        </article></main>""")
+
+
+def pairing_page(code):
+    return page("Pair MT5",f"""<article><small class="kicker">One-time pairing code</small>
+        <code>{esc(code)}</code><p>Use this private code within 10 minutes. Keep it on your own devices.</p>
+        <ol><li>On the PC running MT5, check the account and disarm Aurum.</li>
+        <li>Open <b>Pair-Member-Terminal.cmd</b> in your Aurum folder.</li>
+        <li>Enter this portal’s address, then the code above. Keep the connector running.</li></ol>
+        <p>Pairing replaces the previous connection and resets both selections.</p>
+        <a class="button" href="/?view=terminal">Check connection</a></article>""")
+
+
+ROUTES = {
+    "overview": ("Overview","LayoutDashboard","Your membership, saved choices and Windows connection"),
+    "bots": ("My bots","Bot","Select paper trading and signal preferences"),
+    "terminal": ("MT5 connection","Monitor","Pair and manage your Windows connector"),
+    "markets": ("Markets","ChartCandlestick","Published updates from completed 15-minute candles"),
+    "billing": ("Membership","Wallet","Plan, renewal and payment history"),
+}
+
+
+def link(view):
+    return "/" if view=="overview" else "/?view="+view
+
+
+def navigation(u,csrf,view):
+    links=""
+    for key,(label,glyph,_) in ROUTES.items():
+        active=" aria-current='page'" if key==view else ""
+        links+=f"<a href='{link(key)}'{active}>{icon(glyph)}{label}</a>"
+    if u["admin"]:
+        links+="<a href='/admin'>"+icon("ShieldCheck")+"Administration</a>"
+    return f"""<aside>{brand()}<small class="kicker">Member portal</small>
+        <nav aria-label="Member navigation">{links}</nav>
+        <footer><span>{esc(u['email'])}</span>{form('/logout',csrf,'','Sign out')}</footer></aside>"""
+
+
+def metric(glyph,label,value,detail):
+    return f"<article class='metric'><small class='kicker'>{icon(glyph)}{label}</small><strong>{esc(value)}</strong><small>{esc(detail)}</small></article>"
+
+
+def markets(db):
+    cards=[]
+    for symbol,title,glyph in [('XAUUSDm','Gold','Layers'),('BTCUSDm','Bitcoin','Bitcoin')]:
+        m=db.execute("SELECT * FROM market WHERE symbol=?",(symbol,)).fetchone()
+        caption="M15 close · "+date(m['at']) if m else "No published candle"
+        text=esc(m['headline']) if m else "Waiting for the next published market update."
+        cards.append(f"""<article class="market"><h3>{icon(glyph)}{title}<small>{symbol}</small></h3>
+            <p>{text}</p><small>{caption}</small></article>""")
+    return "<div class='grid'>"+''.join(cards)+"</div>"
+
+
+def bot_panel(u,csrf,paid,paired,editable):
+    choices=""
+    for key,title,glyph,description in [
+        ('main','Aurum Main','Bot','Gold and Bitcoin · Paper trading'),
+        ('scalp','Aurum Scalp','Zap','Gold · Scalp signals')]:
+        saved=paid and bool(u[key])
+        text=f"<span class='tile'>{icon(glyph)}</span><span><b>{title}</b><small>{description}</small></span>"
+        if editable and paid:
+            checked=" checked" if saved else ""
+            choices+=f"<label class='choice'>{text}<input type='checkbox' name='{key}'{checked}></label>"
+        else:
+            state=("Selected" if saved else "Off") if paid else "Premium"
+            choices+=f"<div class='choice'>{text}<span class='badge {'ok' if saved else ''}'>{state}</span></div>"
+    if editable and paid:
+        choices=form("/preferences",csrf,choices,"Save bot choices")
+    elif paid:
+        choices+="<a class='jump' href='/?view=bots'>Manage choices "+icon("ArrowRight")+"</a>"
+    else:
+        choices+="<a class='jump' href='/?view=billing'>Explore Premium "+icon("ArrowRight")+"</a>"
+    if not paid:
+        note="Premium unlocks bot selection and terminal pairing."
+    elif not paired:
+        note="Pair your terminal first. Pairing resets both selections."
+    else:
+        note="These are saved choices. Check the connector report for applied settings."
+    return f"<article><h2>{icon('Bot')}My bots</h2>{choices}<p class='fine'>{note}</p></article>"
+
+
+def terminal_panel(d,csrf,paid,status,full):
+    paired=d and d['token']
+    online=status=='Online'
+    title=f"<h2>{icon('Monitor')}MT5 connection<span class='badge {'ok' if online else ''}'>{status}</span></h2>"
+    if paired:
+        body=f"""<small>Paired terminal</small><h3>{esc(d['terminal'])}</h3>
+            <div class="report"><small>Last connector report</small><p>{esc(d['detail'] or 'Awaiting first sync')}</p></div>
+            <small>Last contact · {date(d['seen'])}</small>"""
+        if not online:
+            body+="<p>Open Start-Member-Connector.cmd on the paired PC and refresh this page.</p>"
+    elif paid:
+        body="<p>Connect the Windows PC running Aurum and MT5. Once paired, you can save your choices in My bots.</p>"
+    else:
+        body="<p>Connect one Windows terminal with Premium. You can still read market updates on the free plan.</p>"
+    if not full:
+        body+=f"<a class='jump' href='/?view=terminal'>Connection details {icon('ArrowRight')}</a>"
+    else:
+        if paid:
+            body+="<p>Pairing a replacement disconnects the previous terminal and clears both bot choices.</p>"
+            body+=form("/new-code",csrf,"","Create pairing code")
+        else:
+            body+="<a class='jump' href='/?view=billing'>View membership</a>"
+        if paired:
+            body+="<details><summary>Disconnect terminal</summary><p>This revokes the connector and clears both saved choices. It does not close MT5 positions.</p>"+form("/unlink",csrf,"","Disconnect terminal")+"</details>"
+    return "<article>"+title+body+"</article>"
+
+
+def membership(u,csrf,paid,mode,price):
+    name="Premium" if paid else "Free membership"
+    expiry="Access through "+date(u['until']) if paid else "Your free plan includes the market overview."
+    action="Renew Premium" if paid else "Get Premium"
+    if mode=="preview":
+        checkout="<p>Checkout is disabled on this preview.</p>"
+    elif mode=="demo":
+        checkout="<p class='report'>Test checkout only. No funds are required.</p>"+form("/checkout",csrf,"","Create test invoice")
+    else:
+        checkout=form("/checkout",csrf,"",action+" · Create invoice")
+    return f"""<div class="grid"><article><h2>{icon('ShieldCheck')}Current plan</h2>
+        <h3>{name}</h3><p>{expiry}</p><small>{esc(u['email'])}</small></article>
+        <article><h2>{icon('Wallet')}Premium</h2><h3>US${esc(price)} / 30 days</h3>
+        <p>Includes Main paper trading, Scalp signals and Windows pairing. Payment uses USDC on Solana.</p>
+        {checkout}</article></div>"""
+
+
+def dashboard(db,u,csrf,mode,price,view="overview"):
+    if view not in ROUTES:view="overview"
+    now=time()
+    paid=u['until']>now
+    d=db.execute("SELECT * FROM devices WHERE uid=?",(u['id'],)).fetchone()
+    paired=bool(d and d['token'])
+    status=("Online" if now-d['seen']<70 else "Offline") if paired else "Not paired"
+    plan="Premium" if paid else "Free"
+    title,_,subtitle=ROUTES[view]
+    body=""
+    if view=="overview":
+        count=int(bool(u['main']))+int(bool(u['scalp'])) if paid else 0
+        body="<div class='metrics'>"+metric('ShieldCheck','Membership',plan,'Until '+date(u['until']) if paid else 'Market access')
+        body+=metric('Layers','Bot choices',f'{count} of 2','Saved selections' if paid else 'Premium feature')
+        body+=metric('Radio','Connector',status,'Last contact '+date(d['seen']) if paired else 'Windows terminal')+"</div>"
+        body+="<div class='grid'>"+bot_panel(u,csrf,paid,paired,False)+terminal_panel(d,csrf,paid,status,False)+"</div>"
+        body+="<div class='row'><h2>"+icon('Activity')+"Market updates</h2><a href='/?view=markets'>View markets →</a></div>"+markets(db)
+    elif view=="bots":
+        body="<div class='grid'>"+bot_panel(u,csrf,paid,paired,True)+terminal_panel(d,csrf,paid,status,False)+"</div>"
+        body+="<article><h2>How choices work</h2><p>Choose either bot, both or neither, then save. Keep the connector running and refresh to see its next report. Main uses paper mode. Scalp sends signals to the paired dashboard. Broker orders require separate controls on your Windows PC.</p></article>"
+    elif view=="terminal":
+        body="<div class='grid'>"+terminal_panel(d,csrf,paid,status,True)+"""<article>
+            <h2>Connect your PC</h2><ol><li>Sign in to MT5 and check the account. Disarm the local bot and disable order sending.</li>
+            <li>Create a code here. Open <b>Pair-Member-Terminal.cmd</b> on Windows and enter this portal’s address and the code.</li>
+            <li>Keep the connector running. Refresh this page to check its report, then save your choices in <a href="/?view=bots">My bots</a>.</li></ol>
+            <p>For later sessions use <b>Start-Member-Connector.cmd</b>. Online means the connector checked in within 70 seconds. Review its report for any errors.</p></article></div>"""
+    elif view=="markets":
+        body=markets(db)+"<article><h2>Reading the updates</h2><p>Each update describes the latest published 15-minute candle. Check its time in UTC. These are market observations, not live quotes or instructions to trade.</p></article>"
+    else:
+        body=membership(u,csrf,paid,mode,price)+"<article><h2>"+icon('History')+"Payment history</h2>"+invoice_rows(db,u)+"</article>"
+    label={"demo":"Test billing","preview":"Preview"}.get(mode,"")
+    tag=f"<span class='badge'>{label}</span>" if label else ""
+    return document(title,navigation(u,csrf,view)+f"""<main class="workspace">
+        <div class="row"><div><h1>{title}</h1><p>{subtitle}</p></div>{tag}</div>
+        {body}<small class="stamp">Updated {date(now)} · <a href="{link(view)}">Refresh</a></small></main>""")
+
 
 
 def field(label,name,kind="text",required=True):
@@ -27,7 +240,7 @@ def form(path,csrf,fields,action):
 
 
 def table(headers,rows):
-    if not rows:return "<p>No records yet.</p>"
+    if not rows:return "<p class='empty'>No records yet.</p>"
     return "<div class='scroll'><table><thead><tr>"+''.join("<th>"+esc(h)+"</th>" for h in headers)+"</tr></thead><tbody>"+''.join(
         "<tr>"+''.join("<td>"+c+"</td>" for c in row)+"</tr>" for row in rows)+"</tbody></table></div>"
 
@@ -43,44 +256,17 @@ def invoice_rows(db,user=None):
         [f"<a href='/invoice?id={r['id']}'>{r['id'][:10]}</a>",esc(r["email"]),esc(r["usd"]),esc(r["status"]),date(r["created"])] for r in items])
 
 
-def dashboard(db,u,csrf,mode,price):
-    paid=u['until']>time()
-    account="<div class='bar'><span>"+esc(u['email'])+"</span>"+("<a href='/admin'>Administration</a>" if u["admin"] else "")+form("/logout",csrf,"","Sign out")+"</div>"
-    cards=[]
-    for symbol,title in [('XAUUSDm','Gold'),('BTCUSDm','Bitcoin')]:
-        m=db.execute("SELECT * FROM market WHERE symbol=?",(symbol,)).fetchone()
-        cards.append("<article><small>"+symbol+"</small><h2>"+title+"</h2><p>"+(esc(m['headline']) if m else "Waiting for a published market update.")+"</p>"+("<small>Last candle · "+date(m['at'])+"</small>" if m else "")+"</article>")
-    plan="<h2>"+("Premium" if paid else "Free membership")+"</h2><p>"+("Access through "+date(u['until']) if paid else "Premium includes Main and Scalp selection and Windows terminal pairing.")+"</p>"
-    plan+=form("/checkout",csrf,"",("Renew" if paid else "Get Premium")+f" · USDC equivalent of US${price} / 30 days")
-    if mode=="demo":plan+="<small>Test checkout · No funds required</small>"
-    controls="<h2>My bots</h2>"
-    if paid:
-        switches=""
-        for key,title,description in [('main','Aurum Main','Higher-timeframe strategy · paper execution'),('scalp','Aurum Scalp','Gold M3/M5 Fibonacci signals · open the Scalp tab on your paired terminal')]:
-            switches+=f"<label class='choice'><input type='checkbox' name='{key}' {'checked' if u[key] else ''}><span><b>{title}</b><small>{description}</small></span></label>"
-        controls+=form("/preferences",csrf,switches,"Save bot choices")
-    else:controls+="<p>Premium members can select Main, Scalp, or both.</p>"
-    d=db.execute("SELECT * FROM devices WHERE uid=?",(u['id'],)).fetchone()
-    terminal="<h2>MT5 connection</h2>"
-    if d and d['token']:
-        terminal+="<p>"+("Online" if time()-d['seen']<70 else "Offline")+" · "+esc(d['terminal'])+"</p><p>"+esc(d['detail'])+"</p><small>Last contact · "+date(d['seen'])+"</small>"+form("/unlink",csrf,"","Disconnect terminal")
-    elif paid:terminal+="<p>Pair the connector on the Windows PC or VPS running your MT5 account.</p>"
-    else:terminal+="<p>Available with Premium.</p>"
-    if paid:terminal+=form("/new-code",csrf,"","Create pairing code")
-    return page("Member dashboard",account+"<div class='grid'>"+''.join(cards)+"<article>"+plan+"</article><article>"+controls+"</article><article>"+terminal+"</article></div><section><h2>Payment history</h2>"+invoice_rows(db,u)+"</section>")
-
-
 def admin_page(db,csrf):
     members=db.execute("""SELECT m.email,m.until,m.admin,d.seen FROM members m
        LEFT JOIN devices d ON m.id=d.uid ORDER BY m.id DESC""").fetchall()
     rows=[[esc(r['email']),('Premium' if r['until']>time() else 'Free'),date(r['until']),date(r['seen'])] for r in members]
-    return page("Administration","<a href='/'>Return to dashboard</a><section><h2>Members</h2>"+
+    return page("Administration","<section><h2>Members</h2>"+
                 table(["Email","Membership","Expires","Connector last seen"],rows)+"</section><section><h2>Crypto invoices</h2>"+
                 invoice_rows(db)+"</section>")
 
 
 def invoice_page(r,csrf,admin=False,review=None,demo=False):
-    content=f"<p><a href='/'>Member dashboard</a></p><article><small>Premium · 30 days</small><h2>US${esc(r['usd'])} in USDC</h2><p>Status · {esc(r['status'])}</p>"
+    content=f"<article><small>Premium · 30 days</small><h2>US${esc(r['usd'])} in USDC</h2><p>Status · {esc(r['status'])}</p>"
     if r['mode']=='demo':
         content+="<p>Simulated invoice. No payment address is issued.</p>"
         if demo and not r['paid']:

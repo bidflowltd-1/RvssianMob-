@@ -31,6 +31,37 @@ class MembershipTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as caught:fn(*args)
         self.assertEqual(caught.exception.code,code)
         caught.exception.close()
+    def test_member_navigation_and_checkout_modes(self):
+        logo=self.client.open(self.url+'/icon-192.png')
+        self.assertEqual(logo.headers['Content-Type'],'image/png')
+        self.assertTrue(logo.read().startswith(b'\x89PNG'))
+        self.form('/signup',dict(email='free@example.test',password='long-test-password'))
+        self.assertNotIn("action='/preferences'",self.get('/?view=bots'))
+        self.assertNotIn("action='/new-code'",self.get('/?view=terminal'))
+        self.assertIn('Create test invoice',self.get('/?view=billing'))
+        with patch.object(app,'MODE','preview'):
+            page=self.get('/?view=billing')
+            self.assertIn('Checkout is disabled',page)
+            self.assertNotIn("action='/checkout'",page)
+
+    def test_offline_report_and_saved_choice(self):
+        self.form('/signup',dict(email='paid@example.test',password='long-test-password'))
+        with closing(app.connect()) as db,db:
+            db.execute('UPDATE members SET until=?',(app.now()+3600,))
+        code=re.search('<code>([A-F0-9]+)</code>',self.form('/new-code',{})).group(1)
+        token=self.rpc('/pair',dict(terminal='Demo:123',code=code))['token']
+        self.form('/preferences',dict(scalp='on'))
+        self.rpc('/sync',dict(terminal='Demo:123',detail='<b>pending</b>'),{'Authorization':'Bearer '+token})
+        self.assertIn('Online',self.get())
+        with closing(app.connect()) as db,db:
+            db.execute('UPDATE devices SET seen=?',(app.now()-80,))
+        page=self.get('/?view=bots')
+        self.assertIn('Offline',page)
+        self.assertIn("name='scalp' checked",page)
+        self.assertNotIn("name='main' checked",page)
+        self.assertIn('&lt;b&gt;pending&lt;/b&gt;',page)
+        self.assertNotIn(token,page)
+
     def test_member_lifecycle(self):
         self.form('/signup',dict(email='one@example.test',password='long-test-password'))
         self.denied(403,self.get,'/admin')
