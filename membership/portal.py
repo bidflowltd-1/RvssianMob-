@@ -20,7 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
-from pages import page, form, field, table, esc, date
+from pages import page, esc, pairing_page, access_page
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get("AURUM_MEMBER_DB", ROOT.parent / "private" / ("membership-"+os.environ.get("AURUM_PAYMENTS","demo")+".sqlite")))
@@ -202,7 +202,7 @@ class Site(BaseHTTPRequestHandler):
         pass
 
     def send(self,status,body="",content="text/html; charset=utf-8",location=None):
-        data=body.encode()
+        data=body if isinstance(body,bytes) else body.encode()
         self.send_response(status)
         self.send_header("Content-Type",content)
         self.send_header("Content-Length",str(len(data)))
@@ -260,6 +260,8 @@ class Site(BaseHTTPRequestHandler):
 
     def route(self,db,post):
         path=urlsplit(self.path).path
+        if path=="/icon-192.png" and not post:
+            return self.send(200,(ROOT.parent/"icon-192.png").read_bytes(),"image/png")
         if path=="/style.css" and not post:
             return self.send(200,(ROOT/"style.css").read_text(encoding="utf8"),"text/css")
         raw=b""
@@ -367,7 +369,7 @@ class Site(BaseHTTPRequestHandler):
                 with db:
                     db.execute("INSERT INTO devices(uid,code,deadline) VALUES(?,?,?) ON CONFLICT(uid) DO UPDATE SET code=excluded.code,deadline=excluded.deadline",
                                (uid,digest(code),now()+600))
-                return self.send(200,page("Pair MT5",f"<p>Enter this one-time code in your Aurum Windows connector within ten minutes.</p><code>{code}</code><p><a href='/'>Back to dashboard</a></p>"))
+                return self.send(200,pairing_page(code))
             elif path=="/unlink":
                 with db:
                     db.execute("DELETE FROM devices WHERE uid=?",(uid,))
@@ -388,12 +390,9 @@ class Site(BaseHTTPRequestHandler):
                 return self.send(303,location="/invoice?id="+ref)
             else:raise Invalid("Unknown action.",404)
             return self.send(303,location="/")
+        view=parse_qs(urlsplit(self.path).query).get("view",["overview"])[0]
         if not user:
-            credentials=field("Email","email","email")+field("Password","password","password")
-            return self.send(200,page("Member access","<main class='grid'><section><h2>Sign in</h2>"+
-                form("/login",csrf,credentials+field("Admin authenticator code","otp","text",False),"Sign in")+
-                "</section><section><h2>Create your account</h2><p>Explore the gold and Bitcoin market overview.</p>"+
-                form("/signup",csrf,credentials,"Create free account")+"</section></main>"))
+            return self.send(200,access_page(csrf,view=="signup"))
         from pages import dashboard, admin_page, invoice_page
         if path=="/admin":
             need(user["admin"],"Administrator access required.",403)
@@ -412,7 +411,7 @@ class Site(BaseHTTPRequestHandler):
             review=db.execute("SELECT note FROM reviews WHERE invoice=?",(ref,)).fetchone() if user["admin"] else None
             demo=MODE=="demo" and urlsplit(ORIGIN).hostname in ("localhost","127.0.0.1") and inv["uid"]==user["id"]
             return self.send(200,invoice_page(inv,csrf,user["admin"],review,demo))
-        return self.send(200,dashboard(db,user,csrf,MODE,PRICE))
+        return self.send(200,dashboard(db,user,csrf,MODE,PRICE,view))
 
 
 def reset_password(email, password):

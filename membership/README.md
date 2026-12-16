@@ -12,7 +12,7 @@ Use the [`render-member-portal` branch](https://github.com/bidflowltd-1/RvssianM
 
 ## Local preview
 
-Run **Start-Member-Portal.cmd**, then open http://127.0.0.1:8790. Create a member account, choose Premium, and select **Simulate payment confirmation** on the test invoice. The simulation credits the same 30-day entitlement as a verified payment. Demo mode uses a separate database from live mode. Main and Scalp selections start off. Scalp is a selectable strategy slot awaiting rules.
+Run **Start-Member-Portal.cmd**, then open http://127.0.0.1:8790. Create a member account, open **Membership** and choose **Create test invoice**, and select **Simulate payment confirmation** on the test invoice. The simulation credits the same 30-day entitlement as a verified payment. Demo mode uses a separate database from live mode. Main and Scalp selections start off. Use **Overview** to compare saved choices with the latest connector report.
 
 For admin access, run `python membership/portal.py admin owner@example.com` from the repository. Choose a password and enter the displayed setup key into an authenticator app. Use a new email address. The command intentionally does not promote an existing member who might have registered that address. Visit /admin after signing in with the password and current authenticator code. Admins can see members, expiry dates, device activity and invoices, recheck provider payments, and record review notes. Refunds require manual review.
 
@@ -34,7 +34,7 @@ Start `python membership/portal.py serve`. Test valid, incorrect-asset, underpai
 
 1. Install Aurum 0.30.0 or later beside MT5. Keep MT5 signed in and Aurum running. Disarm local execution and disable its live order setting before delegating paper control.
 2. In the member dashboard, create a one-time pairing code. In the installed Aurum launcher, click **Pair member account** and enter the pairing code for the hosted portal. From a source checkout, run **Pair-Member-Terminal.cmd** and enter the portal origin and code. Pairing binds one connector to the member and the exact MT5 server/login. Pairing a replacement resets bot selections and revokes the prior credential.
-3. Select Main, Scalp, or both in **My bots**. The connector only initiates outbound HTTPS (HTTP loopback for local testing). The local admin token stays on the Windows machine. Successful sync grants a 45-second paper-control lease. Disconnecting, subscription expiry, a terminal switch, or loss of connectivity ends new delegated activity on lease expiry or sooner. Main uses the existing risk checks in paper mode. Scalp records selection only until the strategy is implemented.
+3. Select Main, Scalp, or both in **My bots**. The connector only initiates outbound HTTPS (HTTP loopback for local testing). The local admin token stays on the Windows machine. Successful sync grants a 45-second paper-control lease. Disconnecting, subscription expiry, a terminal switch, or loss of connectivity ends new delegated activity on lease expiry or sooner. Main uses the existing risk checks in paper mode. Scalp enables gold signals on the paired Windows dashboard. Online indicates a check-in within 70 seconds. It does not guarantee an active control lease.
 4. On later starts, run `.venv-mt5\Scripts\python.exe membership\connector.py run` locally. On the terminal dashboard, manual arming, disarming or changing the live toggle cancels remote permission. Restart the connector locally to resume after disarming. Use **Disconnect terminal** in the portal to revoke the credential. No subscription or browser control authorizes real-money orders.
 
 ## Free market overview
@@ -43,4 +43,4 @@ Set a strong random `AURUM_MARKET_KEY` on the member service and on a single ope
 
 ## Checks
 
-Run `python -m unittest discover -s membership` for checkout, access control and pairing tests. Production deployment, merchant credentials, real-chain settlement and the Scalp entry/exit strategy are separate from the local preview.
+Run `python -m unittest discover -s membership` for checkout, access control and pairing tests. Production deployment, merchant credentials, real-chain settlement and order execution are separate from the local preview.
