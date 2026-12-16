@@ -1,11 +1,33 @@
 """Read positions, pending orders and execution history from the signed-in MT5 account."""
 from datetime import datetime, timedelta, timezone
 from time import time
+from demo_execution import MAGIC as SCALP_MAGIC
 
 SYMBOLS = ('XAUUSDm','BTCUSDm')
 ORDER_TYPES = {0:'Buy',1:'Sell',2:'Buy limit',3:'Sell limit',4:'Buy stop',
                5:'Sell stop',6:'Buy stop limit',7:'Sell stop limit'}
 ENTRIES = {0:'Entry',1:'Exit',2:'Reversal',3:'Close by'}
+
+
+def trade_source(identifier, main_magic):
+    """Identify the sender of this MT5 record, including manual exits."""
+    if identifier == SCALP_MAGIC:
+        return 'Aurum Scalp'
+    if identifier == 0:
+        return 'Manual'
+    if identifier is not None and identifier == main_magic:
+        return 'Aurum Main'
+    return 'Other'
+
+
+def label_live_positions(feed, main_magic):
+    result = dict(feed, bot_magic=main_magic)
+    if feed.get('positions') is not None:
+        result['positions'] = [
+            dict(p, source=trade_source(p.get('magic'), main_magic))
+            for p in feed['positions']
+        ]
+    return result
 
 
 def trade_snapshot(mt5, magic):
@@ -25,7 +47,7 @@ def trade_snapshot(mt5, magic):
         raise RuntimeError('MT5 account changed while loading trades. Waiting for a fresh snapshot.')
 
     def origin(row):
-        return 'Aurum' if row.magic==magic else 'Other / manual'
+        return trade_source(getattr(row, 'magic', None), magic)
 
     open_positions = [
         dict(ticket=int(p.ticket),symbol=p.symbol,side=ORDER_TYPES.get(p.type,str(p.type)),

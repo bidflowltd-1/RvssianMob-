@@ -38,29 +38,79 @@ function quoteFresh(symbol){
   const age=quote?(liveClock()-quote.time_msc/1000):Infinity;
   return feedFresh()&&age>=-2&&age<=10;
 }
+// Keep a short, per-account sequence of fresh bids in memory only.
+const bidHistory=new Map();
+function drawBidTrace(row,symbol,quote){
+  const canvas=row.querySelector('canvas');
+  const key=JSON.stringify([liveData?.server,liveData?.account]);
+  let history=bidHistory.get(symbol);
+  if(!quoteFresh(symbol)||!Number.isFinite(quote?.bid)){
+    bidHistory.delete(symbol);
+    canvas.hidden=true;
+    return;
+  }
+  if(!history||history.key!==key||quote.time_msc<history.time||quote.time_msc-history.time>10000){
+    history={key,prices:[],time:null};
+    bidHistory.set(symbol,history);
+  }
+  if(quote.time_msc===history.time)return;
+  history.time=quote.time_msc;
+  const prices=history.prices;
+  prices.push(quote.bid);
+  if(prices.length>60)prices.shift();
+  canvas.hidden=prices.length<3;
+  if(canvas.hidden)return;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return;
+  const low=Math.min(...prices),high=Math.max(...prices);
+  const delta=prices[prices.length-1]-prices[0];
+  const color=getComputedStyle(row).getPropertyValue(delta===0?'--muted':delta>0?'--green':'--red').trim();
+  const {width:w,height:h}=canvas;
+  ctx.clearRect(0,0,w,h);
+  ctx.beginPath();
+  prices.forEach((bid,i)=>{
+    const x=4+(w-8)*i/(prices.length-1);
+    const y=high===low?h/2:6+(h-14)*(high-bid)/(high-low);
+    if(!i)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+  });
+  ctx.lineJoin='round';ctx.lineWidth=3;ctx.strokeStyle=color;ctx.stroke();
+  const fade=ctx.createLinearGradient(0,0,0,h);
+  fade.addColorStop(0,color);fade.addColorStop(1,'transparent');
+  ctx.lineTo(w-4,h);ctx.lineTo(4,h);ctx.closePath();
+  ctx.fillStyle=fade;ctx.globalAlpha=.23;ctx.fill();ctx.globalAlpha=1;
+  canvas.title=symbol+' · Last '+prices.length+' bid samples · '+(delta===0?'Flat':delta>0?'Up':'Down')+' '+priceText(symbol,Math.abs(delta));
+  canvas.setAttribute('aria-label',canvas.title);
+}
+
 function mountQuotes(parent){
   const panel=document.createElement('article');
   panel.className='live-quotes';
-  panel.innerHTML='<h2>Market prices</h2><p class="quote-status" role="status">Connecting to live MT5 feed…</p><div class="quote-grid"></div>';
+  panel.innerHTML='<header class="section-head"><h2><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg> Market watch</h2><a href="#analyzer" class="jump">Signals <svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></header><p class="quote-status" role="status">Connecting to live MT5 feed…</p><div class="quote-grid"></div>';
   parent.append(panel);
   quoteContainers.push(panel);
 }
 function updateLiveViews(){
+  const fresh=feedFresh()&&['XAUUSDm','BTCUSDm'].every(quoteFresh);
+  $('feedState').dataset.fresh=String(!!fresh);
+  setText('feedState',fresh?'Live prices':liveData?'Feed delayed':'Waiting for feed');
   renderScalpSignal();
   for(const panel of quoteContainers){
     panel.querySelector('.quote-status').textContent=liveData?.error||
-      (!feedFresh()?'Live reader delayed, unavailable or waiting for account sync.':'MT5 account '+liveData.account+' · feed updated independently of training');
+      (!feedFresh()?'Live reader delayed, unavailable or waiting for account sync.':'');
     const grid=panel.querySelector('.quote-grid');
     for(const symbol of ['XAUUSDm','BTCUSDm']){
       let row=grid.querySelector('[data-symbol="'+symbol+'"]');
       if(!row){
         row=document.createElement('div');row.dataset.symbol=symbol;
-        row.innerHTML='<strong></strong><div class="quote-prices"><span class="bid"></span><span class="ask"></span></div><small></small>';
-        row.querySelector('strong').textContent=symbol;grid.append(row);
+        row.innerHTML='<strong></strong><canvas role="img" width="230" height="68" hidden></canvas><div class="quote-prices"><span class="bid"></span><span class="ask"></span></div><small></small>';
+        const gold=symbol==='XAUUSDm';
+        row.querySelector('strong').innerHTML=(gold?'<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg> Gold':'<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.767 19.089c4.924.868 6.14-6.025 1.216-6.894m-1.216 6.894L5.86 18.047m5.908 1.042-.347 1.97m1.563-8.864c4.924.869 6.14-6.025 1.215-6.893m-1.215 6.893-3.94-.694m5.155-6.2L8.29 4.26m5.908 1.042.348-1.97M7.48 20.364l3.126-17.727"/></svg> Bitcoin')+' <span>'+symbol+'</span>';
+        grid.append(row);
       }
       const quote=currentQuote(symbol);
-      row.querySelector('.bid').textContent='Bid '+priceText(symbol,quote?.bid);
-      row.querySelector('.ask').textContent='Ask '+priceText(symbol,quote?.ask);
+      drawBidTrace(row,symbol,quote);
+      row.querySelector('.bid').textContent=priceText(symbol,quote?.bid);
+      row.querySelector('.ask').textContent=priceText(symbol,quote?.ask);
       const age=quote?Math.max(0,liveClock()-quote.time_msc/1000):null;
       row.querySelector('small').textContent=quote?
         (quoteFresh(symbol)?'Fresh quote':'No recent tick')+' · last tick '+(age<60?age.toFixed(1)+'s ago':stamp(quote.time_msc/1000))+
@@ -133,15 +183,21 @@ tradePanel.innerHTML=`
   <p id="tradeAccountStatus" role="status">Waiting for MT5 account trades.</p>
   <div class="section-toolbar">
     <label>Market<select id="tradeMarket"><option value="">Both markets</option><option>XAUUSDm</option><option>BTCUSDm</option></select></label>
-    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum</option><option>Other / manual</option></select></label>
+    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum Main</option><option>Aurum Scalp</option><option>Manual</option><option>Other</option></select></label>
   </div>
   <div id="runningTrades"></div><div id="pendingTrades"></div>
   <details><summary>Trade history</summary><p id="tradeHistoryCoverage"></p><div id="executedTrades"></div></details>
-  <p class="training-note">Account records come from MT5. History lists executions, including partial fills and exits. Aurum identifies its orders by their magic number.</p>`;
+  <p class="training-note">Account records come from MT5. History lists executions, including partial fills and exits. Source follows each MT5 record. Manual means the identifier is zero. Other means the identifier is missing or unrecognized.</p>`;
 $('learning').parentElement.before(tradePanel);
 let lastTrades=null;
 let historySignature='',ordersSignature='';
 $('tradeMarket').onchange=$('tradeSource').onchange=()=>{if(lastTrades)renderTrades(lastTrades);};
+function sourceBadge(source){
+  const badge=document.createElement('span');
+  badge.className='trade-source';
+  badge.dataset.source=badge.textContent=source||'Other';
+  return badge;
+}
 function tradeTable(parent,caption,headings,rows){
   const wrapper=document.createElement('div');
   wrapper.className='table-scroll';
@@ -156,14 +212,19 @@ function tradeTable(parent,caption,headings,rows){
   const body=document.createElement('tbody');
   for(const values of rows){
     const row=document.createElement('tr');
-    for(const value of values){const cell=document.createElement('td');cell.textContent=value;row.append(cell);}
+    values.forEach((value,i)=>{
+      const cell=document.createElement('td');
+      if(headings[i]==='Source')cell.append(sourceBadge(value));
+      else cell.textContent=value;
+      row.append(cell);
+    });
     body.append(row);
   }
   table.append(body);wrapper.append(table);parent.append(wrapper);
 }
 function renderTrades(data){
   if(!data.error&&liveData?.account===data.account&&liveData?.server===data.server&&feedFresh()&&Array.isArray(liveData.positions)){
-    data={...data,positions:liveData.positions.map(p=>({...p,source:p.magic===liveData.bot_magic?'Aurum':'Other / manual'})),
+    data={...data,positions:liveData.positions,
       positions_updated_at:liveData.sampled_at};
   }
   lastTrades=data;
@@ -191,11 +252,12 @@ function renderTrades(data){
     add($('runningTrades'),'p','Floating P/L including swap · '+money(positions.reduce((total,p)=>total+p.profit+p.swap,0)));
     for(const p of positions){
       const card=add($('runningTrades'),'div','');card.className='trade-card';
+      card.append(sourceBadge(p.source));
       add(card,'h4',`${p.symbol} · ${p.side} · ${number(p.volume)} lots`);
       const profit=add(card,'strong',money(p.profit+p.swap));
       profit.className=p.profit+p.swap>=0?'positive':'negative';
       add(card,'p',`Entry ${price(p.symbol,p.entry)} · current ${price(p.symbol,p.current)} · stop ${price(p.symbol,p.stop)} · target ${price(p.symbol,p.target)}`);
-      add(card,'p',`Ticket ${p.ticket} · opened ${stamp(p.opened)} · ${p.source} · swap ${money(p.swap)}`);
+      add(card,'p',`Ticket ${p.ticket} · opened ${stamp(p.opened)} · swap ${money(p.swap)}`);
     }
   }
   const nextOrders=JSON.stringify([market,source,orders,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
@@ -203,8 +265,8 @@ function renderTrades(data){
     ordersSignature=nextOrders;$('pendingTrades').replaceChildren();
     add($('pendingTrades'),'h3',`Pending orders · ${orders.length}`);
     if(!orders.length)add($('pendingTrades'),'p','No pending orders for this selection.');
-    else tradeTable($('pendingTrades'),'Pending orders',['Ticket','Market','Order','Lots','Entry','SL','TP','Source'],
-      orders.map(o=>[o.ticket,o.symbol,o.side,number(o.volume),price(o.symbol,o.entry),price(o.symbol,o.stop),price(o.symbol,o.target),o.source]));
+    else tradeTable($('pendingTrades'),'Pending orders',['Ticket','Source','Market','Order','Lots','Entry','SL','TP'],
+      orders.map(o=>[o.ticket,o.source,o.symbol,o.side,number(o.volume),price(o.symbol,o.entry),price(o.symbol,o.stop),price(o.symbol,o.target)]));
   }
   setText('tradeHistoryCoverage',`Last 90 days from ${stamp(data.history_from)} · showing ${deals.length} filtered executions from the latest ${data.deals.length} of ${data.history_total} records for both markets. Net includes recorded profit, commission, swap and fee on each execution.`);
   const nextHistory=JSON.stringify([data.account,data.server,market,source,deals,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
@@ -212,9 +274,9 @@ function renderTrades(data){
   historySignature=nextHistory;$('executedTrades').replaceChildren();
   if(!deals.length)add($('executedTrades'),'p','No executions found for this selection.');
   else tradeTable($('executedTrades'),'MT5 execution history',
-    ['Time','Market','Execution','Lots','Fill','Net','Commission','Swap','Fee','Deal','Position','Source'],
-    deals.map(d=>[stamp(d.time),d.symbol,d.side+' · '+d.event,number(d.volume),price(d.symbol,d.price),
-      money(d.net),money(d.commission),money(d.swap),money(d.fee),d.ticket,d.position_id,d.source]));
+    ['Time','Source','Market','Execution','Lots','Fill','Net','Commission','Swap','Fee','Deal','Position'],
+    deals.map(d=>[stamp(d.time),d.source,d.symbol,d.side+' · '+d.event,number(d.volume),price(d.symbol,d.price),
+      money(d.net),money(d.commission),money(d.swap),money(d.fee),d.ticket,d.position_id]));
 }
 const trainingPanel=document.createElement('div');
 trainingPanel.innerHTML='<button id="trainMore">Retrain both markets</button><p id="trainingStatus" role="status"></p><details><summary>Training reports by market</summary><div id="trainingResults"></div></details>';
@@ -1198,13 +1260,18 @@ async function refresh(){
   expectedAccount=r.account?{account:r.account.account,server:r.account.server}:null;
   setText('connection',r.connection);
   $('connection').dataset.connected=String(r.connection==='connected');
-  setText('account',r.account?r.account.server+' · account '+r.account.account+' · '+r.account.symbol+' · equity '+r.account.currency+' '+r.account.equity.toFixed(2):r.last_error||'Waiting for terminal');
+  setText('account',r.account?r.account.server+' · '+r.account.account:r.last_error||'Waiting for terminal');
+  const amount=v=>Number.isFinite(v)?v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' '+r.account.currency:'—';
+  setText('equity',amount(r.account?.equity));
+  setText('balance','Balance  '+amount(r.account?.balance));
+  setText('build','Aurum  '+r.version);
+  setText('demoSummary',r.demo_variant?'Demo entries armed · '+(scalpNames[r.demo_variant]||'Daily review'):'Demo entries off');
   setText('mode',!s.armed?(r.member_paper_main?'Member paper':'Disarmed'):s.live?'Live':'Paper');
   $('mode').dataset.mode=!s.armed?'Disarmed':s.live?'Live':'Paper';
   setText('bar',r.symbol+' · '+(r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · '+priceText(r.symbol,r.last_close):'Waiting for closed candles'));
   const patterns=r.execution_engine==='patterns';
-  setText('engineSummary',patterns?'Executing M15 patterns with H1/H4 confirmation · '+(r.execution_symbols||[]).join(' + '):'Executing the previous H1 structure strategy');
-  if(patterns)setText('bar',r.execution_bar?'Latest evaluated M15 candle · '+stamp(r.execution_bar):'Waiting for current M15 analysis');
+  setText('engineSummary',patterns?'15-minute setups with 1-hour and 4-hour confirmation · '+(r.execution_symbols||[]).join(' + '):'H1 structure strategy');
+  if(patterns)setText('bar',r.execution_bar?'Last M15 · '+stamp(r.execution_bar):'Waiting for current M15 analysis');
   setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
   const access=r.scalp;
   scalpEnabled=Boolean(access?.enabled);
@@ -1213,6 +1280,7 @@ async function refresh(){
   db.textContent=r.demo_variant?'Stop demo entries':'Arm MT5 demo entries';
   scalpVariant.disabled=Boolean(r.demo_variant);
   if(r.demo_variant)scalpVariant.value=r.demo_variant;
+  explainScalp();
   $('demoState').textContent=(r.demo_variant?'Demo on. ':'Demo off. ')+(r.demo_status||'Uses the selected strategy and existing risk limits.');
   db.onclick=async()=>{
     db.disabled=true;
@@ -1243,7 +1311,7 @@ async function refresh(){
   $('arm').textContent=s.live?'Start live bot':'Start paper mode';
   $('live').disabled=!liveReady;
   setText('tradeStatus',!ready?'Connect to MT5 and load symbol history to start paper mode.'
-    :liveReady?'Paper and live controls are available.'
+    :s.live?'Orders go to the connected account. Verify demo or real in MT5.':liveReady?'Paper mode simulates orders locally.'
     :!r.account.account_trade_allowed?'MT5 account does not permit orders. Paper mode is available.'
     :'Enable Algo Trading in MT5 to make live controls available. Paper mode is available.');
   if(document.activeElement!==$('risk'))$('risk').value=s.risk_percent;
@@ -1277,7 +1345,7 @@ async function refresh(){
    if(token!==requestedToken)return;
    if(err.status===401)clearSession();
    else{
-     setText('connection','Unreachable');
+     setText('mode','Unknown');setText('account','Awaiting connection');setText('bar','Status unavailable');setText('connection','Unreachable');setText('equity','—');setText('balance','Unavailable');setText('demoSummary','Status unavailable');
      $('connection').dataset.connected='false';
      $('arm').disabled=true;$('live').disabled=true;
    }
@@ -1288,9 +1356,10 @@ function renderEvents(events){
   const expanded = new Set(Array.from($('events').querySelectorAll('details[open]'), el => el.dataset.key));
   $('events').replaceChildren(...events.map(e=>{
     const div=document.createElement('div');div.className='event';
+    div.dataset.category=/order|exit|scalp_demo_(intent|result)/.test(e.kind)?'orders':/decision|blocked/.test(e.kind)?'signals':'system';
     const title=document.createElement('strong'),detail=document.createElement('div'),time=document.createElement('small');
     const d=e.detail;
-    title.textContent=e.kind;time.textContent=stamp(e.time);div.append(title,detail,time);
+    title.textContent=e.kind.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());time.textContent=stamp(e.time);div.append(title,detail,time);
     if(d?.engine==='patterns'){
       const signal=d.signal;
       const action=e.kind==='exit'?'Timed exit':e.kind==='order_intent'?'Order intent':
@@ -1317,7 +1386,25 @@ function renderEvents(events){
       div.append(more);return div;
     }
     if(!d?.symbol || !d.reason){
-      detail.textContent=typeof d==='string'?d:JSON.stringify(d);
+      if(typeof d==='string')detail.textContent=d;
+      else if(d){
+        const labels={live:'MT5 order permission',armed:'Main armed',max_lots:'Maximum lots',daily_limit:'Daily limit',risk_percent:'Risk per trade'};
+        detail.textContent=Object.entries(d).filter(([,v])=>v!=null&&typeof v!=='object')
+          .map(([k,v])=>(labels[k]||k.replaceAll('_',' '))+' '+(typeof v==='boolean'?(v?'on':'off'):v)).join(' · ');
+        if(d.request){
+          const request=d.request;
+          const line=document.createElement('p');
+          line.textContent=[request.symbol,request.volume+' lots','Price '+request.price,
+            request.sl?'SL '+request.sl:'',request.tp?'TP '+request.tp:''].filter(Boolean).join(' · ');
+          div.append(line);
+        }
+        if(Object.values(d).some(v=>v&&typeof v==='object')){
+          const raw=document.createElement('details'),summary=document.createElement('summary'),code=document.createElement('pre');
+          summary.textContent='Technical details';code.textContent=JSON.stringify(d,null,2);
+          raw.dataset.key=JSON.stringify([e.kind,e.time,d.order]);raw.open=expanded.has(raw.dataset.key);
+          raw.append(summary,code);div.append(raw);
+        }
+      }
       return div;
     }
     const setup=d.setup;
@@ -1351,6 +1438,7 @@ function renderEvents(events){
     div.append(more);
     return div;
   }));
+  filterActivity();
 }
 function clearSession(){
   clearTimeout(liveTimer);liveTimer=null;
@@ -1366,9 +1454,9 @@ function clearSession(){
 }
 const signOut=document.createElement('button');
 signOut.hidden=true;
-signOut.textContent='Sign out';
+signOut.innerHTML='<svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg> Sign out';
 signOut.onclick=()=>{clearSession();notice('Signed out.');};
-document.querySelector('.page-head').append(signOut);
+$('sessionActions').append(signOut);
 $('connect').onclick=async()=>{
   token=$('token').value.trim();
   $('token').value='';
@@ -1450,14 +1538,14 @@ function scalpControls(id){
   };
   return panel;
 }
-$('tradeControlCard').append(scalpControls('scalpOverview'));
+$('scalpSlot').append(scalpControls('scalpOverview'));
 const scalpPanel=document.createElement('article');
 scalpPanel.append(scalpControls('scalpDetail'));
 let scalpEnabled=false;
 const scalpNames={'fib-balanced':'Balanced Fib · 50–78.6%','fib-deep':'Deep Fib · 61.8–78.6%','compression-retest':'Compression breakout retest'};
 scalpPanel.insertAdjacentHTML('beforeend',`
   <h2>Gold scalp signals</h2>
-  <p>M3 and M5 set the structure. A closed M2 candle and an M1 break confirm entry. Stops use M1/M2 extremes. Targets use nearby M1/M2 levels within the M5 swing.</p>
+  <p>The 3- and 5-minute charts set direction. A closed 2-minute candle and a 1-minute break confirm the entry.</p>
   <label>Strategy<select id="scalpVariant">
     <option value="daily">Daily review recommendation</option>
     <option value="fib-balanced">Balanced Fib · 50–78.6%</option>
@@ -1549,14 +1637,14 @@ async function renderScalpResearch(){
   finally{scalpResearchPending=false;}
 }
 const appViews=[
-  {key:'trading',title:'Trading overview',description:'Connection, execution and recent decisions',
-    elements:[$('trading'),$('tradeControlCard'),$('decisions')]},
-  {key:'scalp',title:'Aurum Scalp',description:'Everyday trading strategy',elements:[scalpPanel]},
-  {key:'accountTrades',title:'Account trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
-  {key:'analyzer',title:'Market signals',description:'Choose Gold or Bitcoin to see the current decision and what Aurum is waiting for.',elements:[$('analyzer')]},
-  {key:'sandbox',title:'Strategy sandbox',description:'Gold paper trials and daily results',elements:[compressionPanel,forwardPanel]},
-  {key:'learning',title:'Strategy research',description:'Historical tests, pattern matching and training reports',elements:[$('learning')]},
-  {key:'settings',title:'Bot settings',description:'Appearance, risk limits, strategy versions and code updates',elements:[$('strategies'),$('riskPanel'),appearancePanel,$('updates')]},
+  {key:'trading',title:'Overview',description:'Account, markets and bot controls',
+    elements:[$('trading'),$('tradeControlCard'),$('companion'),$('portfolio'),$('paperMonitor'),$('decisions')]},
+  {key:'scalp',title:'Scalp',description:'Gold signals and demo execution',elements:[scalpPanel]},
+  {key:'accountTrades',title:'Trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
+  {key:'analyzer',title:'Signals',description:'Market direction, setups and entry conditions',elements:[$('analyzer')]},
+  {key:'sandbox',title:'Sandbox',description:'Gold paper trials and daily results',elements:[compressionPanel,forwardPanel]},
+  {key:'learning',title:'Learning',description:'Historical tests, pattern matching and training reports',elements:[$('learning')]},
+  {key:'settings',title:'Settings',description:'Appearance, risk limits, strategy versions and code updates',elements:[$('strategies'),$('riskPanel'),appearancePanel,$('updates')]},
 ];
 for(const view of appViews){
   const section=document.createElement('section');
@@ -1598,9 +1686,96 @@ function selectView(){
     if(current)link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
-  setText('viewTitle',active.title);setText('viewDescription',active.description);
+  document.title=active.title+' · Aurum';setText('viewTitle',active.title);setText('viewDescription',active.description);
   window.scrollTo(0,0);
 }
+$('guide').onclick=()=>$('help').showModal();
+const descriptions={
+  daily:'Checks the previous 20 days for a qualifying strategy. If none qualify, Scalp waits.',
+  'fib-balanced':'Looks for a pullback of 50% to 78.6% before confirmation.',
+  'fib-deep':'Waits for a deeper pullback of 61.8% to 78.6% before confirmation.',
+  'compression-retest':'Waits for a tight range to break and price to return to that level.'
+};
+const explain=document.createElement('p');
+scalpVariant.parentElement.after(explain);
+function explainScalp(){explain.textContent=descriptions[scalpVariant.value]||'';}
+scalpVariant.addEventListener('change',explainScalp);
+explainScalp();
+const scalpView=$('view-scalp');
+const scalpAccess=scalpPanel.firstElementChild;
+const accessCard=document.createElement('article');
+accessCard.append(scalpAccess,$('demoScalp'),$('demoState'));
+scalpView.append(accessCard);
+const studies=document.createElement('article');
+studies.append($('scalpReview'),$('scalpResearch'));
+scalpView.append(studies);
+const learning=$('view-learning');
+const comparisonCard=document.createElement('article');
+comparisonCard.append(strategyComparison);
+learning.append(comparisonCard);
+function organize(section,panels,names){
+  const tabs=document.createElement('div');
+  tabs.className='segments';
+  tabs.setAttribute('role','group');
+  tabs.setAttribute('aria-label',section.getAttribute('aria-label')||'Panels');
+  const buttons=names.map((label,i)=>{
+    const btn=document.createElement('button');
+    btn.textContent=label;
+    btn.type='button';
+    btn.onclick=()=>show(i);
+    tabs.append(btn);
+    return btn;
+  });
+  function show(index){
+    panels.forEach((p,i)=>{
+      p.hidden=i!==index;
+      buttons[i].setAttribute('aria-pressed',String(i===index));
+    });
+  }
+  section.prepend(tabs);
+  show(0);
+  return show;
+}
+const settingsPane=organize($('settings'),[$('riskPanel'),strategyPanel,appearancePanel,$('updates')],['Risk limits','Strategy','Appearance','Updates']);
+organize(learning,[$('learning'),comparisonCard],['Training & feedback','Strategy comparison']);
+organize($('view-sandbox'),[compressionPanel,forwardPanel],['Compression','Breakout trial']);
+const eventFilter=document.createElement('select');
+eventFilter.setAttribute('aria-label','Activity type');
+for(const [value,label] of [['all','All activity'],['orders','Orders & exits'],['signals','Decisions'],['system','System']]){
+  eventFilter.add(new Option(label,value));
+}
+$('decisions').querySelector('h2').append(eventFilter);
+function filterActivity(){
+  let count=0;
+  for(const item of $('events').children){
+    item.hidden=eventFilter.value!=='all'&&item.dataset.category!==eventFilter.value;
+    if(!item.hidden)count++;
+  }
+  $('events').classList.toggle('empty',!count);
+}
+eventFilter.onchange=filterActivity;
+const menu=document.createElement('button');
+menu.innerHTML='☰';
+menu.id='navToggle';
+menu.setAttribute('aria-label','Navigation');
+menu.setAttribute('aria-controls','routes');
+menu.setAttribute('aria-expanded','false');
+document.querySelector('.sidebar').prepend(menu);
+function toggleMenu(open){
+  menu.setAttribute('aria-expanded',String(open));
+  menu.textContent=open?'×':'☰';
+  document.querySelector('.sidebar').classList.toggle('expanded',open);
+}
+menu.onclick=()=>toggleMenu(menu.getAttribute('aria-expanded')!=='true');
+$('routes').onclick=()=>toggleMenu(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')toggleMenu(false);});
+function syncPanel(){
+  const panel={strategies:1,updates:3,riskPanel:0}[location.hash.slice(1)];
+  if(Number.isInteger(panel))settingsPane(panel);
+}
+window.addEventListener('hashchange',syncPanel);
+syncPanel();
+
 window.addEventListener('hashchange',selectView);
 selectView();
 const phoneHelp=document.createElement('details');
@@ -1621,7 +1796,7 @@ let installPrompt=null;
 const installButton=document.createElement('button');
 installButton.textContent='Install app';
 installButton.hidden=true;
-document.querySelector('.page-head').append(installButton);
+$('sessionActions').prepend(installButton);
 window.addEventListener('beforeinstallprompt',event=>{
   event.preventDefault();installPrompt=event;installButton.hidden=false;
 });
