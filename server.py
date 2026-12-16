@@ -20,7 +20,7 @@ from gold_trial import observe
 from compression_trial import compressed, observe_compression
 from code_updates import update_code
 from training import train_hourly,closed_rates
-from account_trades import trade_snapshot
+from account_trades import trade_snapshot, label_live_positions
 from live_feed import LiveFeed
 from execution import choose_pattern,run_pattern
 from market_clock import read_candle_clock
@@ -524,7 +524,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,json.loads(report.read_text(encoding='utf8')) if report.exists() else {})
             return
         if path=='/api/live':
-            self.reply(200,{**live_feed.read(),'bot_magic':state['magic']} if live_feed else {'error':'Live reader is starting.'})
+            self.reply(200,label_live_positions(live_feed.read(), state['magic']) if live_feed else {'error':'Live reader is starting.'})
             return
         if path=='/api/updates':
             try:self.reply(200,run_update())

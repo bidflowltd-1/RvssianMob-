@@ -133,15 +133,21 @@ tradePanel.innerHTML=`
   <p id="tradeAccountStatus" role="status">Waiting for MT5 account trades.</p>
   <div class="section-toolbar">
     <label>Market<select id="tradeMarket"><option value="">Both markets</option><option>XAUUSDm</option><option>BTCUSDm</option></select></label>
-    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum</option><option>Other / manual</option></select></label>
+    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum Main</option><option>Aurum Scalp</option><option>Manual</option><option>Other</option></select></label>
   </div>
   <div id="runningTrades"></div><div id="pendingTrades"></div>
   <details><summary>Trade history</summary><p id="tradeHistoryCoverage"></p><div id="executedTrades"></div></details>
-  <p class="training-note">Account records come from MT5. History lists executions, including partial fills and exits. Aurum identifies its orders by their magic number.</p>`;
+  <p class="training-note">Account records come from MT5. History lists executions, including partial fills and exits. Source follows each MT5 record. Manual means the identifier is zero. Other means the identifier is missing or unrecognized.</p>`;
 $('learning').parentElement.before(tradePanel);
 let lastTrades=null;
 let historySignature='',ordersSignature='';
 $('tradeMarket').onchange=$('tradeSource').onchange=()=>{if(lastTrades)renderTrades(lastTrades);};
+function sourceBadge(source){
+  const badge=document.createElement('span');
+  badge.className='trade-source';
+  badge.dataset.source=badge.textContent=source||'Other';
+  return badge;
+}
 function tradeTable(parent,caption,headings,rows){
   const wrapper=document.createElement('div');
   wrapper.className='table-scroll';
@@ -156,14 +162,19 @@ function tradeTable(parent,caption,headings,rows){
   const body=document.createElement('tbody');
   for(const values of rows){
     const row=document.createElement('tr');
-    for(const value of values){const cell=document.createElement('td');cell.textContent=value;row.append(cell);}
+    values.forEach((value,i)=>{
+      const cell=document.createElement('td');
+      if(headings[i]==='Source')cell.append(sourceBadge(value));
+      else cell.textContent=value;
+      row.append(cell);
+    });
     body.append(row);
   }
   table.append(body);wrapper.append(table);parent.append(wrapper);
 }
 function renderTrades(data){
   if(!data.error&&liveData?.account===data.account&&liveData?.server===data.server&&feedFresh()&&Array.isArray(liveData.positions)){
-    data={...data,positions:liveData.positions.map(p=>({...p,source:p.magic===liveData.bot_magic?'Aurum':'Other / manual'})),
+    data={...data,positions:liveData.positions,
       positions_updated_at:liveData.sampled_at};
   }
   lastTrades=data;
@@ -191,11 +202,12 @@ function renderTrades(data){
     add($('runningTrades'),'p','Floating P/L including swap · '+money(positions.reduce((total,p)=>total+p.profit+p.swap,0)));
     for(const p of positions){
       const card=add($('runningTrades'),'div','');card.className='trade-card';
+      card.append(sourceBadge(p.source));
       add(card,'h4',`${p.symbol} · ${p.side} · ${number(p.volume)} lots`);
       const profit=add(card,'strong',money(p.profit+p.swap));
       profit.className=p.profit+p.swap>=0?'positive':'negative';
       add(card,'p',`Entry ${price(p.symbol,p.entry)} · current ${price(p.symbol,p.current)} · stop ${price(p.symbol,p.stop)} · target ${price(p.symbol,p.target)}`);
-      add(card,'p',`Ticket ${p.ticket} · opened ${stamp(p.opened)} · ${p.source} · swap ${money(p.swap)}`);
+      add(card,'p',`Ticket ${p.ticket} · opened ${stamp(p.opened)} · swap ${money(p.swap)}`);
     }
   }
   const nextOrders=JSON.stringify([market,source,orders,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
@@ -203,8 +215,8 @@ function renderTrades(data){
     ordersSignature=nextOrders;$('pendingTrades').replaceChildren();
     add($('pendingTrades'),'h3',`Pending orders · ${orders.length}`);
     if(!orders.length)add($('pendingTrades'),'p','No pending orders for this selection.');
-    else tradeTable($('pendingTrades'),'Pending orders',['Ticket','Market','Order','Lots','Entry','SL','TP','Source'],
-      orders.map(o=>[o.ticket,o.symbol,o.side,number(o.volume),price(o.symbol,o.entry),price(o.symbol,o.stop),price(o.symbol,o.target),o.source]));
+    else tradeTable($('pendingTrades'),'Pending orders',['Ticket','Source','Market','Order','Lots','Entry','SL','TP'],
+      orders.map(o=>[o.ticket,o.source,o.symbol,o.side,number(o.volume),price(o.symbol,o.entry),price(o.symbol,o.stop),price(o.symbol,o.target)]));
   }
   setText('tradeHistoryCoverage',`Last 90 days from ${stamp(data.history_from)} · showing ${deals.length} filtered executions from the latest ${data.deals.length} of ${data.history_total} records for both markets. Net includes recorded profit, commission, swap and fee on each execution.`);
   const nextHistory=JSON.stringify([data.account,data.server,market,source,deals,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
@@ -212,9 +224,9 @@ function renderTrades(data){
   historySignature=nextHistory;$('executedTrades').replaceChildren();
   if(!deals.length)add($('executedTrades'),'p','No executions found for this selection.');
   else tradeTable($('executedTrades'),'MT5 execution history',
-    ['Time','Market','Execution','Lots','Fill','Net','Commission','Swap','Fee','Deal','Position','Source'],
-    deals.map(d=>[stamp(d.time),d.symbol,d.side+' · '+d.event,number(d.volume),price(d.symbol,d.price),
-      money(d.net),money(d.commission),money(d.swap),money(d.fee),d.ticket,d.position_id,d.source]));
+    ['Time','Source','Market','Execution','Lots','Fill','Net','Commission','Swap','Fee','Deal','Position'],
+    deals.map(d=>[stamp(d.time),d.source,d.symbol,d.side+' · '+d.event,number(d.volume),price(d.symbol,d.price),
+      money(d.net),money(d.commission),money(d.swap),money(d.fee),d.ticket,d.position_id]));
 }
 const trainingPanel=document.createElement('div');
 trainingPanel.innerHTML='<button id="trainMore">Retrain both markets</button><p id="trainingStatus" role="status"></p><details><summary>Training reports by market</summary><div id="trainingResults"></div></details>';

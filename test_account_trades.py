@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace as Row
-from account_trades import trade_snapshot
+from account_trades import trade_snapshot, label_live_positions, SCALP_MAGIC
 from analyzer import Candle,rejection_report
 
 
@@ -26,11 +26,36 @@ class TradeTests(unittest.TestCase):
         self.assertEqual(report['currency'],'GBP')
         self.assertAlmostEqual(report['floating'],4.8)
         self.assertEqual(report['history_total'],3)
-        self.assertEqual(report['deals'][0]['source'],'Other / manual')
+        self.assertEqual(report['deals'][0]['source'],'Manual')
         self.assertEqual(report['deals'][1]['event'],'Exit')
         self.assertAlmostEqual(report['deals'][1]['net'],9.2)
         self.assertEqual(report['orders'][0]['side'],'Sell limit')
-        self.assertEqual(report['positions'][0]['source'],'Aurum')
+        self.assertEqual(report['positions'][0]['source'],'Aurum Main')
+
+    def test_snapshot_and_live_labels_match(self):
+        for magic, label in [(SCALP_MAGIC, 'Aurum Scalp'), (777, 'Aurum Main'),
+                             (0, 'Manual'), (888, 'Other'), (None, 'Other')]:
+            with self.subTest(magic=magic):
+                mt = self.terminal()
+                position, order = mt.positions_get()[0], mt.orders_get()[0]
+                entry, exit_deal = mt.history_deals_get()[:2]
+                position.magic = order.magic = entry.magic = magic
+                exit_deal.magic = 0
+                mt.positions_get = lambda: [position]
+                mt.orders_get = lambda: [order]
+                mt.history_deals_get = lambda *args: [entry, exit_deal]
+                report = trade_snapshot(mt, 777)
+                self.assertEqual(report['positions'][0]['source'], label)
+                self.assertEqual(report['orders'][0]['source'], label)
+                self.assertEqual([d['source'] for d in report['deals']], ['Manual', label])
+                raw = {'positions': [{'magic': magic}]}
+                live = label_live_positions(raw, 777)
+                self.assertEqual(live['positions'][0]['source'], label)
+                self.assertNotIn('source', raw['positions'][0])
+
+    def test_missing_live_positions_remain_unavailable(self):
+        self.assertIsNone(label_live_positions({'positions': None}, 777)['positions'])
+        self.assertNotIn('positions', label_live_positions({'error': 'offline'}, 777))
 
     def test_failure_is_not_reported_as_empty_history(self):
         terminal=self.terminal()
