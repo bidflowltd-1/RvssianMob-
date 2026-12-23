@@ -1,0 +1,332 @@
+"""Adaptive, quote-driven Instant Scalp research. No broker order API is used."""
+from collections import deque
+from math import exp, isfinite
+import json
+import sqlite3
+import threading
+import time
+
+NAME = "Aurum Instant Scalp"
+SYMBOL = "XAUUSDm"
+HORIZON = 90
+MAX_GAP = 10
+EXTRA_COST_R = .04
+MIN_ROWS = 240
+
+def bounded(x):
+    return max(-3., min(3., x))
+
+def sigmoid(x):
+    return 1 / (1 + exp(-max(-30., min(30., x))))
+
+def quote(report, now):
+    q = report.get("quotes", {}).get(SYMBOL, {})
+    try:
+        bid, ask = float(q["bid"]), float(q["ask"])
+        stamp = float(q["time_msc"])/1000
+        sampled = float(report["sampled_at"])
+        if (report.get("error") or report.get("stale") or not report.get("reader_running")
+                or not report.get("account") or not report.get("server")
+                or not all(map(isfinite, (bid, ask, stamp, sampled)))
+                or not 0 < bid <= ask or not -2 <= now-stamp <= 10
+                or not -2 <= now-sampled <= 3):
+            return None
+        return (stamp, bid, ask)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+def features(history):
+    """Only sampled bid/ask history, not true market-wide volume or order flow."""
+    if len(history) < 30 or history[-1][0]-history[0][0] < 299:
+        return None
+    now, bid, ask = history[-1]
+    mid = (bid+ask)/2
+    samples = [(t, (b+a)/2) for t,b,a in history]
+    recent = [p for t,p in samples if now-t <= 60]
+    if len(recent) < 12:
+        return None
+    reach = max(recent)-min(recent)
+    spread = ask-bid
+    if reach <= 0:
+        return None
+    distance = max(reach*.65, spread*5, mid*1e-6)
+    def past(seconds):
+        return min(samples, key=lambda v:abs(v[0]-(now-seconds)))[1]
+    changes = [b-a for a,b in zip(recent,recent[1:]) if a!=b]
+    pressure = sum(1 if x>0 else -1 for x in changes)/max(1,len(changes))
+    return dict(vector=[bounded((mid-past(30))/distance),
+                         bounded((mid-past(120))/distance),
+                         bounded((mid-past(300))/distance),
+                         pressure, bounded((mid-(max(recent)+min(recent))/2)/distance),
+                         bounded(spread/distance)],
+                distance=distance, spread=spread, pressure=pressure)
+
+def vector(f, direction):
+    return [1., *(direction*x for x in f["vector"][:5]), f["vector"][5]]
+
+def net_r(side, entry, bid, ask, distance):
+    return side*((bid if side==1 else ask)-entry)/distance-EXTRA_COST_R
+
+def predict(weights, x):
+    return sigmoid(sum(w*v for w,v in zip(weights,x)))
+
+def fit(rows):
+    """Regularized logistic probability of a profitable 90-second quote outcome.
+    Hold out the final chronological 25%, with an embargo for overlapping labels.
+    """
+    if len(rows) < MIN_ROWS:
+        return None, "Collecting evidence (%d/%d observations)." % (len(rows), MIN_ROWS)
+    split = rows[int(len(rows)*.75)][0]
+    train = [r for r in rows if r[0]+HORIZON+MAX_GAP < split]
+    test = [r for r in rows if r[0]>=split]
+    if len(train)<150 or len(test)<50 or len({r[2]>0 for r in train})<2:
+        return None, "Waiting for varied, independent training examples."
+    w = [0.]*len(train[0][1])
+    for _ in range(60):
+        grad = [0.]*len(w)
+        for _,x,y in train:
+            error = predict(w,x)-(y>0)
+            for i,v in enumerate(x):
+                grad[i] += error*v
+        w = [v-.15*(grad[i]/len(train)+(.02*v if i else 0.)) for i,v in enumerate(w)]
+    prior = sum(y>0 for _,_,y in train)/len(train)
+    brier = sum((predict(w,x)-(y>0))**2 for _,x,y in test)/len(test)
+    baseline = sum((prior-(y>0))**2 for _,_,y in test)/len(test)
+    selected = [y for _,x,y in test if predict(w,x)>=.60]
+    evidence = "%d held-out observations; Brier %.3f vs %.3f baseline; %d qualified." % (len(test),brier,baseline,len(selected))
+    if brier >= baseline-.005 or len(selected)<20 or sum(selected)/len(selected)<=0:
+        return None, "Candidate rejected. "+evidence
+    return w, "Validated candidate. "+evidence
+
+class Engine:
+    def __init__(self, db):
+        self.db=db
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS observations
+        (account TEXT, moment INTEGER, direction INTEGER, features TEXT, result REAL,
+         PRIMARY KEY(account,moment,direction));
+        CREATE TABLE IF NOT EXISTS batches
+        (id INTEGER PRIMARY KEY, account TEXT, opened REAL, closed REAL, count INTEGER,
+         side INTEGER, entry REAL, distance REAL, result REAL, reason TEXT);
+        CREATE TABLE IF NOT EXISTS model_history
+        (account TEXT, day INTEGER, weights TEXT, evidence TEXT, PRIMARY KEY(account,day));
+        CREATE TABLE IF NOT EXISTS models
+        (account TEXT PRIMARY KEY, day INTEGER, weights TEXT, evidence TEXT);
+        """)
+        # A restart cannot fabricate an exit price during the downtime.
+        db.execute("UPDATE batches SET reason='Interrupted; outcome unknown',closed=? WHERE closed IS NULL",(time.time(),))
+        db.commit()
+        self.account=None
+        self.history=deque(maxlen=2400)
+        self.pending=[]
+        self.last_observation=None
+        self.model=None
+        self.model_day=None
+        self.evidence="Waiting for fresh quotes."
+        self.batch=None
+        self.last_close=0
+        self.last_tick=None
+        self.status="Waiting for fresh gold quotes."
+        self.decision="Wait"
+        self.probability=None
+        self.flow=None
+
+    def close(self, now, result, reason):
+        if self.batch:
+            self.db.execute("UPDATE batches SET closed=?,result=?,reason=? WHERE id=?",
+                            (now,result,reason,self.batch["id"]))
+            self.db.commit()
+            self.batch=None
+            self.last_close=now
+            self.status=reason
+
+    def reset_stream(self, now, reason):
+        self.close(now,None,reason)
+        self.history.clear()
+        self.pending=[]
+        self.last_observation=None
+        self.last_tick=None
+        self.decision="Wait"
+        self.probability=None
+        self.flow=None
+
+    def learn(self, now):
+        day=int(now//86400)
+        if self.model_day==day:
+            return
+        saved=self.db.execute("SELECT day,weights,evidence FROM models WHERE account=?",
+                              (self.account,)).fetchone()
+        if saved and saved[0]==day:
+            self.model=json.loads(saved[1])
+            self.model_day=day
+            self.evidence=saved[2]
+            return
+        rows=self.db.execute("SELECT moment,features,result FROM observations "
+                             "WHERE account=? AND moment<? AND moment>=? ORDER BY moment DESC,direction DESC LIMIT 6000",
+                             (self.account,day*86400-HORIZON-MAX_GAP,(day-30)*86400)).fetchall()
+        training=[(t,json.loads(x),y) for t,x,y in reversed(rows)]
+        self.model,self.evidence=fit(training)
+        self.model_day=day
+        self.db.execute("INSERT OR REPLACE INTO models VALUES(?,?,?,?)",
+                        (self.account,day,json.dumps(self.model),self.evidence))
+        self.db.execute("INSERT OR REPLACE INTO model_history VALUES(?,?,?,?)",
+                        (self.account,day,json.dumps(self.model),self.evidence))
+        self.db.execute("DELETE FROM model_history WHERE day<?",(day-90,))
+        self.db.execute("DELETE FROM observations WHERE moment<?",((day-31)*86400,))
+        self.db.commit()
+
+    def advance(self, report, now, enabled, count):
+        q=quote(report,now)
+        account="%s:%s"%(report.get("server"),report.get("account"))
+        if not q:
+            if self.last_tick is not None and now-self.last_tick>MAX_GAP:
+                self.reset_stream(now,"Feed interrupted; simulated exit unknown.")
+            self.status="Waiting for fresh gold quotes."
+            self.decision="Wait"
+            return
+        if account!=self.account:
+            self.reset_stream(now,"Account changed; simulated exit unknown.")
+            self.account=account
+            self.model_day=None
+            self.model=None
+            self.last_close=now
+        stamp,bid,ask=q
+        if self.last_tick is not None and stamp-self.last_tick>MAX_GAP:
+            self.reset_stream(now,"Quote gap; simulated exit unknown.")
+        if self.last_tick is not None and stamp<=self.last_tick:
+            return
+        self.last_tick=stamp
+        self.history.append(q)
+        while self.history and stamp-self.history[0][0]>310:
+            self.history.popleft()
+        if not self.batch:
+            self.learn(now)
+        # Every observation produces a label independent of whether paper mode is armed.
+        for item in tuple(self.pending):
+            t,f,entry_buy,entry_sell=item
+            if stamp>=t+HORIZON:
+                if stamp-t<=HORIZON+MAX_GAP:
+                    for direction,entry in ((1,entry_buy),(-1,entry_sell)):
+                        self.db.execute("INSERT OR IGNORE INTO observations VALUES(?,?,?,?,?)",
+                            (self.account,t,direction,json.dumps(vector(f,direction)),
+                             net_r(direction,entry,bid,ask,f["distance"])))
+                    self.db.commit()
+                self.pending.remove(item)
+        f=features(self.history)
+        minute=int(stamp//60)*60
+        if f and minute!=self.last_observation:
+            self.pending.append((int(stamp),f,ask,bid))
+            self.last_observation=minute
+        if self.batch:
+            b=self.batch
+            value=net_r(b["side"],b["entry"],bid,ask,b["distance"])
+            b["net_r"]=value
+            b["peak"]=max(b["peak"],value)
+            # Slippage and gaps are reflected by the observed executable quote.
+            threshold=max(-1.,b["peak"]-.15) if b["peak"]>=.20 else -1.
+            if value>=.35 or value<=threshold or stamp-b["opened"]>=HORIZON:
+                reason="Profit target" if value>=.35 else "Loss/trailing exit" if value<=threshold else "Timed exit"
+                self.close(now,value,reason)
+            else:
+                self.status="Managing simulated group."
+            return
+        if not f:
+            self.status="Collecting five minutes of fresh quote history."
+            self.decision="Wait"
+            return
+        self.flow=f["pressure"]
+        short,medium,long,pressure,location,spread=f["vector"]
+        direction=1 if short>0 and medium>0 and long>0 else -1 if short<0 and medium<0 and long<0 else 0
+        self.decision="Wait"
+        self.probability=None
+        if not direction or direction*short<.20 or direction*pressure<.15 or spread>.20:
+            self.status="Waiting for aligned momentum, quote pressure and low spread."
+            return
+        self.decision="Buy" if direction==1 else "Sell"
+        if self.model:
+            self.probability=predict(self.model,vector(f,direction))
+            if self.probability<.60:
+                self.status="Validated model rejected this candidate."
+                self.decision="Wait"
+                return
+        if not enabled:
+            self.status="Research running. Simulated batches paused."
+            return
+        day=int(now//86400)*86400
+        batches,loss,unknown=self.db.execute("SELECT COUNT(*),COALESCE(SUM(result),0),"
+              "COALESCE(SUM(CASE WHEN closed IS NOT NULL AND result IS NULL THEN 1 ELSE 0 END),0) "
+              "FROM batches WHERE account=? AND opened>=?",(self.account,day)).fetchone()
+        if batches>=5 or loss<=-2 or unknown or now-self.last_close<60:
+            self.status="Research limit, uncertain outcome or cooldown active."
+            self.decision="Wait"
+            return
+        entry=ask if direction==1 else bid
+        cursor=self.db.execute("INSERT INTO batches(account,opened,count,side,entry,distance,reason) "
+                               "VALUES(?,?,?,?,?,?,?)",
+                               (self.account,now,count,direction,entry,f["distance"],"Open simulation"))
+        self.db.commit()
+        self.batch=dict(id=cursor.lastrowid,opened=stamp,count=count,side=direction,entry=entry,
+                        distance=f["distance"],net_r=net_r(direction,entry,bid,ask,f["distance"]),peak=-1.)
+        self.status="Managing simulated group."
+
+    def snapshot(self, enabled, count):
+        rows=self.db.execute("SELECT opened,count,side,result,reason FROM batches "
+                             "WHERE account=? ORDER BY id DESC LIMIT 10",(self.account,)).fetchall()
+        observations=self.db.execute("SELECT COUNT(*) FROM observations WHERE account=?",(self.account,)).fetchone()[0]
+        return dict(enabled=enabled,count=count,decision=self.decision,status=self.status,
+                    pressure=self.flow,probability=self.probability,evidence=self.evidence,
+                    observations=observations,model="Validated" if self.model else "Rule-based research",
+                    batch=dict(self.batch) if self.batch else None,
+                    recent=[dict(opened=t,count=c,side=s,result=r,reason=reason) for t,c,s,r,reason in rows])
+
+class Observer:
+    """Independent worker: no MT5 calls and no trading state changes."""
+    def __init__(self,path,feed):
+        self.path,self.feed=path,feed
+        self.stop=threading.Event()
+        self.lock=threading.Lock()
+        self.enabled=False
+        self.count=3
+        self.report=dict(status="Starting Instant Scalp research.",enabled=False,count=3)
+        self.thread=threading.Thread(target=self.run,daemon=True)
+    def start(self):
+        self.thread.start()
+    def read(self):
+        with self.lock:
+            return dict(self.report,enabled=self.enabled,count=self.count)
+    def control(self,enabled,count):
+        if type(enabled) is not bool or type(count) is not int or not 1<=count<=10:
+            raise ValueError("Use a valid paper mode and 1–10 simulated positions.")
+        with self.lock:
+            if self.report.get("batch") and count!=self.count:
+                raise ValueError("Wait until the simulated group closes before changing group size.")
+            self.enabled,self.count=enabled,count
+            return self.read_unlocked()
+    def read_unlocked(self):
+        return dict(self.report,enabled=self.enabled,count=self.count)
+    def close(self):
+        self.stop.set()
+        self.thread.join(timeout=3)
+    def run(self):
+        db=None
+        engine=None
+        try:
+            db=sqlite3.connect(self.path,timeout=2)
+            engine=Engine(db)
+            while not self.stop.is_set():
+                with self.lock:
+                    enabled,count=self.enabled,self.count
+                engine.advance(self.feed.read(),time.time(),enabled,count)
+                report=engine.snapshot(enabled,count)
+                with self.lock:
+                    self.report=report
+                self.stop.wait(.5)
+        except Exception as exc:
+            with self.lock:
+                self.enabled=False
+                self.report=dict(status="Research stopped: "+str(exc)[:160],decision="Wait")
+        finally:
+            if engine:
+                engine.close(time.time(),None,"Host stopped; simulated outcome unknown.")
+            if db:
+                db.close()

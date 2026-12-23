@@ -70,6 +70,7 @@ def paired_controls(account):
     return {}
 live_feed=None
 prospective_observer=None
+instant_observer=None
 prospective_sent={}
 prospective_coverage_sent={}
 uno_process=None
@@ -528,6 +529,9 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/live':
             self.reply(200,label_live_positions(live_feed.read(), state['magic']) if live_feed else {'error':'Live reader is starting.'})
             return
+        if path=='/api/instant-scalp':
+            self.reply(200,instant_observer.read() if instant_observer else {'status':'Research unavailable.','enabled':False,'count':3})
+            return
         if path=='/api/updates':
             try:self.reply(200,run_update())
             except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
@@ -585,6 +589,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         try:
             body=self.json_body()
+            if self.path=='/api/instant-scalp':
+                if not instant_observer:raise ValueError('Research worker unavailable.')
+                self.reply(200,instant_observer.control(body.get('enabled'),body.get('count')))
+                return
             if self.path in ('/api/member-control','/api/member-permit'):
                 if self.client_address[0] not in ('127.0.0.1','::1'):
                     self.reply(403,{'error':'Local connector required.'});return
@@ -803,7 +811,7 @@ class AurumHTTPServer(ThreadingHTTPServer):
 
 
 def main():
-    global live_feed,uno_process,prospective_observer
+    global live_feed,uno_process,prospective_observer,instant_observer
     import multiprocessing
     multiprocessing.freeze_support()
     parser=argparse.ArgumentParser()
@@ -826,6 +834,12 @@ def main():
         except Exception:
             prospective_observer=None
         try:
+            from instant_scalp import Observer as InstantObserver
+            instant_observer=InstantObserver(DATA/'instant-scalp.sqlite',live_feed)
+            instant_observer.start()
+        except Exception:
+            instant_observer=None
+        try:
             uno_process.start()
             threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
             print(f'Aurum {VERSION} dashboard for {args.symbol} listening on http://{args.host}:{args.port}')
@@ -837,6 +851,7 @@ def main():
                 if uno_process.is_alive():
                     uno_process.terminate()
                     uno_process.join(timeout=2)
+            if instant_observer is not None:instant_observer.close()
             if prospective_observer is not None:prospective_observer.close()
             live_feed.close()
 if __name__=='__main__':main()

@@ -94,6 +94,7 @@ function updateLiveViews(){
   $('feedState').dataset.fresh=String(!!fresh);
   setText('feedState',fresh?'Live prices':liveData?'Feed delayed':'Waiting for feed');
   renderScalpSignal();
+  pollInstant();
   for(const panel of quoteContainers){
     panel.querySelector('.quote-status').textContent=liveData?.error||
       (!feedFresh()?'Live reader delayed, unavailable or waiting for account sync.':'');
@@ -1636,10 +1637,54 @@ async function renderScalpResearch(){
   }catch(error){notice(error.message);}
   finally{scalpResearchPending=false;}
 }
+const instantPanel=document.createElement('article');
+instantPanel.innerHTML='<h2>Instant Scalp <small>Paper research</small></h2><p>Studies fresh gold quotes and learns from observed outcomes every day. No MT5 orders are submitted.</p><div class="quote-grid"><div><strong>Decision</strong><p id="instantDecision">Wait</p></div><div><strong>Model</strong><p id="instantModel">Collecting evidence</p></div><div><strong>Paper group</strong><p id="instantGroup">None</p></div></div><p id="instantState" role="status">Waiting for research status.</p><label>Positions per simulated group <select id="instantCount"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option><option value="10">10</option></select></label><button type="button" id="instantStart" disabled>Start paper batches</button><p>Pausing stops new groups and lets a current simulation finish. Total normalized risk does not increase with group size.</p><details><summary>Learning and recent results</summary><p id="instantEvidence"></p><p id="instantStats"></p><div id="instantHistory"></div></details>';
+let instantPending=false, instantData=null, instantLast=0;
+function drawInstant(data){
+  const prior=instantData;
+  instantData=data;
+  setText('instantDecision',data.decision||'Wait');
+  setText('instantModel',data.model||'Waiting');
+  setText('instantState',data.status||'Waiting');
+  const b=data.batch;
+  setText('instantGroup',b?b.count+' simulated '+(b.side===1?'buy':'sell')+' positions · '+b.net_r.toFixed(2)+' R':'None');
+  setText('instantEvidence',data.evidence||'Waiting for observations.');
+  const pressure=Number.isFinite(data.pressure)?' · Quote pressure '+(data.pressure*100).toFixed(0)+'%':'';
+  const confidence=Number.isFinite(data.probability)?' · Model probability '+(data.probability*100).toFixed(0)+'%':'';
+  setText('instantStats',(data.observations||0)+' labelled observations'+pressure+confidence);
+  const select=$('instantCount');
+  if(!prior||data.enabled||prior.enabled||b)select.value=String(data.count||3);
+  select.disabled=Boolean(b)||Boolean(data.enabled);
+  const btn=$('instantStart');
+  btn.disabled=instantPending||!data.model;
+  btn.textContent=data.enabled?'Pause paper batches':'Start paper batches';
+  const lines=(data.recent||[]).map(r=>{
+    const p=document.createElement('p');
+    p.textContent=stamp(r.opened)+' · '+r.count+' '+(r.side===1?'buys':'sells')+' · '+(r.result==null?r.reason:r.result.toFixed(2)+' R · '+r.reason);
+    return p;
+  });
+  $('instantHistory').replaceChildren(...lines);
+}
+async function pollInstant(force=false){
+  if(!token||location.hash!=='#instant'||instantPending||(!force&&Date.now()-instantLast<1500))return;
+  instantPending=true;instantLast=Date.now();
+  try{const data=await api('instant-scalp');instantPending=false;drawInstant(data);}
+  catch(error){setText('instantState',error.message);$('instantStart').disabled=true;}
+  finally{instantPending=false;}
+}
+instantPanel.querySelector('#instantStart').onclick=async()=>{
+  if(instantPending||!instantData)return;
+  instantPending=true;$('instantStart').disabled=true;
+  try{const data=await api('instant-scalp',{enabled:!instantData.enabled,count:Number($('instantCount').value)});instantPending=false;drawInstant(data);}
+  catch(error){setText('instantState',error.message);}
+  finally{instantPending=false;await pollInstant(true);}
+};
+
 const appViews=[
   {key:'trading',title:'Overview',description:'Account, markets and bot controls',
     elements:[$('trading'),$('tradeControlCard'),$('companion'),$('portfolio'),$('paperMonitor'),$('decisions')]},
   {key:'scalp',title:'Scalp',description:'Gold signals and demo execution',elements:[scalpPanel]},
+  {key:'instant',title:'Instant Scalp',description:'Adaptive quote analysis and paper batches',elements:[instantPanel]},
   {key:'accountTrades',title:'Trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
   {key:'analyzer',title:'Signals',description:'Market direction, setups and entry conditions',elements:[$('analyzer')]},
   {key:'sandbox',title:'Sandbox',description:'Gold paper trials and daily results',elements:[compressionPanel,forwardPanel]},
@@ -1678,6 +1723,7 @@ function selectView(){
   const requested=location.hash.slice(1);
   const key=['strategies','updates','riskPanel'].includes(requested)?'settings':requested;
   if(key==='scalp' && token)renderScalpResearch();
+  if(key==='instant' && token)pollInstant(true);
   const active=appViews.find(view=>view.key===key)||appViews[0];
   for(const view of appViews)view.section.hidden=view!==active;
   for(const link of document.querySelectorAll('nav a')){
