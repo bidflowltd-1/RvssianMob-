@@ -14,7 +14,8 @@ class MT5Broker:
             raise ValueError('Choose XAUUSDm or BTCUSDm.')
         import MetaTrader5 as mt5
         self.mt5=mt5
-        if not mt5.initialize():
+        from terminal_guard import attach
+        if not attach(mt5):
             raise RuntimeError(f'MT5 terminal connection failed: {mt5.last_error()}')
         info=mt5.symbol_info(symbol)
         if info is None:

@@ -49,7 +49,7 @@ def process_demo(account):
                                          demo_arm['at'],state,write_state,log)
 
 ROOT=Path(__file__).resolve().parent
-DATA=ROOT/'private'
+DATA=Path(os.environ.get('AURUM_DATA_DIR') or ROOT/'private')
 DATA.mkdir(exist_ok=True)
 STATE_FILE=DATA/'state.json'
 LOG_FILE=DATA/'events.jsonl'
@@ -140,6 +140,8 @@ def log(kind,detail):
         except Exception:pass
 
 def run_update(pull=False):
+    if os.environ.get('AURUM_DESKTOP_INSTALL')=='1':
+        return {'message':'Close Aurum and run the new desktop installer to upgrade. Your data stays in place.'}
     global restart_required
     if not update_lock.acquire(blocking=False):
         raise ValueError('A GitHub check or pull is already in progress.')

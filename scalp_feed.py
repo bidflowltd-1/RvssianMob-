@@ -82,7 +82,8 @@ class ScalpFeed:
             else:
                 signals[key] = dict(plan, entry=entry)
         if self.quota is None or self.quota[0]!=minute or (signals and not self.quota[1] and self.quota[2]<DAILY_LIMIT):
-            folder=Path(__file__).resolve().parent/'private'
+            import os
+            folder=Path(os.environ.get('AURUM_DATA_DIR') or Path(__file__).resolve().parent/'private')
             folder.mkdir(exist_ok=True)
             admitted,count=reserve_signal(folder/'scalp-signals.sqlite',account,minute,bool(signals))
             self.quota=(minute,admitted,count)

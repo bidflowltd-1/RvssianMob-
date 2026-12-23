@@ -15,7 +15,7 @@ from market_observation import fib_watch
 from outcome_model import EXTRA_COST_R, MAX_HOLD
 
 SYMBOL = "BTCUSDm"
-ROOT = Path(__file__).resolve().parent / "private"
+ROOT = Path(os.environ.get("AURUM_DATA_DIR") or Path(__file__).resolve().parent / "private")
 STATE = ROOT / "uno-deeper-forward.json"
 ORIGINAL_STATE = ROOT / "uno-forward.json"
 POLICY = "deeper_close"
@@ -164,7 +164,8 @@ def main(stop=None):
             state["feed_ready"] = False
             try:
                 if not connected:
-                    connected = mt5.initialize() and mt5.symbol_select(SYMBOL, True)
+                    from terminal_guard import attach
+                    connected = attach(mt5) and mt5.symbol_select(SYMBOL, True)
                     if not connected:
                         raise ValueError("Waiting for MT5 and BTCUSDm")
                 info = mt5.account_info()
