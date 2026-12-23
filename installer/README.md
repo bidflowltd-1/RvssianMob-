@@ -1,23 +1,35 @@
-# Aurum Windows installer
+# Aurum Desktop 1.1 for Windows x64
 
-Aurum-Setup-x64.exe installs the tracked Aurum application, a private Python 3.12 x64 runtime, NumPy, the MetaTrader5 Python connector, both dashboards and the Windows control centre. No command prompt, Python installation or pip invocation is required for the person installing it.
+Run the setup EXE once for your Windows account. It installs Aurum, a private Python runtime, NumPy, the MT5 bridge, both dashboards and the local connector. There is no command prompt or Git setup for end users. The installer is unsigned. Use a trusted build.
 
-## Getting started
+## Always-on PC
 
-1. On a Windows x64 PC with .NET Framework 4.5 or later, run the installer. It uses the current user's LocalAppData/Aurum directory and creates desktop and Start menu shortcuts.
-2. Install MT5 separately from the official source if it is missing, sign into the intended Exness account and ensure the configured symbols are available. Begin with a demo account.
-3. Open Aurum and click Start Aurum platform. Local dashboards are at ports 8765 and 8790. The member portal uses demo billing.
-4. Use Copy local dashboard access token to authenticate the trading dashboard. Keep this token secret.
-5. Optionally select Start Aurum when I sign into Windows. The PC must stay powered on, awake and signed in. Restarting the platform does not arm trading.
-6. For private mobile access, install Tailscale on the PC and phone, sign into the same account and use Enable private phone access. Complete any provider prompts. This does not expose the member service publicly.
+1. Close any previous Aurum host. Run setup and choose **Host on this PC**. Use **Check for conflicts** if an old session still owns port 8765 or 8790.
+2. If your broker's MT5 is already installed, open it and sign in. Otherwise **Install MT5** offers the MetaQuotes installer. Vendor setup, Windows approval and account sign-in are separate. Use **Select MT5 terminal** if you have multiple terminals.
+3. Choose **Start host**. With no terminal open, Aurum waits. Check the engine version, broker, last four digits and quote status before using the trading dashboard. Both trading controls start disarmed. Use **Copy dashboard token** to sign in. Keep this token private.
+4. **Member dashboard** is local with demo billing. Pair a local member using the code under MT5 connection with both engines disarmed. Pairing does not authorise live orders.
+5. Minimise Aurum to keep it running. **Stop host** stops its readers, connector and dashboards. It leaves MT5 and broker positions alone. Check any positions before stopping because local management ends. If you close or change MT5, stop the host, open the intended terminal, then start again.
 
-The setup deliberately refuses to overwrite an existing installation or install while the local dashboard ports are occupied. It does not migrate any prior checkout, settings, member records, strategy state or credentials. Do not remove an old installation until its data is backed up and managed trades are reviewed. The current build is unsigned and is intended for private testing. The existing in-dashboard Git update feature is for Git checkouts, not packaged installations.
+Optional startup waits for MT5 after Windows sign-in. It does not start MT5 or sign into Windows for you. Keep the host PC awake and signed in. Setup leaves auto-start off.
 
-## Build
+## Android or a second PC
 
-The maintainers build from a Windows x64 Python 3.12 virtual environment with MetaTrader5 and NumPy installed. From the repository root run:
+Sign in to the same private Tailscale network on each device. The Windows app offers **Install Tailscale**. On Android, use the Tailscale app. On the host, choose **Get private phone link** and approve private sharing. If needed, complete Tailscale HTTPS approval. This uses Tailscale Serve for the trading dashboard only. The route persists until removed in Tailscale. Review existing routes if setup reports a conflict.
 
-    python installer/build_installer.py --repo . --out dist/Aurum-Setup-x64.exe
+Open the copied HTTPS address in your phone browser or choose **Connect to another PC** on a second Windows PC. Use the host's trading token. The remote device needs no MT5. The host must remain online. Do not share the URL or token publicly.
 
-The builder uses the tracked Git revision, compiles a .NET Framework control centre and installer, validates the bundled dependency imports and runs the existing core and membership test suites. No private settings or runtime data are included in the payload. The hosted member portal, multi-account cloud execution, unattended MT5 login and automatic installer upgrades are separate work.
+## Repair and data
 
+Close Aurum and run setup again. Each release goes under %LOCALAPPDATA%\Aurum\Desktop. Setup replaces recognised shortcuts and backs up matching AurumBot startup shortcuts under saved-shortcuts. Sign out and back in if an older background worker still runs.
+
+A new PC uses the bundled GitHub 0.32.10 demo-test engine. A detected 0.33.2 installation is selected by default and uses its existing data folder. The older control centre uses private. A separate main-data directory keeps the bundled engine isolated if only 0.33.2 was installed. Check **Open logs and local data** for desktop.log and the selected data directory. Back up records before updating. Git checkouts, remote databases, credentials and trading history from other PCs are not imported.
+
+Windows Installed apps removes managed desktop releases and shortcuts. It retains user records, token files, separate installations, MT5 and Tailscale.
+
+## Developer verification
+
+From a clean checkout on Windows x64, use Python 3.12 with MetaTrader5 and NumPy installed, Git and the .NET Framework 4.x compiler. Run the build script from the same revision as the application.
+
+    python installer/build_installer.py --repo . --out dist/Aurum-Desktop-1.1-x64.exe
+
+The build runs both test suites, compares extracted bytes, then exercises both loopback dashboards with isolated temporary data, a missing terminal and alternate ports. It tests authentication, conflicting binds, restart, stop and control-pipe closure. For an additional compatibility check, pass the extracted release directory and an existing 0.33.2 app directory to installer/verify_desktop.py. These checks never authorise trading. Actual broker connectivity, Windows shortcut registration, Tailscale sign-in and Android access require separate checks on the target installation.

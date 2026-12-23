@@ -1,130 +1,171 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
-using System.Net.Sockets;
 using System.Reflection;
-using System.Security.Cryptography;
+using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly:AssemblyProduct("Aurum Desktop")]
+[assembly:AssemblyVersion("1.1.0.0")]
 
 static class Aurum {
-    static string Install = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Aurum");
-    static string Root = AppDomain.CurrentDomain.BaseDirectory;
-    static string Startup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Aurum.lnk");
-    static string Token = Path.Combine(Root, "private", "admin_token.txt");
-    static Color Gold = Color.FromArgb(240,193,109), Ink = Color.FromArgb(17,22,31);
-    static bool Port(int port) {
-        try { using (var c = new TcpClient()) { var a=c.BeginConnect("127.0.0.1",port,null,null); if(!a.AsyncWaitHandle.WaitOne(250)) return false; c.EndConnect(a); return true; } } catch {return false;}
-    }
-    static void Open(string target) { Process.Start(new ProcessStartInfo(target){UseShellExecute=true}); }
-    static void Link(string path,string target,string args) {
+    internal const string Version="1.1.0";
+    internal static readonly string Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Aurum");
+    internal static readonly string Base=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+    internal static readonly string Desktop=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Aurum.lnk");
+    internal static readonly string Menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Aurum.lnk");
+    internal static readonly string Nested=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Aurum","Aurum.lnk");
+    internal static readonly string Startup=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),"Aurum.lnk");
+    const string Registration=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AurumDesktop";
+    internal static string Q(string path){return "\""+path+"\"";}
+    internal static void Open(string file) { Process.Start(new ProcessStartInfo(file){UseShellExecute=true}); }
+    static dynamic Shortcut(string path) {
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-        dynamic shortcut=shell.CreateShortcut(path);
-        shortcut.TargetPath=target; shortcut.Arguments=args; shortcut.WorkingDirectory=Path.GetDirectoryName(target);
-        shortcut.Description="Aurum"; shortcut.Save();
+        return shell.CreateShortcut(path);
     }
-    static void EnsureToken() {
-        Directory.CreateDirectory(Path.GetDirectoryName(Token));
-        if(!File.Exists(Token)) {
-            byte[] bytes=new byte[32]; using(var r=RandomNumberGenerator.Create()) r.GetBytes(bytes);
-            using(var file=new FileStream(Token,FileMode.CreateNew)) using(var writer=new StreamWriter(file))
-                writer.Write(Convert.ToBase64String(bytes).TrimEnd('=').Replace('+','-').Replace('/','_'));
+    static bool Owned(string file) {
+        if(!File.Exists(file))return false;
+        string target=Shortcut(file).TargetPath;
+        return !String.IsNullOrEmpty(target) && Path.GetFullPath(target).StartsWith(Home+"\\",StringComparison.OrdinalIgnoreCase)
+            && String.Equals(Path.GetFileName(target),"Aurum.exe",StringComparison.OrdinalIgnoreCase);
+    }
+    internal static void Link(string file,string target,string arg) {
+        if(File.Exists(file) && !Owned(file))throw new IOException("Another app owns the shortcut at "+file+". Rename that shortcut first.");
+        dynamic link=Shortcut(file);
+        link.TargetPath=target;link.Arguments=arg;link.WorkingDirectory=Path.GetDirectoryName(target);
+        link.IconLocation=target+",0";link.Description="Aurum Desktop";link.Save();
+    }
+    internal static bool Auto {get{return Owned(Startup);}}
+    internal static void SetAuto(bool enabled) {
+        if(enabled)Link(Startup,Application.ExecutablePath,"--host");
+        else if(Auto)File.Delete(Startup);
+    }
+    internal static string[] OldStarts() {
+        var found=new List<string>();
+        if(!Directory.Exists(Path.GetDirectoryName(Startup)))return found.ToArray();
+        foreach(string p in Directory.GetFiles(Path.GetDirectoryName(Startup),"AurumBot-*.lnk")) {
+            dynamic shortcut=Shortcut(p);
+            string target=shortcut.TargetPath, args=shortcut.Arguments;
+            if(target.EndsWith(@"\.venv-mt5\Scripts\pythonw.exe",StringComparison.OrdinalIgnoreCase) &&
+               args.IndexOf(@"\run_background.pyw",StringComparison.OrdinalIgnoreCase)>=0) found.Add(p);
         }
+        return found.ToArray();
     }
-    static void StartServices() {
-        EnsureToken();
-        StartPython(8765,"run_background.pyw");
-        StartPython(8790,"installed_portal.pyw");
+    internal static void Park() {
+        string dir=Path.Combine(Home,"saved-shortcuts");
+        Directory.CreateDirectory(dir);
+        foreach(string p in OldStarts())File.Move(p,Path.Combine(dir,Guid.NewGuid().ToString("N")+"-"+Path.GetFileName(p)));
     }
-    static void StartPython(int port,string script) {
-        if(Port(port)) return;
-        string python=Path.Combine(Root,"runtime","pythonw.exe");
-        var info=new ProcessStartInfo(python,"\""+Path.Combine(Root,script)+"\""){
-            WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=true
-        };
-        info.EnvironmentVariables.Remove("PYTHONHOME");
-        info.EnvironmentVariables.Remove("PYTHONPATH");
-        info.EnvironmentVariables["PYTHONNOUSERSITE"]="1";
-        Process.Start(info).Dispose();
-    }
-    static void Phone() {
-        string tailscale=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Tailscale","tailscale.exe");
-        if(!File.Exists(tailscale)) {MessageBox.Show("Install Tailscale on this PC and your phone, sign in to the same account, then return and click this button again.","Private phone access");Open("https://tailscale.com/download/windows");return;}
-        if(!Port(8765)){MessageBox.Show("Start the Aurum platform first.","Aurum");return;}
-        if(MessageBox.Show("Create a private HTTPS link to this local dashboard for devices on your Tailscale network? Keep the dashboard token private.","Aurum",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
-        var psi=new ProcessStartInfo(tailscale,"serve --bg http://127.0.0.1:8765"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        using(var p=Process.Start(psi)) {
-            var output=p.StandardOutput.ReadToEndAsync();var error=p.StandardError.ReadToEndAsync();
-            if(!p.WaitForExit(15000)){MessageBox.Show("Tailscale is still configuring. Open Tailscale to finish setup and retry.","Aurum");return;}
-            string message=output.Result+"\r\n"+error.Result;
-            if(p.ExitCode==0){Clipboard.SetText(message.Trim().Length>0?message.Trim():"Check Tailscale Serve status.");MessageBox.Show("Private access configured. Connection details copied.\r\n"+message,"Aurum");}
-            else MessageBox.Show(message.Length>0?message:"Tailscale setup failed. Check sign-in and HTTPS permissions.","Aurum");
-        }
-    }
-    static Button Btn(string text,Action action) {
-        var b=new Button{Text=text,Height=39,Width=452,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(32,40,52),ForeColor=Color.White,Margin=new Padding(0,4,0,4)};
-        b.FlatAppearance.BorderColor=Color.FromArgb(61,72,90);
-        b.Click+=(s,e)=>{try{action();}catch(Exception ex){MessageBox.Show(ex.Message,"Aurum",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
-        return b;
-    }
-    static void Control(bool auto) {
-        bool first; using(var mutex=new System.Threading.Mutex(true,"Local\\AurumInstalledLauncher",out first)) {
-            if(!first) {MessageBox.Show("Aurum Control Centre is already open.","Aurum"); return;}
-            EnsureToken(); if(auto)StartServices();
-            var form=new Form{Text="Aurum | Control Centre",Width=510,Height=600,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,BackColor=Ink,ForeColor=Color.White,Font=new Font("Segoe UI",10)};
-            var pane=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(20),AutoScroll=true};
-            var title=new Label{Text="AURUM",Font=new Font("Segoe UI",22,FontStyle.Bold),ForeColor=Gold,AutoSize=true};
-            var status=new Label{AutoSize=false,Width=452,Height=65,Text="Checking local services…"};
-            pane.Controls.Add(title);pane.Controls.Add(status);
-            pane.Controls.Add(Btn("Start Aurum platform",StartServices));
-            pane.Controls.Add(Btn("Open trading dashboard",()=>Open("http://127.0.0.1:8765/")));
-            pane.Controls.Add(Btn("Open member dashboard",()=>Open("http://127.0.0.1:8790/")));
-            pane.Controls.Add(Btn("Copy local dashboard access token",()=>{Clipboard.SetText(File.ReadAllText(Token).Trim()); MessageBox.Show("Copied. Paste into your private trading dashboard. Keep this token secret.","Aurum");}));
-            pane.Controls.Add(Btn("Install / open MetaTrader 5 setup guide",()=>Open("https://www.metatrader5.com/en/download")));
-            pane.Controls.Add(Btn("Enable private phone access",Phone));
-            pane.Controls.Add(Btn("Open private diagnostic logs",()=>Open(Path.Combine(Root,"private"))));
-            var check=new CheckBox{Text="Start Aurum when I sign into Windows",Width=452,Height=30,Checked=File.Exists(Startup)};
-            check.CheckedChanged+=(s,e)=>{try{if(check.Checked)Link(Startup,Path.Combine(Root,"Aurum.exe"),"--autostart");else if(File.Exists(Startup))File.Delete(Startup);}catch(Exception ex){MessageBox.Show(ex.Message,"Startup setup");}};
-            pane.Controls.Add(check);
-            var note=new Label{Text="MT5 must be signed in. Startup is disarmed; review the account in the dashboard. Closing this window keeps the services running.",Width=452,Height=62,ForeColor=Color.LightGray};pane.Controls.Add(note);
-            form.Controls.Add(pane);var timer=new Timer{Interval=1800};
-            Action refresh=()=>status.Text="Trading dashboard: "+(Port(8765)?"Port reachable":"Stopped / starting")+"\r\nMember portal: "+(Port(8790)?"Port reachable":"Stopped / starting")+"\r\nMember billing: local demo";
-            timer.Tick+=(s,e)=>refresh();refresh();timer.Start();Application.Run(form);timer.Dispose();
-        }
-    }
-    static void Setup() {
-        string target=Install;
-        if(MessageBox.Show("Install Aurum for your Windows account?\n\n"+target+"\n\nIncludes Python, MT5 connector and dashboards. MT5 terminal sign-in remains separate. Existing project files are untouched.","Aurum Setup",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
-        if(Directory.Exists(target))throw new Exception("An Aurum installation already exists. This first installer does not overwrite existing installations. Your files are safe.");
-        if(Port(8765)||Port(8790))throw new Exception("A dashboard is already running on this PC. Finish the active session before switching installations. Setup has made no changes.");
-        string staged=target+".install-"+Guid.NewGuid().ToString("N");
-        Directory.CreateDirectory(staged);
+    static void Extract(string folder) {
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
         using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)) {
-            foreach(var entry in zip.Entries) {
-                string path=Path.GetFullPath(Path.Combine(staged,entry.FullName));
-                if(!path.StartsWith(staged+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Unsafe archive entry.");
-                if(entry.Name.Length==0){Directory.CreateDirectory(path);continue;}
-                Directory.CreateDirectory(Path.GetDirectoryName(path)); entry.ExtractToFile(path,false);
+            foreach(var item in zip.Entries) {
+                string f=Path.GetFullPath(Path.Combine(folder,item.FullName));
+                if(!f.StartsWith(folder+"\\",StringComparison.OrdinalIgnoreCase)||item.FullName.Contains(":"))throw new IOException("Invalid installer path.");
+                Directory.CreateDirectory(Path.GetDirectoryName(f));
+                if(item.Name.Length>0)item.ExtractToFile(f,false);
             }
         }
-        Directory.Move(staged,target);
-        string launcher=Path.Combine(target,"Aurum.exe");
-        Link(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Aurum.lnk"),launcher,"");
-        string menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Aurum");Directory.CreateDirectory(menu);
-        Link(Path.Combine(menu,"Aurum.lnk"),launcher,"");
-        Open(launcher);
+        foreach(string p in new[]{"Aurum.exe","runtime\\python.exe","host_session.py","server.py","membership\\portal.py"})
+            if(!File.Exists(Path.Combine(folder,p)))throw new IOException("Missing component "+p);
     }
-    [STAThread]static void Main(string[] args) {
-        Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+    static void Register(string exe) {
+        foreach(string file in new[]{Menu,Desktop})Link(file,exe,"");
+        if(Owned(Nested))Link(Nested,exe,"");
+        if(Auto)SetAuto(false);
+        using(var k=Registry.CurrentUser.CreateSubKey(Registration)) {
+            k.SetValue("DisplayName","Aurum Desktop");
+            k.SetValue("DisplayVersion",Version);
+            k.SetValue("DisplayIcon",exe);
+            k.SetValue("UninstallString",Q(exe)+" --remove");
+            k.SetValue("NoModify",1); k.SetValue("NoRepair",1);
+        }
+    }
+    static string Setup(string home,bool test) {
+        string apps=Path.Combine(home,"Desktop");
+        string fresh=Path.Combine(apps,"release-"+Version+"-"+Guid.NewGuid().ToString("N").Substring(0,8));
+        if(!test) {
+            string message="Install or repair Aurum Desktop "+Version+" for this Windows user?\n\nExisting data stays on this PC. This replaces Aurum shortcuts and turns off desktop auto-start. Choose your PC's role in the app. No broker or VPN software starts during setup.";
+            if(OldStarts().Length>0)message+="\n\nAn old Aurum startup shortcut will be moved to a backup folder. Sign out and back in to clear any old background processes.";
+            if(MessageBox.Show(message,"Aurum Setup",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return null;
+        }
+        Directory.CreateDirectory(apps);
+        string stage=fresh+".staging";
+        Directory.CreateDirectory(stage);
+        Extract(stage);
+        Directory.Move(stage,fresh);
+        if(test){Console.WriteLine(fresh);return null;}
+        string exe=Path.Combine(fresh,"Aurum.exe");
+        Register(exe);
+        Park();
+        return exe;
+    }
+    static void Remove() {
+        if(!Base.StartsWith(Path.Combine(Home,"Desktop","release-"),StringComparison.OrdinalIgnoreCase))return;
+        if(MessageBox.Show("Remove Aurum Desktop and its shortcuts? Your records, tokens and older standalone versions stay on disk. This will not change MT5 or Tailscale.","Remove Aurum Desktop",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+        using(var k=Registry.CurrentUser.OpenSubKey(Registration)) {
+            if(k==null || (string)k.GetValue("DisplayIcon")!=Application.ExecutablePath)throw new IOException("Use Installed apps to remove the current version.");
+        }
+        string cleanup=Path.Combine(Path.GetTempPath(),"AurumRemove-"+Guid.NewGuid().ToString("N")+".exe");
+        File.Copy(Application.ExecutablePath,cleanup);
+        var start=new ProcessStartInfo(cleanup,"--finish-remove "+Process.GetCurrentProcess().Id){UseShellExecute=false,WorkingDirectory=Path.GetTempPath()};
+        Process.Start(start);
+    }
+    static void FinishRemove(int parent) {
+        try {using(var p=Process.GetProcessById(parent))if(!p.WaitForExit(10000))return;} catch(ArgumentException){}
+        string container=Path.Combine(Home,"Desktop");
+        if(!Directory.Exists(container))return;
+        foreach(string folder in Directory.GetDirectories(container,"release-*")) {
+            if(!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(folder),@"^release-\d+\.\d+\.\d+-[a-f0-9]{8}$"))continue;
+            if(!File.Exists(Path.Combine(folder,"host_session.py")) || !File.Exists(Path.Combine(folder,"BUILD_REVISION.txt")))continue;
+            if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)continue;
+            Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(folder,Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+        }
+        foreach(string file in new[]{Desktop,Menu,Nested,Startup}) {
+            if(Owned(file) && ((string)Shortcut(file).TargetPath).StartsWith(container+"\\",StringComparison.OrdinalIgnoreCase))File.Delete(file);
+        }
+        Registry.CurrentUser.DeleteSubKeyTree(Registration,false);
+        MessageBox.Show("Aurum Desktop removed. Existing records were kept.","Aurum");
+    }
+    [STAThread]static int Main(string[] args) {
         try {
 #if SETUP
-            Setup();
-#else
-            Control(Array.IndexOf(args,"--autostart")>=0);
+            if(args.Length==2 && args[0]=="--test-install") {
+                string test=Path.GetFullPath(args[1]);
+                if(Directory.Exists(test))throw new IOException("Test root must be new.");
+                Setup(test,true);
+                return 0;
+            }
 #endif
-        }catch(Exception e){MessageBox.Show(e.Message,"Aurum",MessageBoxButtons.OK,MessageBoxIcon.Error);}
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            if(args.Length==2 && args[0]=="--finish-remove" && Path.GetFileName(Application.ExecutablePath).StartsWith("AurumRemove-")) {
+                FinishRemove(Int32.Parse(args[1]));return 0;
+            }
+#if SETUP
+            string launch;
+#endif
+            bool first;
+            using(var mutex=new Mutex(true,@"Local\AurumDesktopSession",out first)) {
+                if(!first){MessageBox.Show("Aurum is already open. Use its window on the taskbar. Close it before repairing or updating.","Aurum");return 1;}
+#if SETUP
+                launch=Setup(Home,false);
+#else
+                if(args.Length==1 && args[0]=="--remove")Remove();
+                else Application.Run(new Centre(args.Length==1 && args[0]=="--host"));
+#endif
+            }
+#if SETUP
+            if(launch!=null)Open(launch);
+#endif
+            return 0;
+        }catch(Exception e) {
+            if(args.Length>0 && args[0]=="--test-install"){Console.Error.WriteLine(e.Message);return 2;}
+            MessageBox.Show(e.Message,"Aurum",MessageBoxButtons.OK,MessageBoxIcon.Warning);return 1;
+        }
     }
 }
-

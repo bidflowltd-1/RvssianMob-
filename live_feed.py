@@ -47,7 +47,8 @@ def feed_worker(channel,stop):
         while not stop.is_set():
             try:
                 if not connected:
-                    connected=mt5.initialize()
+                    from terminal_guard import attach
+                    connected=attach(mt5)
                     if not connected:
                         raise RuntimeError('Live reader could not connect to MT5.')
                 report=sample_market(mt5)
