@@ -113,6 +113,16 @@ class _Reader:
         self.lock=threading.Lock()
 
     def _start(self, now):
+        # MT5 native imports can hang in a Windows multiprocessing child launched
+        # under the desktop's redirected control pipes. Use a standalone process
+        # with DEVNULL stdin and atomic local snapshots for actual MT5 workers.
+        if self.target.__module__==__name__ and self.target.__name__ in ('feed_worker','scalp_worker'):
+            from native_worker import NativeWorker
+            self.process=NativeWorker('scalp' if self.target.__name__=='scalp_worker' else 'quote')
+            self.channel=self.process.channel
+            self.stop=self.process.stop
+            self.last_heartbeat=now
+            return
         self.channel=self.context.Queue(maxsize=1)
         self.stop=self.context.Event()
         self.process=self.context.Process(target=self.target,args=(self.channel,self.stop),daemon=True)

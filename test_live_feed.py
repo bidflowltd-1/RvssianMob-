@@ -6,6 +6,9 @@ from types import SimpleNamespace as Row
 from unittest.mock import patch
 from live_feed import LiveFeed,_Reader,combine,fresh_prices,sample_market
 import multiprocessing
+import tempfile
+from pathlib import Path
+from native_worker import LatestFile,FileStop
 
 
 def fake_feed(channel,stop):
@@ -35,6 +38,21 @@ class LiveFeedTests(unittest.TestCase):
         self.assertEqual(report['quotes']['XAUUSDm']['digits'],3)
         self.assertEqual(report['quotes']['BTCUSDm']['digits'],2)
         self.assertEqual(report['quotes']['XAUUSDm']['time_msc'],1700000000123)
+
+    def test_atomic_local_worker_snapshot_and_stop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'quote.json'
+            writer=LatestFile(path)
+            reader=LatestFile(path)
+            writer.put_nowait({'bid':1.2})
+            self.assertEqual(reader.get_nowait(),{'bid':1.2})
+            with self.assertRaises(queue.Empty):reader.get_nowait()
+            writer.put_nowait({'bid':1.3})
+            self.assertEqual(reader.get_nowait(),{'bid':1.3})
+            stop=FileStop(Path(folder)/'stop')
+            self.assertFalse(stop.wait(.01))
+            stop.set()
+            self.assertTrue(stop.wait(.01))
 
     def test_recovery_lock_never_blocks_read(self):
         reader=_Reader(multiprocessing.get_context('spawn'),fake_feed,20,'test')
