@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace as Row
-from account_trades import trade_snapshot, label_live_positions, SCALP_MAGIC
+from account_trades import trade_snapshot, label_live_positions, SCALP_MAGIC, INSTANT_MAGIC
 from analyzer import Candle,rejection_report
 
 
@@ -33,7 +33,7 @@ class TradeTests(unittest.TestCase):
         self.assertEqual(report['positions'][0]['source'],'Aurum Main')
 
     def test_snapshot_and_live_labels_match(self):
-        for magic, label in [(SCALP_MAGIC, 'Aurum Scalp'), (777, 'Aurum Main'),
+        for magic, label in [(SCALP_MAGIC, 'Aurum Scalp'), (INSTANT_MAGIC, 'Aurum Instant Scalp'), (777, 'Aurum Main'),
                              (0, 'Manual'), (888, 'Other'), (None, 'Other')]:
             with self.subTest(magic=magic):
                 mt = self.terminal()
