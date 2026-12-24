@@ -1,5 +1,6 @@
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from instant_scalp import choose_candidate, Engine, fit, quote, net_r, features, vector, entry_factors, MAX_POSITIONS_PER_MINUTE, MAX_POSITIONS_PER_DAY
 
@@ -123,6 +124,38 @@ class InstantTests(unittest.TestCase):
         self.assertIsNone(r[1])
         self.assertIn("unknown",r[2])
 
+    def test_readiness_warmup_is_quote_time_not_wall_clock(self):
+        self.engine.advance(report(BASE),BASE,False,3)
+        initial=self.engine.snapshot(False,3)['readiness']
+        self.assertEqual(initial['warmup_remaining_seconds'],299)
+        self.assertIsNone(initial['passed'])
+        self.engine.advance(report(BASE),BASE+2,False,3)
+        self.assertEqual(self.engine.snapshot(False,3)['readiness']['warmup_remaining_seconds'],299)
+        self.engine.advance(report(BASE+5),BASE+5,False,3)
+        self.assertEqual(self.engine.snapshot(False,3)['readiness']['warmup_remaining_seconds'],294)
+        self.engine.advance({},BASE+25,False,3)
+        unavailable=self.engine.snapshot(False,3)['readiness']
+        self.assertFalse(unavailable['available'])
+        self.assertIsNone(unavailable['warmup_remaining_seconds'])
+        self.assertEqual(unavailable['trace'],[])
+    def test_readiness_falls_and_preserves_recent_peak_without_changing_gate(self):
+        keys=['Trend alignment','Recent impulse','Quote pressure','Directional efficiency','Range position','Spread and cost']
+        for i in range(300):
+            now=BASE+i
+            self.engine.advance(report(now,2000+i*.02,2000.01+i*.02),now,False,3)
+        for i,n in [(300,4),(301,1)]:
+            now=BASE+i
+            with patch('instant_scalp.entry_factors',return_value=(1,{k:j<n for j,k in enumerate(keys)})):
+                self.engine.advance(report(now,2000+i*.02,2000.01+i*.02),now,False,3)
+            snapshot=self.engine.snapshot(False,3)
+            self.assertEqual(snapshot['readiness']['passed'],n)
+            self.assertIsNone(snapshot['candidate'])
+        self.assertEqual(snapshot['readiness']['trace'][-2]['passed'],4)
+        self.assertEqual(snapshot['readiness']['trace'][-1]['passed'],1)
+        self.assertGreaterEqual(snapshot['readiness']['peak_60s'],4)
+        self.assertEqual(snapshot['readiness']['warmup_remaining_seconds'],0)
+        self.engine.advance({},BASE+322,False,3)
+        self.assertIsNone(self.engine.snapshot(False,3)['readiness']['passed'])
     def test_btc_quotes_and_independent_research(self):
         btcdb=sqlite3.connect(":memory:")
         try:
