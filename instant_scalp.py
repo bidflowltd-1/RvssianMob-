@@ -158,6 +158,7 @@ class Engine:
         self.flow=None
         self.factors={}
         self.last_now=0
+        self.candidate=None
 
     def close(self, now, result, reason):
         if self.batch:
@@ -178,6 +179,7 @@ class Engine:
         self.probability=None
         self.flow=None
         self.factors={}
+        self.candidate=None
 
     def learn(self, now):
         day=int(now//86400)
@@ -226,6 +228,7 @@ class Engine:
             self.decision="Wait"
             self.factors={}
             self.probability=None
+            self.candidate=None
             return
         if account!=self.account:
             self.reset_stream(now,"Account changed; simulated exit unknown.")
@@ -239,6 +242,7 @@ class Engine:
         if self.last_tick is not None and stamp<=self.last_tick:
             return
         self.last_tick=stamp
+        self.candidate=None
         self.history.append(q)
         while self.history and stamp-self.history[0][0]>310:
             self.history.popleft()
@@ -292,6 +296,8 @@ class Engine:
                 self.status="Validated model rejected this candidate."
                 self.decision="Wait"
                 return
+        self.candidate=dict(account=self.account,stamp=stamp,direction=direction,
+                            price=ask if direction==1 else bid,distance=f['distance'])
         if not enabled:
             self.status="Research running. Simulated batches paused."
             return
@@ -327,6 +333,7 @@ class Engine:
         return dict(enabled=enabled,count=count,decision=self.decision,status=self.status,
                     pressure=self.flow,probability=self.probability,evidence=self.evidence,
                     factors=dict(self.factors),budget=self.budget(self.last_now),
+                    candidate=dict(self.candidate) if self.candidate else None,
                     observations=observations,model="Validated" if self.model else "Rule-based research",
                     batch=dict(self.batch) if self.batch else None,
                     recent=[dict(opened=t,count=c,side=s,result=r,reason=reason) for t,c,s,r,reason in rows])
