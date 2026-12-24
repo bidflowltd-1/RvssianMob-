@@ -1716,7 +1716,7 @@ const appViews=[
   {key:'trading',title:'Overview',description:'Account, markets and bot controls',
     elements:[$('trading'),$('tradeControlCard'),$('companion'),$('portfolio'),$('paperMonitor'),$('decisions')]},
   {key:'scalp',title:'Scalp',description:'Gold signals and demo execution',elements:[scalpPanel]},
-  {key:'instant',title:'Instant Scalp',description:'Adaptive quote analysis and paper batches',elements:[instantPanel]},
+  {key:'instant',title:'Instant Scalp',description:'Gold and Bitcoin analysis with MT5 demo execution',elements:[instantPanel]},
   {key:'accountTrades',title:'Trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
   {key:'analyzer',title:'Signals',description:'Market direction, setups and entry conditions',elements:[$('analyzer')]},
   {key:'sandbox',title:'Sandbox',description:'Gold paper trials and daily results',elements:[compressionPanel,forwardPanel]},
