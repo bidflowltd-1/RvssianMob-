@@ -185,7 +185,7 @@ tradePanel.innerHTML=`
   <p id="tradeAccountStatus" role="status">Waiting for MT5 account trades.</p>
   <div class="section-toolbar">
     <label>Market<select id="tradeMarket"><option value="">Both markets</option><option>XAUUSDm</option><option>BTCUSDm</option></select></label>
-    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum Main</option><option>Aurum Scalp</option><option>Manual</option><option>Other</option></select></label>
+    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum Main</option><option>Aurum Scalp</option><option>Aurum Instant Scalp</option><option>Manual</option><option>Other</option></select></label>
   </div>
   <div id="runningTrades"></div><div id="pendingTrades"></div>
   <details><summary>Trade history</summary><p id="tradeHistoryCoverage"></p><div id="executedTrades"></div></details>
@@ -1639,7 +1639,7 @@ async function renderScalpResearch(){
   finally{scalpResearchPending=false;}
 }
 const instantPanel=document.createElement('article');
-instantPanel.innerHTML='<h2>Instant Scalp <small>Paper research</small></h2><p>Studies fresh gold quotes and learns from observed outcomes every day. No MT5 orders are submitted.</p><div class="quote-grid"><div><strong>Decision</strong><p id="instantDecision">Wait</p></div><div><strong>Model</strong><p id="instantModel">Collecting evidence</p></div><div><strong>Paper group</strong><p id="instantGroup">None</p></div></div><p id="instantState" role="status">Waiting for research status.</p><p id="instantFeedStatus" role="status"></p><label>Positions per simulated group <select id="instantCount"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option><option value="10">10</option></select></label><button type="button" id="instantStart" disabled>Start paper batches</button><p>Pausing stops new groups and lets a current simulation finish. Total normalized risk does not increase with group size.</p><div class="quote-grid"><div><strong>Last entry checks</strong><p id="instantFactors">Waiting for quotes</p></div><div><strong>Positions opened · last 60s</strong><p id="instantRate">—</p></div><div><strong>Daily paper budget</strong><p id="instantBudget">—</p></div></div><details><summary>Learning and recent results</summary><p id="instantEvidence"></p><p id="instantStats"></p><div id="instantHistory"></div></details>';
+instantPanel.innerHTML='<h2>Instant Scalp <small>Paper &amp; MT5 demo</small></h2><p>Studies fresh gold quotes. Paper groups simulate fills; MT5 demo places separately protected positions only after local arming.</p><div class="quote-grid"><div><strong>Decision</strong><p id="instantDecision">Wait</p></div><div><strong>Model</strong><p id="instantModel">Collecting evidence</p></div><div><strong>Paper group</strong><p id="instantGroup">None</p></div></div><p id="instantState" role="status">Waiting for research status.</p><p id="instantFeedStatus" role="status"></p><label>Positions per group <select id="instantCount"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option><option value="10">10</option></select></label><button type="button" id="instantStart" disabled>Start paper batches</button><button type="button" id="instantDemo" disabled>Request MT5 demo entries</button><p id="instantDemoStatus" role="status">Demo entries off.</p><p>Pausing stops new groups and lets a current simulation finish. Total normalized risk does not increase with group size.</p><div class="quote-grid"><div><strong>Last entry checks</strong><p id="instantFactors">Waiting for quotes</p></div><div><strong>Positions opened · last 60s</strong><p id="instantRate">—</p></div><div><strong>Daily paper budget</strong><p id="instantBudget">—</p></div></div><details><summary>Learning and recent results</summary><p id="instantEvidence"></p><p id="instantStats"></p><div id="instantHistory"></div></details>';
 let instantPending=false, instantData=null, instantLast=0;
 function drawInstant(data){
   const prior=instantData;
@@ -1665,9 +1665,16 @@ function drawInstant(data){
   setText('instantStats',(data.observations||0)+' labelled observations'+pressure+confidence);
   const select=$('instantCount');
   if(!prior||data.enabled||prior.enabled||b)select.value=String(data.count||3);
-  select.disabled=Boolean(b)||Boolean(data.enabled);
+  const demo=data.demo||{};
+  const local=['127.0.0.1','localhost'].includes(location.hostname);
+  if(demo.armed)select.value=String(demo.count||3);
+  select.disabled=Boolean(b)||Boolean(data.enabled)||Boolean(demo.armed);
+  const demoBtn=$('instantDemo');
+  demoBtn.disabled=instantPending||(!demo.armed&&(!local||!expectedAccount||Boolean(b)||Boolean(data.enabled)||!data.model));
+  demoBtn.textContent=demo.armed?'Disarm MT5 demo':'Request MT5 demo entries';
+  setText('instantDemoStatus',local?(demo.message||'Demo entries off.')+(demo.open?' · '+demo.open+' owned positions':''):(demo.message||'Demo entries off.')+' · Arm on the host PC only.');
   const btn=$('instantStart');
-  btn.disabled=instantPending||!data.model;
+  btn.disabled=instantPending||!data.model||Boolean(demo.armed);
   btn.textContent=data.enabled?'Pause paper batches':'Start paper batches';
   const lines=(data.recent||[]).map(r=>{
     const p=document.createElement('p');
@@ -1688,6 +1695,19 @@ instantPanel.querySelector('#instantStart').onclick=async()=>{
   instantPending=true;$('instantStart').disabled=true;
   try{const data=await api('instant-scalp',{enabled:!instantData.enabled,count:Number($('instantCount').value)});instantPending=false;drawInstant(data);}
   catch(error){setText('instantState',error.message);}
+  finally{instantPending=false;await pollInstant(true);}
+};
+
+instantPanel.querySelector('#instantDemo').onclick=async()=>{
+  if(instantPending||!instantData)return;
+  const arm=!instantData.demo?.armed;
+  if(arm&&(!expectedAccount||!confirm('Request MT5 DEMO orders? This creates individual broker demo positions, not paper simulations. Broker stops/targets remain active if the host stops. No live account is supported.')))return;
+  instantPending=true;
+  $('instantDemo').disabled=true;
+  try{
+    await api('instant-demo',{armed:arm,count:Number($('instantCount').value),confirm:arm?'DEMO':'',
+      account:expectedAccount?expectedAccount.server+':'+expectedAccount.account:null});
+  }catch(error){notice(error.message);}
   finally{instantPending=false;await pollInstant(true);}
 };
 
