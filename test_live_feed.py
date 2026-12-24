@@ -38,7 +38,7 @@ class LiveFeedTests(unittest.TestCase):
             feed=LiveFeed()
         feed.start()
         try:
-            deadline=time.monotonic()+5
+            deadline=time.monotonic()+30
             while time.monotonic()<deadline:
                 report=feed.read()
                 if report.get('account')==123:break

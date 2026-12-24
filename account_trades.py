@@ -74,5 +74,6 @@ def trade_snapshot(mt5, magic):
     ]
     return dict(updated_at=time(),account=int(after.login),server=after.server,currency=after.currency,
                 positions=open_positions,orders=pending_orders,deals=history,
+                total_positions=len(positions),total_orders=len(orders),
                 history_from=int(start.timestamp()),history_total=len(executions),
                 floating=sum(p['profit']+p['swap'] for p in open_positions))

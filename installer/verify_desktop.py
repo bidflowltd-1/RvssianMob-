@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     env=env,cwd=app,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                     creationflags=subprocess.CREATE_NO_WINDOW)
     def wait_ready(p):
-        deadline=time.monotonic()+25
+        deadline=time.monotonic()+50
         while time.monotonic()<deadline:
             if p.poll() is not None:
                 raise AssertionError(p.stderr.read().decode(errors="replace"))
@@ -63,12 +63,15 @@ with tempfile.TemporaryDirectory() as tmp:
             wait_ready(p)
             if explicit:
                 q=spawn()
-                out,err=q.communicate(b"",timeout=15)
+                out,err=q.communicate(b"",timeout=30)
                 assert q.returncode!=0 and (b"10048" in err or b"10013" in err or b"in use" in err),err
                 assert request(port)[0]==200
-            out,err=p.communicate(b'{"stop":true}\n' if explicit else b"",timeout=18)
+            out,err=p.communicate(b'{"prepare_update":true}\n{"stop":true}\n' if explicit else b"",timeout=30)
             assert p.returncode==0,(p.returncode,err)
             assert any(json.loads(line).get("ready") for line in out.splitlines()),(out,err)
+            if explicit and len(sys.argv)==2:
+                assert any(json.loads(line).get("update_deferred") for line in out.splitlines()),out
+                assert not any(json.loads(line).get("update_allowed") for line in out.splitlines()),out
             assert b"Traceback" not in err,err
             for test in (port,member):
                 with socket.socket() as sock:

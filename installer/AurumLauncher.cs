@@ -10,10 +10,10 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly:AssemblyProduct("Aurum Desktop")]
-[assembly:AssemblyVersion("1.1.0.0")]
+[assembly:AssemblyVersion("1.2.0.0")]
 
 static class Aurum {
-    internal const string Version="1.1.0";
+    internal const string Version="1.2.0";
     internal static readonly string Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Aurum");
     internal static readonly string Base=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
     internal static readonly string Desktop=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Aurum.lnk");
@@ -73,10 +73,10 @@ static class Aurum {
         foreach(string p in new[]{"Aurum.exe","runtime\\python.exe","host_session.py","server.py","membership\\portal.py"})
             if(!File.Exists(Path.Combine(folder,p)))throw new IOException("Missing component "+p);
     }
-    static void Register(string exe) {
+    static void Register(string exe,bool keepAuto=false) {
         foreach(string file in new[]{Menu,Desktop})Link(file,exe,"");
         if(Owned(Nested))Link(Nested,exe,"");
-        if(Auto)SetAuto(false);
+        if(keepAuto)Link(Startup,exe,"--host");else if(Auto)SetAuto(false);
         using(var k=Registry.CurrentUser.CreateSubKey(Registration)) {
             k.SetValue("DisplayName","Aurum Desktop");
             k.SetValue("DisplayVersion",Version);
@@ -85,10 +85,10 @@ static class Aurum {
             k.SetValue("NoModify",1); k.SetValue("NoRepair",1);
         }
     }
-    static string Setup(string home,bool test) {
+    static string Setup(string home,bool test,bool automatic=false,bool keepAuto=false,long sequence=0) {
         string apps=Path.Combine(home,"Desktop");
         string fresh=Path.Combine(apps,"release-"+Version+"-"+Guid.NewGuid().ToString("N").Substring(0,8));
-        if(!test) {
+        if(!test && !automatic) {
             string message="Install or repair Aurum Desktop "+Version+" for this Windows user?\n\nExisting data stays on this PC. This replaces Aurum shortcuts and turns off desktop auto-start. Choose your PC's role in the app. No broker or VPN software starts during setup.";
             if(OldStarts().Length>0)message+="\n\nAn old Aurum startup shortcut will be moved to a backup folder. Sign out and back in to clear any old background processes.";
             if(MessageBox.Show(message,"Aurum Setup",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return null;
@@ -97,10 +97,11 @@ static class Aurum {
         string stage=fresh+".staging";
         Directory.CreateDirectory(stage);
         Extract(stage);
+        if(automatic && DesktopUpdates.InstalledSequence(stage)!=sequence)throw new IOException("Update version mismatch.");
         Directory.Move(stage,fresh);
         if(test){Console.WriteLine(fresh);return null;}
         string exe=Path.Combine(fresh,"Aurum.exe");
-        Register(exe);
+        Register(exe,keepAuto);
         Park();
         return exe;
     }
@@ -147,20 +148,40 @@ static class Aurum {
                 FinishRemove(Int32.Parse(args[1]));return 0;
             }
 #if SETUP
-            string launch;
+            string launch, old=null;
+            bool automatic=args.Length==6 && args[0]=="--apply-update", resume=false, keepAuto=false;
+            long sequence=0;
+            if(automatic){
+                old=Path.GetFullPath(args[5]);
+                if(!old.StartsWith(Path.Combine(Home,"Desktop","release-"),StringComparison.OrdinalIgnoreCase) ||
+                   Path.GetFileName(old)!="Aurum.exe" || !File.Exists(old))throw new IOException("Invalid current installation.");
+                sequence=Int64.Parse(args[4]);
+                if(sequence<=DesktopUpdates.InstalledSequence(Path.GetDirectoryName(old)))throw new IOException("Update is not newer.");
+                resume=args[2]=="1";keepAuto=args[3]=="1";
+                try{using(var p=Process.GetProcessById(Int32.Parse(args[1])))if(!p.WaitForExit(30000))throw new IOException("Aurum did not exit.");}catch(ArgumentException){}
+            }
 #endif
             bool first;
             using(var mutex=new Mutex(true,@"Local\AurumDesktopSession",out first)) {
                 if(!first){MessageBox.Show("Aurum is already open. Use its window on the taskbar. Close it before repairing or updating.","Aurum");return 1;}
 #if SETUP
-                launch=Setup(Home,false);
+                try{launch=Setup(Home,false,automatic,keepAuto,sequence);}
+                catch(Exception error){
+                    if(!automatic)throw;
+                    launch=old;
+                    try{Register(old,keepAuto);}catch{}
+                    File.AppendAllText(Path.Combine(Home,"desktop-update.log"),DateTime.Now+" "+error.Message+Environment.NewLine);
+                }
 #else
                 if(args.Length==1 && args[0]=="--remove")Remove();
-                else Application.Run(new Centre(args.Length==1 && args[0]=="--host"));
+                else Application.Run(new Centre(args.Length==1 && args[0]=="--host",args.Length==1 && args[0]=="--resume-host"));
 #endif
             }
 #if SETUP
-            if(launch!=null)Open(launch);
+            if(launch!=null) {
+                try{Process.Start(new ProcessStartInfo(launch,automatic&&resume?"--resume-host":""){UseShellExecute=true});}
+                catch{if(!automatic || launch==old)throw;Register(old,keepAuto);Process.Start(new ProcessStartInfo(old,resume?"--resume-host":""){UseShellExecute=true});}
+            }
 #endif
             return 0;
         }catch(Exception e) {

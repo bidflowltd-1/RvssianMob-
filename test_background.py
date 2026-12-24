@@ -17,7 +17,7 @@ class BackgroundTests(unittest.TestCase):
         with patch.dict(sys.modules,{'server':SimpleNamespace(main=callback)}),\
              patch.dict(os.environ,{},clear=False),patch('os.chdir') as change_directory:
             main()
-            change_directory.assert_called_once_with(Path(folder))
+            change_directory.assert_called_once_with(Path(folder).resolve())
 
     def test_background_mode_and_output_are_captured(self):
         original=sys.stdout,sys.stderr
