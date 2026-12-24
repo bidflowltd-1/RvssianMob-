@@ -39,3 +39,12 @@ class UpdateGuardTests(unittest.TestCase):
     def test_training(self):
         self.server.training_status["status"]="running"
         self.assertIsNotNone(blocker(self.server,self.now))
+
+    def test_instant_demo_arm_and_unreconciled_batch(self):
+        self.server.instant_demo_arm={'account': (123,'demo')}
+        self.assertIsNotNone(blocker(self.server,self.now))
+        self.server.instant_demo_arm={}
+        self.server.state['instant_demo_ledger']={'demo:123':{'groups':[{'outstanding':True}]}}
+        self.assertIsNotNone(blocker(self.server,self.now))
+        self.server.state['instant_demo_ledger']['demo:123']['groups'][0]['outstanding']=False
+        self.assertIsNone(blocker(self.server,self.now))
