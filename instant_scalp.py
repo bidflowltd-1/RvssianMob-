@@ -299,7 +299,7 @@ class Engine:
         self.candidate=dict(account=self.account,stamp=stamp,direction=direction,
                             price=ask if direction==1 else bid,distance=f['distance'])
         if not enabled:
-            self.status="Research running. Simulated batches paused."
+            self.status="Research running. Waiting for MT5 execution."
             return
         budget=self.budget(now)
         blocker=None
