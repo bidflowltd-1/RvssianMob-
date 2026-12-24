@@ -97,7 +97,8 @@ function updateLiveViews(){
   pollInstant();
   for(const panel of quoteContainers){
     panel.querySelector('.quote-status').textContent=liveData?.error||
-      (!feedFresh()?'Live reader delayed, unavailable or waiting for account sync.':'');
+      (!feedFresh()?'Live reader delayed, unavailable or waiting for account sync.':
+      liveData?.quote_source==='existing_mt5_connection'?'Using fresh prices from existing MT5 connection while independent reader recovers.':'');
     const grid=panel.querySelector('.quote-grid');
     for(const symbol of ['XAUUSDm','BTCUSDm']){
       let row=grid.querySelector('[data-symbol="'+symbol+'"]');
@@ -1646,7 +1647,7 @@ function drawInstant(data){
   setText('instantDecision',data.decision||'Wait');
   setText('instantModel',data.model||'Waiting');
   setText('instantState',data.status||'Waiting');
-  const feedNotice=liveData?.error||(!feedFresh()?'MT5 quote reader is delayed or reconnecting.':!quoteFresh('XAUUSDm')?'Gold has no recent tick. Waiting for the next broker quote.':'Gold quote feed is fresh.');
+  const feedNotice=liveData?.error||(!feedFresh()?'MT5 quote reader is delayed or reconnecting.':!quoteFresh('XAUUSDm')?'Gold has no recent tick. Waiting for the next broker quote.':liveData?.quote_source==='existing_mt5_connection'?'Gold quotes available through existing MT5 connection; independent reader recovering.':'Gold quote feed is fresh.');
   const recoveries=liveData?.reader_restarts||0;
   setText('instantFeedStatus',feedNotice+(recoveries?' · Reader recoveries: '+recoveries:''));
   const b=data.batch;

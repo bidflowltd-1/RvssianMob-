@@ -318,6 +318,8 @@ def worker(symbol):
             status=broker.status()
             if not status['connected']:
                 raise RuntimeError('MT5 terminal is disconnected.')
+            if live_feed is not None:
+                live_feed.capture_from_broker(broker.mt5,(status['account'],status['server']))
             if time.monotonic()-account_poll>10:
                 refresh_account_trades(broker.mt5)
                 account_poll=time.monotonic()
@@ -384,6 +386,8 @@ def worker(symbol):
                     else:
                         log('decision',{**decision,'armed':state['armed']})
             refresh_market_reports(broker.mt5)
+            if live_feed is not None:
+                live_feed.capture_from_broker(broker.mt5,(status['account'],status['server']))
             with lock:
                 strategy=strategy_book.active()
                 account=(status['account'],status['server'])
@@ -432,6 +436,8 @@ def worker(symbol):
                         demo_arm.clear()
                         log('scalp_demo_stopped',str(exc))
         except Exception as exc:
+            if live_feed is not None:
+                live_feed.clear_fallback()
             with lock:
                 demo_arm.clear()
                 if state['armed'] or state['live']:

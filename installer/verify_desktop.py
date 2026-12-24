@@ -57,6 +57,20 @@ with tempfile.TemporaryDirectory() as tmp:
         body=json.loads(b)
         assert not body["settings"]["armed"] and not body["settings"]["live"]
         assert body["runtime"]["connection"]!="connected"
+        if len(sys.argv)==2:
+            deadline=time.monotonic()+25
+            while time.monotonic()<deadline:
+                status,raw=request(port,'/api/live',token)
+                assert status==200
+                report=json.loads(raw)
+                if (report.get('reader_running') and report.get('scalp_reader_running') and
+                        'MT5 is closed' in report.get('error','') and
+                        'MT5 is closed' in report.get('scalp',{}).get('status','') and
+                        report.get('sampled_at') and report.get('scalp_sampled_at')):
+                    assert not report.get('quotes')
+                    break
+                time.sleep(.3)
+            else:raise AssertionError('Packaged reader failed to report missing terminal: '+str(report))
     for explicit in (True,False):
         p=spawn()
         try:
