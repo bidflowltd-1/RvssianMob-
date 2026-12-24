@@ -4,8 +4,11 @@ import time
 import unittest
 from types import SimpleNamespace as Row
 from unittest.mock import patch
-from live_feed import LiveFeed,_Reader,combine,sample_market
+from live_feed import LiveFeed,_Reader,combine,fresh_prices,sample_market
 import multiprocessing
+import tempfile
+from pathlib import Path
+from native_worker import LatestFile,FileStop
 
 
 def fake_feed(channel,stop):
@@ -35,6 +38,62 @@ class LiveFeedTests(unittest.TestCase):
         self.assertEqual(report['quotes']['XAUUSDm']['digits'],3)
         self.assertEqual(report['quotes']['BTCUSDm']['digits'],2)
         self.assertEqual(report['quotes']['XAUUSDm']['time_msc'],1700000000123)
+
+    def test_atomic_local_worker_snapshot_and_stop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'quote.json'
+            writer=LatestFile(path)
+            reader=LatestFile(path)
+            writer.put_nowait({'bid':1.2})
+            self.assertEqual(reader.get_nowait(),{'bid':1.2})
+            with self.assertRaises(queue.Empty):reader.get_nowait()
+            writer.put_nowait({'bid':1.3})
+            self.assertEqual(reader.get_nowait(),{'bid':1.3})
+            stop=FileStop(Path(folder)/'stop')
+            self.assertFalse(stop.wait(.01))
+            stop.set()
+            self.assertTrue(stop.wait(.01))
+
+    def test_recovery_lock_never_blocks_read(self):
+        reader=_Reader(multiprocessing.get_context('spawn'),fake_feed,20,'test')
+        with reader.lock:
+            report=reader.read()
+        self.assertTrue(report['stale'])
+        self.assertFalse(report['reader_running'])
+
+    def test_primary_broker_fallback_uses_real_fresh_prices_only(self):
+        feed=LiveFeed()
+        now=time.time()
+        terminal=self.terminal()
+        terminal.symbol_info_tick=lambda s:Row(bid=3794.6,ask=3794.8,time_msc=int(now*1000),time=int(now))
+        feed.capture_from_broker(terminal,(123,'Exness-test'))
+        r=feed.read()
+        self.assertEqual(r['quote_source'],'existing_mt5_connection')
+        self.assertEqual(r['quotes']['XAUUSDm']['bid'],3794.6)
+        self.assertTrue(fresh_prices(r,time.time()))
+        self.assertEqual(r['scalp']['signals'],{})
+        feed.fallback['sampled_at']=now-5
+        self.assertFalse(fresh_prices(feed.read(),time.time()))
+        feed.clear_fallback()
+        self.assertEqual(feed.read()['quote_source'],'independent_reader')
+
+    def test_fallback_rejects_wrong_account_and_old_ticks(self):
+        feed=LiveFeed()
+        terminal=self.terminal()
+        feed.capture_from_broker(terminal,(456,'Exness-test'))
+        self.assertFalse(feed.fallback)
+        feed.last_fallback_attempt=0
+        feed.capture_from_broker(terminal,(123,'Exness-test'))
+        self.assertFalse(fresh_prices(feed.read(),time.time()))
+
+    def test_prefer_independent_reader_when_fresh(self):
+        feed=LiveFeed()
+        now=time.time()
+        fresh=dict(account=123,server='Exness-test',sampled_at=now,reader_running=True,stale=False,
+                   quotes={'XAUUSDm':dict(bid=1,ask=2,time_msc=int(now*1000))})
+        feed.quotes.read=lambda:dict(fresh)
+        feed.fallback=dict(fresh,quote_source='existing_mt5_connection')
+        self.assertEqual(feed.read()['quote_source'],'independent_reader')
 
     def test_account_change_is_rejected(self):
         terminal=self.terminal()

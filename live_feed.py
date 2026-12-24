@@ -1,6 +1,8 @@
 """Independent read-only MT5 process so training cannot block live quotes."""
 import multiprocessing
+from math import isfinite
 import queue
+import sys
 import threading
 import time
 from account_trades import SYMBOLS
@@ -18,7 +20,7 @@ def sample_market(mt5):
             quotes[symbol]={'error':'Symbol unavailable on this account.'}
             continue
         tick=mt5.symbol_info_tick(symbol)
-        if not tick or tick.bid<=0 or tick.ask<tick.bid:
+        if not tick or not all(isfinite(v) for v in (tick.bid,tick.ask)) or tick.bid<=0 or tick.ask<tick.bid:
             quotes[symbol]={'error':'Waiting for a valid MT5 quote.'}
             continue
         quotes[symbol]=dict(bid=float(tick.bid),ask=float(tick.ask),digits=int(info.digits),
@@ -51,6 +53,9 @@ def publish(channel, report):
 
 
 def _worker(channel,stop,analysis=False):
+    kind='Scalp analysis' if analysis else 'MT5 quote'
+    print(f'{kind} worker starting (PID {__import__("os").getpid()}).',file=sys.stderr,flush=True)
+    publish(channel,{'error':f'{kind} reader loading MT5 libraries.','sampled_at':time.time()})
     import MetaTrader5 as mt5
     from terminal_guard import attach
     connected=False
@@ -61,6 +66,7 @@ def _worker(channel,stop,analysis=False):
         while not stop.is_set():
             try:
                 if not connected:
+                    publish(channel,{'error':f'{kind} reader attaching to selected terminal.','sampled_at':time.time()})
                     connected=attach(mt5)
                     if not connected:
                         raise RuntimeError('Live reader could not connect to MT5.')
@@ -107,6 +113,16 @@ class _Reader:
         self.lock=threading.Lock()
 
     def _start(self, now):
+        # MT5 native imports can hang in a Windows multiprocessing child launched
+        # under the desktop's redirected control pipes. Use a standalone process
+        # with DEVNULL stdin and atomic local snapshots for actual MT5 workers.
+        if self.target.__module__==__name__ and self.target.__name__ in ('feed_worker','scalp_worker'):
+            from native_worker import NativeWorker
+            self.process=NativeWorker('scalp' if self.target.__name__=='scalp_worker' else 'quote')
+            self.channel=self.process.channel
+            self.stop=self.process.stop
+            self.last_heartbeat=now
+            return
         self.channel=self.context.Queue(maxsize=1)
         self.stop=self.context.Event()
         self.process=self.context.Process(target=self.target,args=(self.channel,self.stop),daemon=True)
@@ -158,6 +174,8 @@ class _Reader:
                 return
             if now<self.next_restart:
                 return
+            previous=self.report.get('error','Last market sample stopped arriving.')
+            print(f'{self.name} recovering (alive={alive}, restarts={self.restarts}, last state={previous[:200]})',file=sys.stderr,flush=True)
             self.report={'error':f'{self.name} stopped responding; recovering automatically.'}
             self.next_restart=now+min(60,10*2**min(3,self.restarts))
             self.restarts+=1
@@ -168,7 +186,11 @@ class _Reader:
                 self.report={'error':f'{self.name} recovery failed: {exc}'}
 
     def read(self):
-        with self.lock:
+        # A stalled worker being torn down must not block HTTP or the broker.
+        if not self.lock.acquire(blocking=False):
+            return {'error':f'{self.name} is recovering.','reader_running':False,
+                    'stale':True,'reader_restarts':self.restarts}
+        try:
             self._drain(time.monotonic())
             alive=self.process is not None and self.process.is_alive()
             report=dict(self.report)
@@ -177,6 +199,8 @@ class _Reader:
             return {**report,'reader_running':alive,
                     'stale':not alive or not -2<=time.time()-report.get('sampled_at',0)<=3,
                     'reader_restarts':self.restarts}
+        finally:
+            self.lock.release()
 
     def close(self):
         with self.lock:
@@ -194,7 +218,18 @@ def combine(quote,analysis):
     result['scalp']=analysis.get('scalp',{}) if valid else {
         'status':analysis.get('error') or 'Waiting for fresh matching scalp analysis.', 'signals':{}}
     result['scalp_reader_restarts']=analysis.get('reader_restarts',0)
+    result['scalp_reader_running']=bool(analysis.get('reader_running'))
+    result['scalp_sampled_at']=analysis.get('sampled_at',0)
     return result
+
+
+def fresh_prices(report,now):
+    return (not report.get('error') and not report.get('stale') and
+            report.get('reader_running') and bool(report.get('account')) and
+            -2<=now-report.get('sampled_at',0)<=3 and
+            any(isfinite(q.get('bid',0)) and isfinite(q.get('ask',0)) and q.get('bid',0)>0 and q.get('ask',0)>=q.get('bid',0) and
+                -2<=now-q.get('time_msc',0)/1000<=10
+                for q in report.get('quotes',{}).values()))
 
 
 class LiveFeed:
@@ -203,6 +238,9 @@ class LiveFeed:
         self.quotes=_Reader(context,feed_worker,20,'MT5 quote reader')
         self.analysis=_Reader(context,scalp_worker,180,'Scalp analysis reader')
         self.stop=threading.Event()
+        self.fallback_lock=threading.Lock()
+        self.fallback={}
+        self.last_fallback_attempt=0
         self.supervisor=threading.Thread(target=self._supervise,daemon=True)
 
     def start(self):
@@ -220,8 +258,40 @@ class LiveFeed:
             self.quotes.maintain()
             self.analysis.maintain()
 
+    def capture_from_broker(self,mt5,expected):
+        """Only invoked by the existing MT5 owner thread, never from HTTP or a new connection."""
+        now=time.time()
+        if fresh_prices(self.quotes.read(),now):
+            return
+        with self.fallback_lock:
+            if self.fallback and (self.fallback.get('account'),self.fallback.get('server'))!=expected:
+                self.fallback={}
+            if time.monotonic()-self.last_fallback_attempt<.5:return
+            self.last_fallback_attempt=time.monotonic()
+        try:
+            report=sample_market(mt5)
+            if (report.get('account'),report.get('server'))!=expected:
+                raise RuntimeError('Broker fallback account changed.')
+            with self.fallback_lock:
+                self.fallback={**report,'reader_running':True,'stale':False,'quote_source':'existing_mt5_connection'}
+        except Exception:
+            self.clear_fallback()
+
+    def clear_fallback(self):
+        with self.fallback_lock:
+            self.fallback={}
+
     def read(self):
-        return {**combine(self.quotes.read(),self.analysis.read()),'server_time':time.time()}
+        quote=self.quotes.read()
+        now=time.time()
+        quote['quote_source']='independent_reader'
+        if not fresh_prices(quote,now):
+            with self.fallback_lock:
+                fallback=dict(self.fallback)
+            if fresh_prices(fallback,now):
+                quote={**fallback,'reader_restarts':quote.get('reader_restarts',0),
+                       'independent_reader_error':quote.get('error') or 'Independent reader delayed.'}
+        return {**combine(quote,self.analysis.read()),'server_time':time.time()}
 
     def close(self):
         self.stop.set()

@@ -318,6 +318,8 @@ def worker(symbol):
             status=broker.status()
             if not status['connected']:
                 raise RuntimeError('MT5 terminal is disconnected.')
+            if live_feed is not None:
+                live_feed.capture_from_broker(broker.mt5,(status['account'],status['server']))
             if time.monotonic()-account_poll>10:
                 refresh_account_trades(broker.mt5)
                 account_poll=time.monotonic()
@@ -384,6 +386,8 @@ def worker(symbol):
                     else:
                         log('decision',{**decision,'armed':state['armed']})
             refresh_market_reports(broker.mt5)
+            if live_feed is not None:
+                live_feed.capture_from_broker(broker.mt5,(status['account'],status['server']))
             with lock:
                 strategy=strategy_book.active()
                 account=(status['account'],status['server'])
@@ -432,6 +436,8 @@ def worker(symbol):
                         demo_arm.clear()
                         log('scalp_demo_stopped',str(exc))
         except Exception as exc:
+            if live_feed is not None:
+                live_feed.clear_fallback()
             with lock:
                 demo_arm.clear()
                 if state['armed'] or state['live']:
@@ -825,9 +831,8 @@ def main():
     with AurumHTTPServer((args.host,args.port),Handler) as http:
         load_market(args.symbol)
         live_feed=LiveFeed()
-        context=multiprocessing.get_context('spawn')
-        uno_stop=context.Event()
-        uno_process=context.Process(target=run_uno_paper,args=(uno_stop,),daemon=True)
+        from native_worker import NativeWorker
+        uno_process=None
         live_feed.start()
         try:
             from prospective import Observer
@@ -842,17 +847,18 @@ def main():
         except Exception:
             instant_observer=None
         try:
-            uno_process.start()
+            uno_process=NativeWorker('uno')
             threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
             print(f'Aurum {VERSION} dashboard for {args.symbol} listening on http://{args.host}:{args.port}')
             http.serve_forever()
         finally:
-            uno_stop.set()
-            if uno_process.pid is not None:
+            if uno_process is not None:
+                uno_process.stop.set()
                 uno_process.join(timeout=5)
                 if uno_process.is_alive():
                     uno_process.terminate()
                     uno_process.join(timeout=2)
+                if not uno_process.is_alive():uno_process.close()
             if instant_observer is not None:instant_observer.close()
             if prospective_observer is not None:prospective_observer.close()
             live_feed.close()
