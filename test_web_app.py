@@ -50,12 +50,13 @@ class WebAppTests(unittest.TestCase):
 
     def test_instant_modes_disable_paper_entries_and_report_broker_attempts(self):
         observer=Mock()
-        observer.read.return_value={'enabled':False,'model':'Research'}
+        observer.read.return_value={'enabled':False,'model':'Research','markets':{'XAUUSDm':{'decision':'Wait'},'BTCUSDm':{'decision':'Wait'}}}
         observer.control.return_value={'enabled':False}
         account=dict(server='Demo',account=42,connected=True)
         now=__import__('time').time()
         state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':{'groups':[
-            dict(time=now,count=3,sent=2,status='reserved')]}})
+            dict(time=now-1,count=1,sent=1,status='complete'),
+            dict(time=now,count=3,sent=2,status='reserved',symbol='BTCUSDm')]}})
         headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json'}
         def post(body):
             request=Request(self.url+'/api/instant-scalp',json.dumps(body).encode(),headers)
@@ -66,7 +67,10 @@ class WebAppTests(unittest.TestCase):
             with urlopen(request) as response:report=json.load(response)
             self.assertFalse(report['live']['available'])
             self.assertIsNone(report['demo']['open'])
-            self.assertEqual(report['demo']['budget']['positions_minute'],3)
+            self.assertEqual(report['demo']['budget']['positions_minute'],4)
+            self.assertEqual(set(report['markets']),{'XAUUSDm','BTCUSDm'})
+            self.assertEqual(report['demo']['recent'][0]['symbol'],'BTCUSDm')
+            self.assertEqual(report['demo']['recent'][1]['symbol'],'XAUUSDm')
             self.assertEqual(report['demo']['recent'][0]['sent'],2)
             with self.assertRaises(HTTPError) as error:post({'enabled':True,'count':3})
             self.assertEqual(error.exception.code,400)
