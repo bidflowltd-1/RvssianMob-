@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace as Row
-from account_trades import trade_snapshot, label_live_positions, SCALP_MAGIC, INSTANT_MAGIC
+from account_trades import trade_snapshot, instant_performance, label_live_positions, SCALP_MAGIC, INSTANT_MAGIC
 from analyzer import Candle,rejection_report
 
 
@@ -78,6 +78,43 @@ class TradeTests(unittest.TestCase):
         report=trade_snapshot(terminal,526041)
         self.assertEqual(report['history_total'],0)
         self.assertEqual(report['floating'],0)
+
+    def test_instant_performance_is_separate_and_includes_linked_manual_exits(self):
+        def deal(pid,symbol,entry,magic,profit,when,volume=.1):
+            return Row(position_id=pid,symbol=symbol,entry=entry,magic=magic,profit=profit,
+                       time=when,time_msc=when*1000,volume=volume,commission=-.5,swap=0.,fee=-.1)
+        rows=[
+            deal(1,'XAUUSDm',0,INSTANT_MAGIC,0,10),
+            deal(1,'XAUUSDm',1,0,10,20),
+            deal(2,'XAUUSDm',0,INSTANT_MAGIC,0,25),
+            deal(2,'XAUUSDm',1,INSTANT_MAGIC,-3,40),
+            deal(3,'BTCUSDm',0,INSTANT_MAGIC,0,10),
+            deal(3,'BTCUSDm',1,INSTANT_MAGIC,7,90),
+            deal(4,'BTCUSDm',0,526041,0,10),
+            deal(4,'BTCUSDm',1,526041,90,100),
+            deal(5,'BTCUSDm',0,INSTANT_MAGIC,0,10),
+            deal(5,'BTCUSDm',1,INSTANT_MAGIC,2,20,.05),
+            deal(6,'BTCUSDm',0,INSTANT_MAGIC,0,10),
+            deal(6,'BTCUSDm',1,INSTANT_MAGIC,2,20,.05)
+        ]
+        r=instant_performance(rows,[Row(symbol='BTCUSDm',ticket=99,identifier=6)])
+        gold,btc=r['XAUUSDm'],r['BTCUSDm']
+        self.assertEqual((gold['closed'],gold['wins'],gold['losses']), (2,1,1))
+        self.assertAlmostEqual(gold['net'],4.6)
+        self.assertAlmostEqual(gold['costs'],-2.4)
+        self.assertAlmostEqual(gold['closed_drawdown'],4.2)
+        self.assertAlmostEqual(gold['win_rate'],.5)
+        self.assertEqual(btc['closed'],1)
+        self.assertAlmostEqual(btc['net'],5.8)
+        self.assertEqual(btc['average_hold_seconds'],80)
+        self.assertEqual(btc['excluded_incomplete'],1)
+
+    def test_instant_no_completed_history_reports_unknown_not_zero(self):
+        r=instant_performance([],[])
+        for s in r.values():
+            self.assertEqual(s['closed'],0)
+            self.assertIsNone(s['net'])
+            self.assertIsNone(s['win_rate'])
 
     def test_exclusive_rejections_and_independent_failures(self):
         candles=[Candle(i*900,100,100.5,99.5,100,0) for i in range(80)]
