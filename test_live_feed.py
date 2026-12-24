@@ -4,12 +4,22 @@ import time
 import unittest
 from types import SimpleNamespace as Row
 from unittest.mock import patch
-from live_feed import LiveFeed,sample_market
+from live_feed import LiveFeed,_Reader,combine,sample_market
+import multiprocessing
 
 
 def fake_feed(channel,stop):
     channel.put({'sampled_at':time.time(),'account':123,'quotes':{}})
     stop.wait(10)
+
+
+def fake_analysis(channel,stop):
+    channel.put({'sampled_at':time.time(),'account':123,'server':'test','scalp':{'signals':{}}})
+    stop.wait(10)
+
+
+def stalled_analysis(channel,stop):
+    stop.wait(20)
 
 
 class LiveFeedTests(unittest.TestCase):
@@ -34,7 +44,7 @@ class LiveFeedTests(unittest.TestCase):
             sample_market(terminal)
 
     def test_independent_spawned_reader_starts_and_stops(self):
-        with patch('live_feed.feed_worker',fake_feed):
+        with patch('live_feed.feed_worker',fake_feed), patch('live_feed.scalp_worker',fake_analysis):
             feed=LiveFeed()
         feed.start()
         try:
@@ -47,15 +57,73 @@ class LiveFeedTests(unittest.TestCase):
             self.assertFalse(report['stale'])
         finally:
             feed.close()
-        self.assertFalse(feed.process.is_alive())
+        self.assertIsNone(feed.quotes.process)
+        self.assertIsNone(feed.analysis.process)
 
     def test_stale_reader_never_looks_fresh(self):
-        feed=object.__new__(LiveFeed)
-        feed.channel=queue.Queue()
-        feed.lock=threading.Lock()
+        feed=_Reader(multiprocessing.get_context('spawn'),fake_feed,20,'test')
         feed.process=Row(is_alive=lambda:True)
         feed.report={'sampled_at':time.time()-10,'quotes':{}}
         self.assertTrue(feed.read()['stale'])
+
+    def test_stale_or_mismatched_signal_is_dropped(self):
+        quote=dict(account=123,server='test',sampled_at=100,stale=False)
+        scalp=dict(quote,scalp={'signals':{'x':'plan'}},reader_restarts=2)
+        self.assertEqual(combine(quote,scalp)['scalp']['signals'],{'x':'plan'})
+        for changes in (dict(stale=True),dict(account=456),dict(sampled_at=96),dict(error='failed'),dict(server='other')):
+            self.assertEqual(combine(quote,dict(scalp,**changes))['scalp']['signals'],{})
+        self.assertEqual(combine(dict(quote,stale=True),scalp)['scalp']['signals'],{})
+
+    def test_hung_analysis_does_not_block_quote_reader(self):
+        with patch('live_feed.feed_worker',fake_feed),patch('live_feed.scalp_worker',stalled_analysis):
+            feed=LiveFeed()
+        feed.start()
+        try:
+            deadline=time.monotonic()+30
+            while time.monotonic()<deadline:
+                report=feed.read()
+                if report.get('account')==123:break
+                time.sleep(.02)
+            self.assertEqual(report.get('account'),123)
+            self.assertFalse(report['stale'])
+            self.assertEqual(report['scalp']['signals'],{})
+            self.assertTrue(feed.analysis.process.is_alive())
+        finally:
+            feed.close()
+
+    def test_unresponsive_reader_is_replaced(self):
+        reader=_Reader(multiprocessing.get_context('spawn'),stalled_analysis,20,'test')
+        reader.start()
+        try:
+            old=reader.process.pid
+            reader.last_heartbeat=time.monotonic()-21
+            reader.maintain()
+            self.assertEqual(reader.restarts,1)
+            self.assertNotEqual(reader.process.pid,old)
+            self.assertTrue(reader.read()['stale'])
+        finally:
+            reader.close()
+
+    def test_exited_reader_is_replaced(self):
+        reader=_Reader(multiprocessing.get_context('spawn'),fake_feed,20,'test')
+        reader.start()
+        try:
+            old=reader.process.pid
+            reader.process.terminate()
+            reader.process.join(timeout=5)
+            self.assertTrue(reader.read()['stale'])
+            reader.maintain()
+            self.assertEqual(reader.restarts,1)
+            self.assertNotEqual(reader.process.pid,old)
+            deadline=time.monotonic()+30
+            while time.monotonic()<deadline:
+                report=reader.read()
+                if report.get('account')==123:break
+                time.sleep(.02)
+            self.assertEqual(report.get('account'),123)
+            self.assertFalse(report['stale'])
+        finally:
+            reader.close()
 
 
 if __name__=='__main__':
