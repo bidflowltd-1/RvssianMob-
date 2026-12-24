@@ -2,7 +2,7 @@
 import json
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch,Mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from http.server import ThreadingHTTPServer
@@ -48,6 +48,31 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(control,{'main':True,'scalp':True})
             self.assertFalse(state['live'])
 
+    def test_instant_modes_disable_paper_entries_and_report_broker_attempts(self):
+        observer=Mock()
+        observer.read.return_value={'enabled':False,'model':'Research'}
+        observer.control.return_value={'enabled':False}
+        account=dict(server='Demo',account=42,connected=True)
+        now=__import__('time').time()
+        state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':{'groups':[
+            dict(time=now,count=3,sent=2,status='reserved')]}})
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json'}
+        def post(body):
+            request=Request(self.url+'/api/instant-scalp',json.dumps(body).encode(),headers)
+            with urlopen(request) as response:return json.load(response)
+        with patch.multiple(server,instant_observer=observer,state=state,
+                            snapshot=dict(connection='connected',account=account)):
+            request=Request(self.url+'/api/instant-scalp',headers=headers)
+            with urlopen(request) as response:report=json.load(response)
+            self.assertFalse(report['live']['available'])
+            self.assertIsNone(report['demo']['open'])
+            self.assertEqual(report['demo']['budget']['positions_minute'],3)
+            self.assertEqual(report['demo']['recent'][0]['sent'],2)
+            with self.assertRaises(HTTPError) as error:post({'enabled':True,'count':3})
+            self.assertEqual(error.exception.code,400)
+            observer.control.assert_not_called()
+            post({'enabled':False,'count':3})
+            observer.control.assert_called_once_with(False,3)
     def test_manifest_and_icons(self):
         with urlopen(self.url+'/manifest.webmanifest') as response:
             manifest=json.load(response)

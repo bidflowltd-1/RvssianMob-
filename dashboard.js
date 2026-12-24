@@ -185,7 +185,7 @@ tradePanel.innerHTML=`
   <p id="tradeAccountStatus" role="status">Waiting for MT5 account trades.</p>
   <div class="section-toolbar">
     <label>Market<select id="tradeMarket"><option value="">Both markets</option><option>XAUUSDm</option><option>BTCUSDm</option></select></label>
-    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum Main</option><option>Aurum Scalp</option><option>Manual</option><option>Other</option></select></label>
+    <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum Main</option><option>Aurum Scalp</option><option>Aurum Instant Scalp</option><option>Manual</option><option>Other</option></select></label>
   </div>
   <div id="runningTrades"></div><div id="pendingTrades"></div>
   <details><summary>Trade history</summary><p id="tradeHistoryCoverage"></p><div id="executedTrades"></div></details>
@@ -1639,48 +1639,74 @@ async function renderScalpResearch(){
   finally{scalpResearchPending=false;}
 }
 const instantPanel=document.createElement('article');
-instantPanel.innerHTML='<h2>Instant Scalp <small>Paper research</small></h2><p>Studies fresh gold quotes and learns from observed outcomes every day. No MT5 orders are submitted.</p><div class="quote-grid"><div><strong>Decision</strong><p id="instantDecision">Wait</p></div><div><strong>Model</strong><p id="instantModel">Collecting evidence</p></div><div><strong>Paper group</strong><p id="instantGroup">None</p></div></div><p id="instantState" role="status">Waiting for research status.</p><p id="instantFeedStatus" role="status"></p><label>Positions per simulated group <select id="instantCount"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option><option value="10">10</option></select></label><button type="button" id="instantStart" disabled>Start paper batches</button><p>Pausing stops new groups and lets a current simulation finish. Total normalized risk does not increase with group size.</p><details><summary>Learning and recent results</summary><p id="instantEvidence"></p><p id="instantStats"></p><div id="instantHistory"></div></details>';
+instantPanel.innerHTML='<h2>Instant Scalp <small>MT5 execution</small></h2><div class="quote-grid"><div><strong>Decision</strong><p id="instantDecision">Wait</p></div><div><strong>Model</strong><p id="instantModel">Collecting evidence</p></div><div><strong>Open Instant positions</strong><p id="instantGroup">—</p></div></div><p id="instantState" role="status">Waiting for research status.</p><p id="instantFeedStatus" role="status"></p><label>Trading mode <select id="instantMode"><option value="demo">MT5 Demo</option><option value="live">MT5 Live · Real money (locked)</option></select></label><label>Positions per group <select id="instantCount"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option><option value="10">10</option></select></label><button type="button" id="instantDemo" disabled>Arm MT5 Demo</button><p id="instantDemoStatus" role="status">Demo entries off.</p><div class="quote-grid"><div><strong>Last entry checks</strong><p id="instantFactors">Waiting for quotes</p></div><div><strong>Demo position attempts · last 60s</strong><p id="instantRate">—</p></div><div><strong>Daily demo attempt budget</strong><p id="instantBudget">—</p></div></div><details><summary>Learning and entry attempts</summary><p id="instantEvidence"></p><p id="instantStats"></p><div id="instantHistory"></div></details>';
 let instantPending=false, instantData=null, instantLast=0;
+function drawInstantMode(){
+  const data=instantData||{};
+  const demo=data.demo||{};
+  const local=['127.0.0.1','localhost'].includes(location.hostname);
+  const mode=$('instantMode');
+  if(demo.armed)mode.value='demo';
+  mode.disabled=instantPending||Boolean(demo.armed);
+  const live=mode.value==='live';
+  $('instantCount').disabled=instantPending||live||Boolean(demo.armed);
+  const btn=$('instantDemo');
+  btn.disabled=instantPending||live||(!demo.armed&&(!local||!expectedAccount||Boolean(data.batch)||Boolean(data.enabled)||!data.model));
+  btn.textContent=live?'MT5 Live · Locked':demo.armed?'Disarm MT5 Demo':'Arm MT5 Demo';
+  setText('instantDemoStatus',live?(data.live?.reason||'Live execution is locked pending broker validation.'):
+    (demo.message||'Demo entries off.')+(!local?' · Arm on the host PC only.':''));
+}
 function drawInstant(data){
   const prior=instantData;
   instantData=data;
+  const demo=data.demo||{};
   setText('instantDecision',data.decision||'Wait');
   setText('instantModel',data.model||'Waiting');
   setText('instantState',data.status||'Waiting');
+  const factors=Object.entries(data.factors||{});
+  const passing=factors.filter(([,ok])=>ok).length;
+  const blocked=factors.filter(([,ok])=>!ok).map(([name])=>name);
+  setText('instantFactors',factors.length?`${passing}/${factors.length} passed${blocked.length?' · Waiting: '+blocked.join(', '):' · All aligned'}`:'Waiting for quotes');
+  const budget=demo.budget;
+  setText('instantRate',budget?`${budget.positions_minute} / ${budget.minute_limit}`:'—');
+  setText('instantBudget',budget?`${budget.positions_today} / ${budget.day_limit}`:'—');
   const feedNotice=liveData?.error||(!feedFresh()?'MT5 quote reader is delayed or reconnecting.':!quoteFresh('XAUUSDm')?'Gold has no recent tick. Waiting for the next broker quote.':liveData?.quote_source==='existing_mt5_connection'?'Gold quotes available through existing MT5 connection; independent reader recovering.':'Gold quote feed is fresh.');
   const recoveries=liveData?.reader_restarts||0;
   setText('instantFeedStatus',feedNotice+(recoveries?' · Reader recoveries: '+recoveries:''));
-  const b=data.batch;
-  setText('instantGroup',b?b.count+' simulated '+(b.side===1?'buy':'sell')+' positions · '+b.net_r.toFixed(2)+' R':'None');
+  setText('instantGroup',Number.isInteger(demo.open)&&expectedAccount?String(demo.open):'—');
   setText('instantEvidence',data.evidence||'Waiting for observations.');
   const pressure=Number.isFinite(data.pressure)?' · Quote pressure '+(data.pressure*100).toFixed(0)+'%':'';
   const confidence=Number.isFinite(data.probability)?' · Model probability '+(data.probability*100).toFixed(0)+'%':'';
   setText('instantStats',(data.observations||0)+' labelled observations'+pressure+confidence);
-  const select=$('instantCount');
-  if(!prior||data.enabled||prior.enabled||b)select.value=String(data.count||3);
-  select.disabled=Boolean(b)||Boolean(data.enabled);
-  const btn=$('instantStart');
-  btn.disabled=instantPending||!data.model;
-  btn.textContent=data.enabled?'Pause paper batches':'Start paper batches';
-  const lines=(data.recent||[]).map(r=>{
+  if(!prior||demo.armed)$('instantCount').value=String(demo.count||3);
+  const lines=(demo.recent||[]).map(r=>{
     const p=document.createElement('p');
-    p.textContent=stamp(r.opened)+' · '+r.count+' '+(r.side===1?'buys':'sells')+' · '+(r.result==null?r.reason:r.result.toFixed(2)+' R · '+r.reason);
+    p.textContent=stamp(r.time)+' · '+r.sent+' / '+r.count+' submissions · '+(r.status==='complete'?'Batch submitted':'Needs reconciliation');
     return p;
   });
+  if(!lines.length){
+    const p=document.createElement('p');p.textContent='No demo entry attempts yet.';lines.push(p);
+  }
   $('instantHistory').replaceChildren(...lines);
+  drawInstantMode();
 }
 async function pollInstant(force=false){
   if(!token||location.hash!=='#instant'||instantPending||(!force&&Date.now()-instantLast<1500))return;
   instantPending=true;instantLast=Date.now();
   try{const data=await api('instant-scalp');instantPending=false;drawInstant(data);}
-  catch(error){setText('instantState',error.message);$('instantStart').disabled=true;}
+  catch(error){setText('instantState',error.message);$('instantDemo').disabled=true;}
   finally{instantPending=false;}
 }
-instantPanel.querySelector('#instantStart').onclick=async()=>{
-  if(instantPending||!instantData)return;
-  instantPending=true;$('instantStart').disabled=true;
-  try{const data=await api('instant-scalp',{enabled:!instantData.enabled,count:Number($('instantCount').value)});instantPending=false;drawInstant(data);}
-  catch(error){setText('instantState',error.message);}
+instantPanel.querySelector('#instantMode').onchange=drawInstantMode;
+instantPanel.querySelector('#instantDemo').onclick=async()=>{
+  if(instantPending||!instantData||$('instantMode').value!=='demo')return;
+  const arm=!instantData.demo?.armed;
+  if(arm&&(!expectedAccount||!confirm('Arm MT5 DEMO orders? This creates individual broker demo positions. Broker stops and targets remain active if the host stops. Live execution is locked.')))return;
+  instantPending=true;drawInstantMode();
+  try{
+    await api('instant-demo',{armed:arm,count:Number($('instantCount').value),confirm:arm?'DEMO':'',
+      account:expectedAccount?expectedAccount.server+':'+expectedAccount.account:null});
+  }catch(error){notice(error.message);}
   finally{instantPending=false;await pollInstant(true);}
 };
 

@@ -1,7 +1,7 @@
 import sqlite3
 import unittest
 
-from instant_scalp import Engine, fit, quote, net_r, features, vector
+from instant_scalp import Engine, fit, quote, net_r, features, vector, entry_factors, MAX_POSITIONS_PER_MINUTE, MAX_POSITIONS_PER_DAY
 
 BASE=2000000000
 def report(t,bid=2000.,ask=2000.1,account=1):
@@ -64,6 +64,55 @@ class InstantTests(unittest.TestCase):
         self.assertIsNotNone(weights,evidence)
         reverse=[(t,x,-y if i>=360 else y) for i,(t,x,y) in enumerate(data)]
         self.assertIsNone(fit(reverse)[0])
+    def test_factors_reject_chop_and_cost_shock(self):
+        f=dict(vector=[.5,.5,.5,.5,.5,.1],efficiency=.8,spread_shock=1.,changes=20)
+        direction,checks=entry_factors(f)
+        self.assertEqual(direction,1)
+        self.assertTrue(all(checks.values()))
+        self.assertFalse(entry_factors(dict(f,efficiency=.1))[1]['Directional efficiency'])
+        self.assertFalse(entry_factors(dict(f,spread_shock=3.))[1]['Spread and cost'])
+        self.assertFalse(entry_factors(dict(f,changes=2))[1]['Quote pressure'])
+    def test_multiple_batches_per_minute_and_rolling_cap(self):
+        self.warm(False)
+        for i in range(311,420):
+            t=BASE+i
+            self.engine.advance(report(t,2000+i*.12,2000.01+i*.12),t,True,3)
+        rows=self.db.execute("SELECT opened,count FROM batches ORDER BY opened").fetchall()
+        self.assertGreaterEqual(len(rows),2)
+        for t,_ in rows:
+            self.assertLessEqual(sum(c for opened,c in rows if t-60<opened<=t),MAX_POSITIONS_PER_MINUTE)
+        self.assertTrue(any(rows[i+1][0]-rows[i][0]<60 for i in range(len(rows)-1)))
+    def test_rolling_cap_blocks_entire_batch_until_capacity_returns(self):
+        self.warm(False)
+        t=BASE+311
+        self.db.execute("INSERT INTO batches(account,opened,closed,count,side,entry,distance,result,reason) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (self.engine.account,t-1,t-1,MAX_POSITIONS_PER_MINUTE-1,1,2000.,1.,0.,"Test"))
+        self.engine.advance(report(t,2006.22,2006.23),t,True,3)
+        self.assertIsNone(self.engine.batch)
+        self.assertIn("Rolling 60-second",self.engine.status)
+        for i in range(312,371):
+            now=BASE+i
+            self.engine.advance(report(now,2000+i*.02,2000.01+i*.02),now,True,3)
+        self.assertIsNotNone(self.engine.batch)
+        self.assertEqual(self.engine.budget(BASE+370)["positions_minute"],3)
+    def test_day_position_cap_and_unknown_stop(self):
+        self.warm(False)
+        t=BASE+311
+        self.db.execute("INSERT INTO batches(account,opened,closed,count,side,entry,distance,result,reason) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (self.engine.account,t-100,t-99,MAX_POSITIONS_PER_DAY,1,2000.,1.,0.,"Test"))
+        self.engine.advance(report(t,2006.22,2006.23),t,True,3)
+        self.assertIsNone(self.engine.batch)
+        self.assertIn("Daily simulated position budget",self.engine.status)
+        self.db.execute("UPDATE batches SET result=NULL")
+        t+=1
+        self.engine.advance(report(t,2006.24,2006.25),t,True,3)
+        self.assertIn("Unresolved",self.engine.status)
+    def test_demo_candidate_is_fresh_and_matches_account(self):
+        self.warm(False)
+        report=self.engine.snapshot(False,3)
+        self.assertEqual(report["candidate"]["account"],"Demo:1")
+        self.engine.advance({},BASE+311,False,3)
+        self.assertIsNone(self.engine.snapshot(False,3)["candidate"])
     def test_restart_marks_uncertain(self):
         self.db.execute("INSERT INTO batches(account,opened,count,side,entry,distance,reason) VALUES(?,?,?,?,?,?,?)",
                         ("Demo:1",BASE,3,1,2000.,1.,"Open simulation"))

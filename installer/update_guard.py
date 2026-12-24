@@ -1,8 +1,11 @@
 """Fail closed before a desktop restart; called while holding the engine lock."""
 def blocker(server, now):
     if (server.state.get("armed") or server.state.get("live") or
-            getattr(server, "demo_arm", {}) or getattr(server, "scalp_control", {})):
+            getattr(server, "demo_arm", {}) or getattr(server, "instant_demo_arm", {}) or getattr(server, "scalp_control", {})):
         return "Disarm order controls first."
+    if any(group.get("outstanding") for book in server.state.get("instant_demo_ledger", {}).values()
+           for group in book.get("groups", [])):
+        return "Wait for Instant demo exposure to be reconciled."
     lease = getattr(server, "member_lease", {})
     if lease.get("main") or lease.get("scalp"):
         return "Pause member execution first."

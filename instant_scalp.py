@@ -12,6 +12,11 @@ HORIZON = 90
 MAX_GAP = 10
 EXTRA_COST_R = .04
 MIN_ROWS = 240
+# Paper-only throughput ceilings, not a trade quota. A slow exit can reduce throughput.
+MAX_POSITIONS_PER_MINUTE = 12
+MAX_POSITIONS_PER_DAY = 120
+MIN_REENTRY_SECONDS = 5
+DAILY_LOSS_R = 2.
 
 def bounded(x):
     return max(-3., min(3., x))
@@ -53,13 +58,33 @@ def features(history):
     def past(seconds):
         return min(samples, key=lambda v:abs(v[0]-(now-seconds)))[1]
     changes = [b-a for a,b in zip(recent,recent[1:]) if a!=b]
+    path = sum(abs(x) for x in changes)
+    efficiency = (recent[-1]-recent[0])/path if path else 0.
+    recent_spreads = sorted(a-b for t,b,a in history if now-t <= 60)
+    typical_spread = recent_spreads[len(recent_spreads)//2]
+    spread_shock = spread/max(typical_spread, mid*1e-8)
     pressure = sum(1 if x>0 else -1 for x in changes)/max(1,len(changes))
     return dict(vector=[bounded((mid-past(30))/distance),
                          bounded((mid-past(120))/distance),
                          bounded((mid-past(300))/distance),
                          pressure, bounded((mid-(max(recent)+min(recent))/2)/distance),
                          bounded(spread/distance)],
-                distance=distance, spread=spread, pressure=pressure)
+                distance=distance, spread=spread, pressure=pressure,
+                efficiency=efficiency, spread_shock=spread_shock, changes=len(changes))
+
+def entry_factors(f):
+    """All six checks must agree. Quote pressure is a proxy, not exchange order flow."""
+    short,medium,long,pressure,location,spread=f['vector']
+    direction=1 if short>0 and medium>0 and long>0 else -1 if short<0 and medium<0 and long<0 else 0
+    checks={
+        'Trend alignment': bool(direction),
+        'Recent impulse': bool(direction and direction*short>=.20),
+        'Quote pressure': bool(direction and direction*pressure>=.15 and f['changes']>=8),
+        'Directional efficiency': bool(direction and direction*f['efficiency']>=.25),
+        'Range position': bool(direction and direction*location>=0),
+        'Spread and cost': spread<=.20 and f['spread_shock']<=2.,
+    }
+    return direction,checks
 
 def vector(f, direction):
     return [1., *(direction*x for x in f["vector"][:5]), f["vector"][5]]
@@ -108,6 +133,7 @@ class Engine:
         CREATE TABLE IF NOT EXISTS batches
         (id INTEGER PRIMARY KEY, account TEXT, opened REAL, closed REAL, count INTEGER,
          side INTEGER, entry REAL, distance REAL, result REAL, reason TEXT);
+        CREATE INDEX IF NOT EXISTS batches_account_opened ON batches(account,opened);
         CREATE TABLE IF NOT EXISTS model_history
         (account TEXT, day INTEGER, weights TEXT, evidence TEXT, PRIMARY KEY(account,day));
         CREATE TABLE IF NOT EXISTS models
@@ -130,6 +156,9 @@ class Engine:
         self.decision="Wait"
         self.probability=None
         self.flow=None
+        self.factors={}
+        self.last_now=0
+        self.candidate=None
 
     def close(self, now, result, reason):
         if self.batch:
@@ -149,6 +178,8 @@ class Engine:
         self.decision="Wait"
         self.probability=None
         self.flow=None
+        self.factors={}
+        self.candidate=None
 
     def learn(self, now):
         day=int(now//86400)
@@ -175,7 +206,19 @@ class Engine:
         self.db.execute("DELETE FROM observations WHERE moment<?",((day-31)*86400,))
         self.db.commit()
 
+    def budget(self, now):
+        day=int(now//86400)*86400
+        minute=self.db.execute('SELECT COALESCE(SUM(count),0) FROM batches WHERE account=? AND opened>?',
+                               (self.account,now-60)).fetchone()[0]
+        total,loss,unknown=self.db.execute("SELECT COALESCE(SUM(count),0),COALESCE(SUM(result),0),"
+            "COALESCE(SUM(CASE WHEN closed IS NOT NULL AND result IS NULL THEN 1 ELSE 0 END),0) "
+            "FROM batches WHERE account=? AND opened>=?",(self.account,day)).fetchone()
+        return dict(positions_minute=minute,minute_limit=MAX_POSITIONS_PER_MINUTE,
+                    positions_today=total,day_limit=MAX_POSITIONS_PER_DAY,
+                    result_today=loss,unknown_today=unknown)
+
     def advance(self, report, now, enabled, count):
+        self.last_now=now
         q=quote(report,now)
         account="%s:%s"%(report.get("server"),report.get("account"))
         if not q:
@@ -183,6 +226,9 @@ class Engine:
                 self.reset_stream(now,"Feed interrupted; simulated exit unknown.")
             self.status="Waiting for fresh gold quotes."
             self.decision="Wait"
+            self.factors={}
+            self.probability=None
+            self.candidate=None
             return
         if account!=self.account:
             self.reset_stream(now,"Account changed; simulated exit unknown.")
@@ -196,6 +242,7 @@ class Engine:
         if self.last_tick is not None and stamp<=self.last_tick:
             return
         self.last_tick=stamp
+        self.candidate=None
         self.history.append(q)
         while self.history and stamp-self.history[0][0]>310:
             self.history.popleft()
@@ -231,16 +278,16 @@ class Engine:
                 self.status="Managing simulated group."
             return
         if not f:
+            self.factors={}
             self.status="Collecting five minutes of fresh quote history."
             self.decision="Wait"
             return
         self.flow=f["pressure"]
-        short,medium,long,pressure,location,spread=f["vector"]
-        direction=1 if short>0 and medium>0 and long>0 else -1 if short<0 and medium<0 and long<0 else 0
+        direction,self.factors=entry_factors(f)
         self.decision="Wait"
         self.probability=None
-        if not direction or direction*short<.20 or direction*pressure<.15 or spread>.20:
-            self.status="Waiting for aligned momentum, quote pressure and low spread."
+        if not all(self.factors.values()):
+            self.status="Waiting: "+", ".join(k for k,v in self.factors.items() if not v)+"."
             return
         self.decision="Buy" if direction==1 else "Sell"
         if self.model:
@@ -249,15 +296,25 @@ class Engine:
                 self.status="Validated model rejected this candidate."
                 self.decision="Wait"
                 return
+        self.candidate=dict(account=self.account,stamp=stamp,direction=direction,
+                            price=ask if direction==1 else bid,distance=f['distance'])
         if not enabled:
-            self.status="Research running. Simulated batches paused."
+            self.status="Research running. Waiting for MT5 execution."
             return
-        day=int(now//86400)*86400
-        batches,loss,unknown=self.db.execute("SELECT COUNT(*),COALESCE(SUM(result),0),"
-              "COALESCE(SUM(CASE WHEN closed IS NOT NULL AND result IS NULL THEN 1 ELSE 0 END),0) "
-              "FROM batches WHERE account=? AND opened>=?",(self.account,day)).fetchone()
-        if batches>=5 or loss<=-2 or unknown or now-self.last_close<60:
-            self.status="Research limit, uncertain outcome or cooldown active."
+        budget=self.budget(now)
+        blocker=None
+        if budget["unknown_today"]:
+            blocker="Unresolved simulated outcome; entries paused for the UTC day."
+        elif budget["result_today"]<=-DAILY_LOSS_R:
+            blocker="Daily normalized loss limit reached."
+        elif budget["positions_today"]+count>MAX_POSITIONS_PER_DAY:
+            blocker="Daily simulated position budget reached."
+        elif budget["positions_minute"]+count>MAX_POSITIONS_PER_MINUTE:
+            blocker="Rolling 60-second simulated position budget reached."
+        elif now-self.last_close<MIN_REENTRY_SECONDS:
+            blocker="Brief re-entry cooldown active."
+        if blocker:
+            self.status=blocker
             self.decision="Wait"
             return
         entry=ask if direction==1 else bid
@@ -275,6 +332,8 @@ class Engine:
         observations=self.db.execute("SELECT COUNT(*) FROM observations WHERE account=?",(self.account,)).fetchone()[0]
         return dict(enabled=enabled,count=count,decision=self.decision,status=self.status,
                     pressure=self.flow,probability=self.probability,evidence=self.evidence,
+                    factors=dict(self.factors),budget=self.budget(self.last_now),
+                    candidate=dict(self.candidate) if self.candidate else None,
                     observations=observations,model="Validated" if self.model else "Rule-based research",
                     batch=dict(self.batch) if self.batch else None,
                     recent=[dict(opened=t,count=c,side=s,result=r,reason=reason) for t,c,s,r,reason in rows])

@@ -28,8 +28,65 @@ from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY
 
 import demo_execution as demo
+import instant_demo
+instant_demo_arm={}
+instant_demo_status={'armed':False,'message':'Demo entries off.','open':0}
 demo_arm={}
 VERSION='0.32.10-demo-test'
+
+def instant_status():
+    a=snapshot.get('account') or {}
+    account=(a.get('account'),a.get('server'))
+    report=dict(instant_demo_status,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
+                budget=None,recent=[],open=None)
+    if all(account):
+        trades=account_trades
+        if ((trades.get('account'),trades.get('server'))==account and not trades.get('error')
+                and 0<=time.time()-trades.get('updated_at',0)<=20 and isinstance(trades.get('positions'),list)):
+            report['open']=sum(p.get('source')=='Aurum Instant Scalp' for p in trades['positions'])
+        book=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{'groups':[]})
+        # A stable read of already persisted/reserved attempts; no native broker calls in HTTP.
+        groups=[dict(g) for g in book.get('groups',[])]
+        minute,day=instant_demo.budget({'groups':groups},time.time())
+        report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
+                              positions_today=day,day_limit=instant_demo.MAX_DAY)
+        report['recent']=[{k:g.get(k) for k in ('time','count','sent','status')} for g in reversed(groups[-10:])]
+    return report
+
+def instant_modes(research):
+    return dict(research,demo=instant_status(),
+                live={'available':False,'reason':'MT5 Live is locked until demo execution is validated and live safeguards are implemented.'})
+
+def process_instant(account):
+    # Called exclusively by the MT5 worker under lock. Disarm on account changes.
+    if instant_demo_arm and instant_demo_arm['account']!=account:
+        instant_demo_arm.clear()
+        instant_demo_status.update(message='Account changed; Instant demo disarmed.',open=0)
+    if not instant_demo_arm and instant_demo.identity(account) not in state.get('instant_demo_ledger',{}):
+        return
+    try:
+        gold=broker.for_symbol('XAUUSDm')
+        instant_demo_status['open']=instant_demo.manage(gold,account,state,write_state,log)
+        if not instant_demo_arm:
+            instant_demo_status['message']='Demo entries off; managing owned demo positions.'
+            return
+        if (training_status['status'] in ('queued','running') or restart_required or update_lock.locked()
+                or state.get('armed') or state.get('live') or demo_arm):
+            raise RuntimeError('Other execution, training or restart active; Instant demo disarmed.')
+        research=instant_observer.read() if instant_observer else {}
+        if research.get('enabled') or research.get('batch'):
+            raise RuntimeError('Paper batch active; Instant demo disarmed.')
+        instant_demo_status['message']=instant_demo.run(gold,account,research.get('candidate'),
+              instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log)
+        groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
+        if groups and groups[-1].get('outstanding'):
+            instant_demo_status['open']=groups[-1].get('sent',0)
+    except Exception as exc:
+        previous=instant_demo_status.get('message')
+        instant_demo_arm.clear()
+        instant_demo_status['message']=str(exc)[:200]
+        if previous!=instant_demo_status['message']:
+            log('instant_demo_blocked',instant_demo_status['message'])
 
 def process_demo(account):
     gold=broker.for_symbol('XAUUSDm')
@@ -150,7 +207,7 @@ def run_update(pull=False):
         with lock:
             if restart_required:
                 return {'message':'Code was updated. Restart Aurum to load it.'}
-            if pull and (state['armed'] or demo_arm):
+            if pull and (state['armed'] or demo_arm or instant_demo_arm or instant_demo_status.get('open')):
                 raise ValueError('Disarm the bot before pulling code.')
             if pull and training_status['status'] in ('queued','running'):
                 raise ValueError('Wait for training to finish before pulling code.')
@@ -323,6 +380,8 @@ def worker(symbol):
             if time.monotonic()-account_poll>10:
                 refresh_account_trades(broker.mt5)
                 account_poll=time.monotonic()
+            with lock:
+                process_instant((status['account'],status['server']))
             run_training(broker.mt5)
             status=broker.status()
             if not status['connected']:raise RuntimeError('MT5 disconnected during training.')
@@ -440,6 +499,8 @@ def worker(symbol):
                 live_feed.clear_fallback()
             with lock:
                 demo_arm.clear()
+                instant_demo_arm.clear()
+                instant_demo_status['message']='MT5 connection interrupted; demo entries disarmed.'
                 if state['armed'] or state['live']:
                     state['armed']=False
                     state['live']=False
@@ -536,7 +597,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,label_live_positions(live_feed.read(), state['magic']) if live_feed else {'error':'Live reader is starting.'})
             return
         if path=='/api/instant-scalp':
-            self.reply(200,instant_observer.read() if instant_observer else {'status':'Research unavailable.','enabled':False,'count':3})
+            research=instant_observer.read() if instant_observer else {'status':'Research unavailable.','enabled':False,'count':3}
+            self.reply(200,instant_modes(research))
             return
         if path=='/api/updates':
             try:self.reply(200,run_update())
@@ -599,7 +661,43 @@ class Handler(BaseHTTPRequestHandler):
                 if not instant_observer:raise ValueError('Research worker unavailable.')
                 with lock:
                     if restart_required:raise ValueError('Aurum is restarting for an update.')
-                    self.reply(200,instant_observer.control(body.get('enabled'),body.get('count')))
+                    if body.get('enabled') is not False:raise ValueError('Instant Scalp supports MT5 Demo and locked MT5 Live only. Internal research runs automatically.')
+                    self.reply(200,instant_modes(instant_observer.control(False,body.get('count'))))
+                return
+            if self.path=='/api/instant-demo':
+                # Only local admin can arm; authenticated remote clients may disarm.
+                port=self.server.server_address[1]
+                local_hosts=(f'127.0.0.1:{port}',f'localhost:{port}')
+                if body.get('armed') is True and (self.client_address[0] not in ('127.0.0.1','::1')
+                        or self.headers.get('Host') not in local_hosts
+                        or self.headers.get('Origin') not in tuple('http://'+h for h in local_hosts)
+                        or any(self.headers.get(h) for h in ('X-Forwarded-For','Forwarded','X-Forwarded-Host'))):
+                    self.reply(403,{'error':'Use the local trading dashboard on the MT5 PC.'});return
+                with lock:
+                    if type(body.get('armed')) is not bool:raise ValueError('Expected an explicit demo arm or disarm.')
+                    if not body['armed']:
+                        instant_demo_arm.clear()
+                        instant_demo_status['message']='Demo entries off; existing owned demo positions remain protected.'
+                    else:
+                        count=body.get('count')
+                        a=snapshot.get('account') or {}
+                        account=(a.get('account'),a.get('server'))
+                        if body.get('confirm')!='DEMO' or type(count) is not int or not 1<=count<=instant_demo.MAX_GROUP:
+                            raise ValueError('Confirm demo mode and select a valid group size.')
+                        if (snapshot.get('connection')!='connected' or not a.get('connected')
+                                or body.get('account')!=instant_demo.identity(account) or not instant_observer or not broker):
+                            raise ValueError('Connect the matching MT5 demo account first.')
+                        if training_status['status'] in ('queued','running') or restart_required or update_lock.locked():
+                            raise ValueError('Wait for training or restart.')
+                        if state.get('armed') or state.get('live') or demo_arm:
+                            raise ValueError('Disarm other broker execution controls first.')
+                        research=instant_observer.read()
+                        if research.get('enabled') or research.get('batch'):raise ValueError('Pause paper groups and wait for exit.')
+                        # Actual native account validation occurs in the serial worker, not this HTTP thread.
+                        # The UI can request arming only for the currently connected account; no order is sent here.
+                        instant_demo_arm.update(account=account,count=count,at=time.time())
+                        instant_demo_status['message']='Demo requested; checking matching hedging account and new signals.'
+                    self.reply(200,instant_status())
                 return
             if self.path in ('/api/member-control','/api/member-permit'):
                 if self.client_address[0] not in ('127.0.0.1','::1'):
@@ -637,6 +735,7 @@ class Handler(BaseHTTPRequestHandler):
                         demo_arm.clear()
                         snapshot['demo_status']='Demo entries off.'
                     else:
+                        if instant_demo_arm:raise ValueError('Disarm Instant MT5 demo first.')
                         access=scalp_access()
                         if not access.get('enabled') or access.get('account')!=body.get('account'):
                             raise ValueError('Enable Scalp for the connected account first.')
@@ -676,6 +775,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Finish the code update and restart Aurum before training.')
                     if training_status['status'] in ('queued','running'):
                         raise ValueError('Training is already queued or running.')
+                    if instant_demo_arm or instant_demo_status.get('open'):raise ValueError('Pause Instant demo and wait for its positions to close before training.')
                     demo_arm.clear()
                     state.update(armed=False,live=False)
                     write_state()
@@ -686,6 +786,7 @@ class Handler(BaseHTTPRequestHandler):
                 if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance'}:raise ValueError('Unknown setting.')
                 with lock:
                     changes={}
+                    if (body.get('armed') or body.get('live')) and instant_demo_arm:raise ValueError('Disarm Instant MT5 demo first.')
                     if 'appearance' in body:
                         if body['appearance'] not in ('ambient','classic'):raise ValueError('Choose Ambient or Classic.')
                         changes['appearance']=body['appearance']
@@ -716,7 +817,9 @@ class Handler(BaseHTTPRequestHandler):
                     if 'armed' in changes or 'live' in changes:
                         changes['member_permit']=None
                         member_lease.clear()
-                    if changes.get('armed') is False or changes.get('live') is False:demo_arm.clear()
+                    if changes.get('armed') is False or changes.get('live') is False:
+                        demo_arm.clear()
+                        instant_demo_arm.clear()
                     state.update(changes)
                     write_state();log('settings',{k:v for k,v in changes.items() if k!='member_permit'})
                     self.reply(200,{'settings':state})
@@ -724,6 +827,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/strategies':
                 with lock:
                     demo_arm.clear()
+                    instant_demo_arm.clear()
                     state['armed']=False
                     state['live']=False
                     write_state()
@@ -734,6 +838,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/strategies/rollback':
                 with lock:
                     demo_arm.clear()
+                    instant_demo_arm.clear()
                     state['armed']=False
                     state['live']=False
                     write_state()
@@ -744,6 +849,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/strategies/activate':
                 with lock:
                     demo_arm.clear()
+                    instant_demo_arm.clear()
                     state['armed']=False
                     state['live']=False
                     write_state()
