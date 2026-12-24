@@ -1638,7 +1638,7 @@ async function renderScalpResearch(){
   finally{scalpResearchPending=false;}
 }
 const instantPanel=document.createElement('article');
-instantPanel.innerHTML='<h2>Instant Scalp <small>Paper research</small></h2><p>Studies fresh gold quotes and learns from observed outcomes every day. No MT5 orders are submitted.</p><div class="quote-grid"><div><strong>Decision</strong><p id="instantDecision">Wait</p></div><div><strong>Model</strong><p id="instantModel">Collecting evidence</p></div><div><strong>Paper group</strong><p id="instantGroup">None</p></div></div><p id="instantState" role="status">Waiting for research status.</p><label>Positions per simulated group <select id="instantCount"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option><option value="10">10</option></select></label><button type="button" id="instantStart" disabled>Start paper batches</button><p>Pausing stops new groups and lets a current simulation finish. Total normalized risk does not increase with group size.</p><details><summary>Learning and recent results</summary><p id="instantEvidence"></p><p id="instantStats"></p><div id="instantHistory"></div></details>';
+instantPanel.innerHTML='<h2>Instant Scalp <small>Paper research</small></h2><p>Studies fresh gold quotes and learns from observed outcomes every day. No MT5 orders are submitted.</p><div class="quote-grid"><div><strong>Decision</strong><p id="instantDecision">Wait</p></div><div><strong>Model</strong><p id="instantModel">Collecting evidence</p></div><div><strong>Paper group</strong><p id="instantGroup">None</p></div></div><p id="instantState" role="status">Waiting for research status.</p><p id="instantFeedStatus" role="status"></p><label>Positions per simulated group <select id="instantCount"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option><option value="10">10</option></select></label><button type="button" id="instantStart" disabled>Start paper batches</button><p>Pausing stops new groups and lets a current simulation finish. Total normalized risk does not increase with group size.</p><details><summary>Learning and recent results</summary><p id="instantEvidence"></p><p id="instantStats"></p><div id="instantHistory"></div></details>';
 let instantPending=false, instantData=null, instantLast=0;
 function drawInstant(data){
   const prior=instantData;
@@ -1646,6 +1646,9 @@ function drawInstant(data){
   setText('instantDecision',data.decision||'Wait');
   setText('instantModel',data.model||'Waiting');
   setText('instantState',data.status||'Waiting');
+  const feedNotice=liveData?.error||(!feedFresh()?'MT5 quote reader is delayed or reconnecting.':!quoteFresh('XAUUSDm')?'Gold has no recent tick. Waiting for the next broker quote.':'Gold quote feed is fresh.');
+  const recoveries=liveData?.reader_restarts||0;
+  setText('instantFeedStatus',feedNotice+(recoveries?' · Reader recoveries: '+recoveries:''));
   const b=data.batch;
   setText('instantGroup',b?b.count+' simulated '+(b.side===1?'buy':'sell')+' positions · '+b.net_r.toFixed(2)+' R':'None');
   setText('instantEvidence',data.evidence||'Waiting for observations.');

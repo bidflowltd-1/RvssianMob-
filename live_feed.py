@@ -4,7 +4,6 @@ import queue
 import threading
 import time
 from account_trades import SYMBOLS
-from scalp_feed import ScalpFeed
 
 
 def sample_market(mt5):
@@ -39,74 +38,194 @@ def sample_market(mt5):
                 ])
 
 
-def feed_worker(channel,stop):
+
+def publish(channel, report):
+    # Bounded latest-value channel; no growing queue during a slow consumer.
+    try:
+        channel.put_nowait(report)
+    except queue.Full:
+        try: channel.get_nowait()
+        except queue.Empty: pass
+        try: channel.put_nowait(report)
+        except queue.Full: pass
+
+
+def _worker(channel,stop,analysis=False):
     import MetaTrader5 as mt5
+    from terminal_guard import attach
     connected=False
-    scalp=ScalpFeed()
+    if analysis:
+        from scalp_feed import ScalpFeed
+        scalp=ScalpFeed()
     try:
         while not stop.is_set():
             try:
                 if not connected:
-                    from terminal_guard import attach
                     connected=attach(mt5)
                     if not connected:
                         raise RuntimeError('Live reader could not connect to MT5.')
                 report=sample_market(mt5)
-                try:
-                    report['scalp']=scalp.update(mt5,report)
-                    after=mt5.account_info()
-                    if not after or (int(after.login),after.server)!=(report['account'],report['server']):
-                        raise RuntimeError('MT5 account changed during signal analysis.')
-                except Exception as exc:
-                    report['scalp']={'status':str(exc),'signals':{}}
+                if analysis:
+                    try:
+                        report['scalp']=scalp.update(mt5,report)
+                        after=mt5.account_info()
+                        if not after or (int(after.login),after.server)!=(report['account'],report['server']):
+                            raise RuntimeError('MT5 account changed during signal analysis.')
+                    except Exception as exc:
+                        report['scalp']={'status':str(exc),'signals':{}}
+                publish(channel,report)
             except Exception as exc:
-                report={'error':str(exc),'sampled_at':time.time()}
+                publish(channel,{'error':str(exc),'sampled_at':time.time()})
                 if connected:
                     mt5.shutdown()
                     connected=False
-            # Keep one most recent sample; a slow phone never builds a backlog.
-            try:
-                channel.put_nowait(report)
-            except queue.Full:
-                try:channel.get_nowait()
-                except queue.Empty:pass
-                try:channel.put_nowait(report)
-                except queue.Full:pass
             stop.wait(.5 if connected else 2)
     finally:
         if connected:mt5.shutdown()
 
 
-class LiveFeed:
-    def __init__(self):
-        context=multiprocessing.get_context('spawn')
-        self.channel=context.Queue(maxsize=1)
-        self.stop=context.Event()
-        self.process=context.Process(target=feed_worker,args=(self.channel,self.stop),daemon=True)
+def feed_worker(channel,stop):
+    _worker(channel,stop)
+
+
+def scalp_worker(channel,stop):
+    _worker(channel,stop,analysis=True)
+
+
+class _Reader:
+    """Own one worker and its IPC. Never reuse a queue after terminating a process."""
+    def __init__(self, context, target, timeout, name):
+        self.context=context
+        self.target=target
+        self.timeout=timeout
+        self.name=name
+        self.process=self.channel=self.stop=None
+        self.report={'error':f'Waiting for {name}.'}
+        self.last_heartbeat=0
+        self.next_restart=0
+        self.restarts=0
         self.lock=threading.Lock()
-        self.report={'error':'Waiting for live MT5 quotes.'}
+
+    def _start(self, now):
+        self.channel=self.context.Queue(maxsize=1)
+        self.stop=self.context.Event()
+        self.process=self.context.Process(target=self.target,args=(self.channel,self.stop),daemon=True)
+        try:
+            self.process.start()
+        except Exception:
+            self.channel.close()
+            self.channel=None
+            self.process=None
+            raise
+        self.last_heartbeat=now
 
     def start(self):
-        self.process.start()
+        with self.lock:
+            self._start(time.monotonic())
+
+    def _drain(self,now):
+        if self.channel is not None:
+            try:
+                while True:
+                    self.report=self.channel.get_nowait()
+                    self.last_heartbeat=now
+            except (queue.Empty,OSError,EOFError,ValueError):
+                pass
+
+    def _dispose(self):
+        if self.process is not None:
+            self.stop.set()
+            self.process.join(timeout=.5)
+            if self.process.is_alive():
+                self.process.terminate()
+                self.process.join(timeout=2)
+            if self.process.is_alive():
+                # Do not launch a second instance while the first still exists.
+                return False
+            self.process.close()
+            self.process=None
+        if self.channel is not None:
+            self.channel.close()
+            self.channel=None
+        return True
+
+    def maintain(self):
+        now=time.monotonic()
+        with self.lock:
+            self._drain(now)
+            alive=self.process is not None and self.process.is_alive()
+            if alive and now-self.last_heartbeat<=self.timeout:
+                return
+            if now<self.next_restart:
+                return
+            self.report={'error':f'{self.name} stopped responding; recovering automatically.'}
+            self.next_restart=now+min(60,10*2**min(3,self.restarts))
+            self.restarts+=1
+            try:
+                if self._dispose():
+                    self._start(now)
+            except Exception as exc:
+                self.report={'error':f'{self.name} recovery failed: {exc}'}
 
     def read(self):
         with self.lock:
-            try:
-                while True:self.report=self.channel.get_nowait()
-            except queue.Empty:
-                pass
-            now=time.time()
-            report=self.report
-            if getattr(self.process,'exitcode',None) is not None and not self.stop.is_set():
-                report={'error':'Live reader stopped. Restart Aurum and check the Windows command window.'}
-            return {**report,'server_time':now,
-                    'stale':now-self.report.get('sampled_at',0)>3,
-                    'reader_running':self.process.is_alive()}
+            self._drain(time.monotonic())
+            alive=self.process is not None and self.process.is_alive()
+            report=dict(self.report)
+            if not alive:
+                report={'error':f'{self.name} stopped; waiting for automatic recovery.'}
+            return {**report,'reader_running':alive,
+                    'stale':not alive or not -2<=time.time()-report.get('sampled_at',0)<=3,
+                    'reader_restarts':self.restarts}
+
+    def close(self):
+        with self.lock:
+            self._dispose()
+
+
+def combine(quote,analysis):
+    # Never attach a stale or different-account signal to fresh quotes.
+    result=dict(quote)
+    valid=(not analysis.get('stale') and not analysis.get('error') and
+           not quote.get('stale') and not quote.get('error') and
+           (analysis.get('account'),analysis.get('server'))==(quote.get('account'),quote.get('server')) and
+           bool(quote.get('account')) and
+           abs(analysis.get('sampled_at',0)-quote.get('sampled_at',0))<=3)
+    result['scalp']=analysis.get('scalp',{}) if valid else {
+        'status':analysis.get('error') or 'Waiting for fresh matching scalp analysis.', 'signals':{}}
+    result['scalp_reader_restarts']=analysis.get('reader_restarts',0)
+    return result
+
+
+class LiveFeed:
+    def __init__(self):
+        context=multiprocessing.get_context('spawn')
+        self.quotes=_Reader(context,feed_worker,20,'MT5 quote reader')
+        self.analysis=_Reader(context,scalp_worker,180,'Scalp analysis reader')
+        self.stop=threading.Event()
+        self.supervisor=threading.Thread(target=self._supervise,daemon=True)
+
+    def start(self):
+        self.quotes.start()
+        try:
+            self.analysis.start()
+            self.supervisor.start()
+        except Exception:
+            self.quotes.close()
+            self.analysis.close()
+            raise
+
+    def _supervise(self):
+        while not self.stop.wait(1):
+            self.quotes.maintain()
+            self.analysis.maintain()
+
+    def read(self):
+        return {**combine(self.quotes.read(),self.analysis.read()),'server_time':time.time()}
 
     def close(self):
         self.stop.set()
-        self.process.join(timeout=3)
-        if self.process.is_alive():
-            self.process.terminate()
-            self.process.join(timeout=2)
-        self.channel.close()
+        if self.supervisor.is_alive():
+            self.supervisor.join()
+        self.quotes.close()
+        self.analysis.close()
