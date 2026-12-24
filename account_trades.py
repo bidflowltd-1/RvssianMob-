@@ -33,6 +33,53 @@ def label_live_positions(feed, main_magic):
     return result
 
 
+def instant_performance(deals, positions):
+    """Summarize completed Instant positions only; include all linked execution costs.
+    History may start mid-position. Missing/ambiguous records are excluded, never guessed.
+    Drawdown is measured on closed-position net outcomes, not account equity.
+    """
+    by_position = {}
+    active = {(p.symbol, int(getattr(p, 'identifier', p.ticket))) for p in positions}
+    for d in deals:
+        by_position.setdefault((d.symbol, int(d.position_id)), []).append(d)
+    out = {}
+    for symbol in SYMBOLS:
+        closed, incomplete = [], 0
+        for key, rows in by_position.items():
+            if key[0] != symbol:
+                continue
+            entries = [d for d in rows if d.entry == 0]
+            if not any(d.magic == INSTANT_MAGIC for d in entries):
+                continue
+            if key in active:
+                continue
+            exits = [d for d in rows if d.entry in (1, 3)]
+            if (not exits or any(d.magic != INSTANT_MAGIC for d in entries)
+                    or any(d.entry not in (0, 1, 3) for d in rows)
+                    or abs(sum(d.volume for d in entries)-sum(d.volume for d in exits)) > 1e-7):
+                incomplete += 1
+                continue
+            cost = sum(float(d.commission+d.swap+d.fee) for d in rows)
+            net = sum(float(d.profit) for d in rows) + cost
+            closed.append((max(d.time_msc for d in exits), key[1], net, cost,
+                           max(d.time for d in exits)-min(d.time for d in entries)))
+        closed.sort()
+        total = peak = drawdown = 0.
+        for _, _, net, _, _ in closed:
+            total += net
+            peak = max(peak, total)
+            drawdown = max(drawdown, peak-total)
+        n = len(closed)
+        wins = sum(r[2] > 0 for r in closed)
+        losses = sum(r[2] < 0 for r in closed)
+        out[symbol] = dict(closed=n, wins=wins, losses=losses, breakeven=n-wins-losses,
+            win_rate=wins/n if n else None, net=total if n else None,
+            costs=sum(r[3] for r in closed) if n else None,
+            closed_drawdown=drawdown if n else None,
+            average_hold_seconds=sum(r[4] for r in closed)/n if n else None,
+            excluded_incomplete=incomplete)
+    return out
+
 def trade_snapshot(mt5, magic):
     before = mt5.account_info()
     terminal = mt5.terminal_info()
@@ -79,4 +126,5 @@ def trade_snapshot(mt5, magic):
                 positions=open_positions,orders=pending_orders,deals=history,
                 total_positions=len(positions),total_orders=len(orders),
                 history_from=int(start.timestamp()),history_total=len(executions),
+                instant_performance=instant_performance(executions,positions),
                 floating=sum(p['profit']+p['swap'] for p in open_positions))
