@@ -35,7 +35,27 @@ demo_arm={}
 VERSION='0.32.10-demo-test'
 
 def instant_status():
-    return dict(instant_demo_status,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3))
+    a=snapshot.get('account') or {}
+    account=(a.get('account'),a.get('server'))
+    report=dict(instant_demo_status,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
+                budget=None,recent=[],open=None)
+    if all(account):
+        trades=account_trades
+        if ((trades.get('account'),trades.get('server'))==account and not trades.get('error')
+                and 0<=time.time()-trades.get('updated_at',0)<=20 and isinstance(trades.get('positions'),list)):
+            report['open']=sum(p.get('source')=='Aurum Instant Scalp' for p in trades['positions'])
+        book=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{'groups':[]})
+        # A stable read of already persisted/reserved attempts; no native broker calls in HTTP.
+        groups=[dict(g) for g in book.get('groups',[])]
+        minute,day=instant_demo.budget({'groups':groups},time.time())
+        report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
+                              positions_today=day,day_limit=instant_demo.MAX_DAY)
+        report['recent']=[{k:g.get(k) for k in ('time','count','sent','status')} for g in reversed(groups[-10:])]
+    return report
+
+def instant_modes(research):
+    return dict(research,demo=instant_status(),
+                live={'available':False,'reason':'MT5 Live is locked until demo execution is validated and live safeguards are implemented.'})
 
 def process_instant(account):
     # Called exclusively by the MT5 worker under lock. Disarm on account changes.
@@ -578,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path=='/api/instant-scalp':
             research=instant_observer.read() if instant_observer else {'status':'Research unavailable.','enabled':False,'count':3}
-            self.reply(200,dict(research,demo=instant_status()))
+            self.reply(200,instant_modes(research))
             return
         if path=='/api/updates':
             try:self.reply(200,run_update())
@@ -641,8 +661,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not instant_observer:raise ValueError('Research worker unavailable.')
                 with lock:
                     if restart_required:raise ValueError('Aurum is restarting for an update.')
-                    if body.get('enabled') and instant_demo_arm:raise ValueError('Disarm Instant MT5 demo before starting paper groups.')
-                    self.reply(200,dict(instant_observer.control(body.get('enabled'),body.get('count')),demo=instant_status()))
+                    if body.get('enabled') is not False:raise ValueError('Instant Scalp supports MT5 Demo and locked MT5 Live only. Internal research runs automatically.')
+                    self.reply(200,instant_modes(instant_observer.control(False,body.get('count'))))
                 return
             if self.path=='/api/instant-demo':
                 # Only local admin can arm; authenticated remote clients may disarm.
