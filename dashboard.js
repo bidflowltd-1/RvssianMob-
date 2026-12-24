@@ -1639,7 +1639,7 @@ async function renderScalpResearch(){
   finally{scalpResearchPending=false;}
 }
 const instantPanel=document.createElement('article');
-instantPanel.innerHTML='<h2>Instant Scalp <small>MT5 execution</small></h2><div class="quote-grid"><div><strong>Gold · XAUUSDm</strong><p id="instantGoldDecision">Wait</p><p id="instantGoldFactors"></p><p id="instantGoldFeed"></p><p id="instantGoldLearn"></p><details><summary>Entry checks explained</summary><div id="instantGoldChecks"></div></details></div><div><strong>Bitcoin · BTCUSDm</strong><p id="instantBtcDecision">Wait</p><p id="instantBtcFactors"></p><p id="instantBtcFeed"></p><p id="instantBtcLearn"></p><details><summary>Entry checks explained</summary><div id="instantBtcChecks"></div></details></div><div><strong>Open Instant positions</strong><p id="instantGroup">—</p></div></div><p id="instantState" role="status">Waiting for research status.</p><p id="instantFeedStatus" role="status"></p><label>Trading mode <select id="instantMode"><option value="demo">MT5 Demo</option><option value="live">MT5 Live · Real money (locked)</option></select></label><label>Positions per group <select id="instantCount"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option><option value="10">10</option></select></label><button type="button" id="instantDemo" disabled>Arm MT5 Demo</button><p id="instantDemoStatus" role="status">Demo entries off.</p><h3>MT5 broker performance <small>Last 90 days</small></h3><p id="instantPerfStatus" role="status">Waiting for matching account history.</p><div class="quote-grid"><div><strong>Gold · XAUUSDm</strong><div id="instantGoldPerf"></div></div><div><strong>Bitcoin · BTCUSDm</strong><div id="instantBtcPerf"></div></div></div><div class="quote-grid"><div><strong>Shared demo attempts · last 60s</strong><p id="instantRate">—</p></div><div><strong>Shared daily demo budget</strong><p id="instantBudget">—</p></div></div><details><summary>Learning and entry attempts</summary><p id="instantEvidence"></p><p id="instantStats"></p><div id="instantHistory"></div></details>';
+instantPanel.innerHTML='<h2>Instant Scalp <small>MT5 execution</small></h2><div class="quote-grid"><div><strong>Gold · XAUUSDm</strong><p id="instantGoldDecision">Wait</p><div class="instant-readiness"><div class="instant-readiness-head"><small>Entry readiness</small><span class="instant-readiness-score" id="instantGoldScore" data-state="offline">— / 6</span></div><div class="instant-meter" id="instantGoldMeter" aria-label="Six live entry checks"></div><div class="instant-factor-grid" id="instantGoldFactorGrid"></div><div id="instantGoldWarmupArea" hidden><small id="instantGoldWarmupText"></small><progress class="instant-warmup" id="instantGoldWarmup" max="299" value="0" aria-label="Fresh quote history"></progress></div><div class="instant-timing" id="instantGoldPhase"></div><small id="instantGoldPeak">Waiting for evaluated quotes</small><div class="instant-trace" id="instantGoldTrace" role="img" aria-label="Factor count history"></div><div class="instant-trace-axis"><span>60s ago</span><span>Now</span></div></div><p id="instantGoldFeed"></p><p id="instantGoldLearn"></p><details><summary>Entry checks explained</summary><div id="instantGoldChecks"></div></details></div><div><strong>Bitcoin · BTCUSDm</strong><p id="instantBtcDecision">Wait</p><div class="instant-readiness"><div class="instant-readiness-head"><small>Entry readiness</small><span class="instant-readiness-score" id="instantBtcScore" data-state="offline">— / 6</span></div><div class="instant-meter" id="instantBtcMeter" aria-label="Six live entry checks"></div><div class="instant-factor-grid" id="instantBtcFactorGrid"></div><div id="instantBtcWarmupArea" hidden><small id="instantBtcWarmupText"></small><progress class="instant-warmup" id="instantBtcWarmup" max="299" value="0" aria-label="Fresh quote history"></progress></div><div class="instant-timing" id="instantBtcPhase"></div><small id="instantBtcPeak">Waiting for evaluated quotes</small><div class="instant-trace" id="instantBtcTrace" role="img" aria-label="Factor count history"></div><div class="instant-trace-axis"><span>60s ago</span><span>Now</span></div></div><p id="instantBtcFeed"></p><p id="instantBtcLearn"></p><details><summary>Entry checks explained</summary><div id="instantBtcChecks"></div></details></div><div><strong>Open Instant positions</strong><p id="instantGroup">—</p></div></div><p id="instantState" role="status">Waiting for research status.</p><p id="instantFeedStatus" role="status"></p><label>Trading mode <select id="instantMode"><option value="demo">MT5 Demo</option><option value="live">MT5 Live · Real money (locked)</option></select></label><label>Positions per group <select id="instantCount"><option value="1">1</option><option value="3" selected>3</option><option value="5">5</option><option value="10">10</option></select></label><button type="button" id="instantDemo" disabled>Arm MT5 Demo</button><p id="instantDemoStatus" role="status">Demo entries off.</p><p id="instantNextGate" class="instant-timing">No fixed trade time; entry checks can change with every tick.</p><h3>MT5 broker performance <small>Last 90 days</small></h3><p id="instantPerfStatus" role="status">Waiting for matching account history.</p><div class="quote-grid"><div><strong>Gold · XAUUSDm</strong><div id="instantGoldPerf"></div></div><div><strong>Bitcoin · BTCUSDm</strong><div id="instantBtcPerf"></div></div></div><div class="quote-grid"><div><strong>Shared demo attempts · last 60s</strong><p id="instantRate">—</p></div><div><strong>Shared daily demo budget</strong><p id="instantBudget">—</p></div></div><details><summary>Learning and entry attempts</summary><p id="instantEvidence"></p><p id="instantStats"></p><div id="instantHistory"></div></details>';
 let instantPending=false, instantData=null, instantLast=0;
 function drawInstantMode(){
   const data=instantData||{};
@@ -1655,6 +1655,74 @@ function drawInstantMode(){
   btn.textContent=live?'MT5 Live · Locked':demo.armed?'Disarm MT5 Demo':'Arm MT5 Demo';
   setText('instantDemoStatus',live?(data.live?.reason||'Live execution is locked pending broker validation.'):
     (demo.message||'Demo entries off.')+(!local?' · Arm on the host PC only.':''));
+}
+function instantDuration(seconds){
+  if(!Number.isFinite(seconds))return '—';
+  const n=Math.max(0,Math.ceil(seconds));
+  if(n<60)return n+'s';
+  if(n<3600)return Math.floor(n/60)+'m '+String(n%60).padStart(2,'0')+'s';
+  return Math.floor(n/3600)+'h '+Math.floor(n%3600/60)+'m';
+}
+function drawInstantReadiness(prefix,market,fresh,checksHelp){
+  const r=market.readiness||{};
+  const age=liveClock()-r.as_of;
+  const available=Boolean(fresh&&r.available&&Number.isFinite(age)&&age>=-2&&age<=4);
+  const evaluated=available&&r.evaluated===true&&Number.isInteger(r.passed);
+  const score=$(prefix+'Score');
+  score.textContent=evaluated?r.passed+' / 6':'— / 6';
+  score.dataset.state=evaluated?(r.passed===6?'ready':'waiting'):'offline';
+  const segments=[], badges=[];
+  const labels={'Trend alignment':'Trend','Recent impulse':'Impulse','Quote pressure':'Quote pressure',
+    'Directional efficiency':'Efficiency','Range position':'Range','Spread and cost':'Spread / cost'};
+  for(const [name,meaning] of Object.entries(checksHelp)){
+    const value=evaluated?market.factors?.[name]:null;
+    const state=value===true?'pass':value===false?'wait':'unknown';
+    const text=state==='pass'?'Passed':state==='wait'?'Waiting':'Not evaluated';
+    const segment=document.createElement('span');
+    segment.className='instant-segment';segment.dataset.state=state;
+    segment.title=name+': '+text;segments.push(segment);
+    const badge=document.createElement('span');
+    badge.className='instant-factor';badge.dataset.state=state;badge.title=meaning;
+    badge.setAttribute('aria-label',name+': '+text);
+    const mark=document.createElement('b');mark.textContent=state==='pass'?'✓':state==='wait'?'•':'–';
+    badge.append(mark,document.createTextNode(labels[name]||name));badges.push(badge);
+  }
+  $(prefix+'Meter').replaceChildren(...segments);
+  $(prefix+'FactorGrid').replaceChildren(...badges);
+  const warming=available&&Number.isFinite(r.warmup_remaining_seconds)&&r.warmup_remaining_seconds>0;
+  $(prefix+'WarmupArea').hidden=!warming;
+  if(warming){
+    $(prefix+'Warmup').max=r.required_seconds||299;
+    $(prefix+'Warmup').value=r.history_seconds||0;
+    setText(prefix+'WarmupText',instantDuration(r.warmup_remaining_seconds)+' of quote history still needed');
+  }
+  const phase=!available?'Waiting for fresh broker quotes.':warming?'Collecting the initial five-minute window.':
+    !evaluated?'History window ready; waiting for sufficient moving quotes.':
+    r.model_veto?'All checks pass; validated model vetoed entry.':
+    r.candidate_fresh?'Signal qualified; broker safeguards still apply.':
+    r.passed===6?'All checks pass; waiting for a fresh eligible signal.':'Waiting for all six checks to align.';
+  setText(prefix+'Phase',phase);
+  const trace=available&&Array.isArray(r.trace)?r.trace:[];
+  const end=Number.isFinite(r.as_of)?Math.floor(r.as_of):0;
+  const points=new Map(trace.map(x=>[x.time,x.passed]));
+  const bars=[];
+  for(let t=end-59;t<=end;t++){
+    const bar=document.createElement('span');
+    const n=points.get(t);
+    if(Number.isInteger(n)&&n>=0&&n<=6){
+      bar.style.height=Math.max(3,n/6*100)+'%';
+      bar.dataset.ready=String(n===6);
+      bar.title=n+'/6 passed';
+    }else{bar.style.height='0';bar.dataset.empty='true';}
+    bars.push(bar);
+  }
+  const chart=$(prefix+'Trace');
+  chart.replaceChildren(...bars);
+  const peak=available&&Number.isInteger(r.peak_60s)?r.peak_60s:null;
+  const historyText=peak===null?'No evaluated quotes in the last 60 seconds':'Last 60s peak: '+peak+'/6';
+  setText(prefix+'Peak',historyText);
+  chart.setAttribute('aria-label',historyText+'. Blank intervals have no recorded evaluation.');
+  return evaluated;
 }
 function drawInstant(data){
   const prior=instantData;
@@ -1673,16 +1741,14 @@ function drawInstant(data){
   setText('instantPerfStatus',perf?'Completed Instant positions from matching MT5 account history. Net includes linked commissions, swap and fees. Drawdown uses closed positions only.':'Waiting for fresh matching MT5 account history.');
   for(const [symbol,prefix] of [['XAUUSDm','instantGold'],['BTCUSDm','instantBtc']]){
     const market=data.markets?.[symbol]||{};
-    const factors=Object.entries(market.factors||{});
-    const passing=factors.filter(([,ok])=>ok).length;
-    const blocked=factors.filter(([,ok])=>!ok).map(([name])=>name);
-    setText(prefix+'Decision',(market.decision||'Wait')+' · '+(market.status||'Starting research'));
-    setText(prefix+'Factors',factors.length?`${passing}/${factors.length} passed${blocked.length?' · Waiting: '+blocked.join(', '):' · All aligned'}`:'Waiting for quotes');
-    setText(prefix+'Feed',quoteFresh(symbol)&&feedFresh()?'Fresh broker quotes':'Waiting for fresh broker quotes');
+    const fresh=Boolean(quoteFresh(symbol)&&feedFresh());
+    const evaluated=drawInstantReadiness(prefix,market,fresh,checksHelp);
+    setText(prefix+'Decision',fresh?(market.decision||'Wait')+' · '+(market.status||'Starting research'):'Wait · Fresh quotes required');
+    setText(prefix+'Feed',fresh?'Fresh broker quotes':'Waiting for fresh broker quotes');
     setText(prefix+'Learn',(market.model||'Collecting evidence')+' · '+(market.observations||0)+' labelled quote observations (not broker trades)');
     const checks=Object.entries(checksHelp).map(([name,meaning])=>{
       const p=document.createElement('p');
-      const state=market.factors?.[name];
+      const state=evaluated?market.factors?.[name]:null;
       p.textContent=(state===true?'Pass':state===false?'Waiting':'Not evaluated')+' · '+name+' — '+meaning;
       return p;
     });
@@ -1704,6 +1770,14 @@ function drawInstant(data){
       const p=document.createElement('p');p.textContent=label+': '+value;return p;
     }));
   }
+  const timing=demo.timing;
+  const gates=[];
+  if(timing?.outstanding)gates.push('Previous group must clear or be reconciled');
+  if(timing?.cooldown_seconds>0)gates.push('Re-entry cooldown: '+instantDuration(timing.cooldown_seconds));
+  if(timing?.minute_wait_seconds>0)gates.push('Rolling attempt capacity: '+instantDuration(timing.minute_wait_seconds));
+  if(timing?.daily_wait_seconds>0)gates.push('Daily attempt reset: '+instantDuration(timing.daily_wait_seconds));
+  setText('instantNextGate',!demo.armed?'Demo entries disarmed. No trade scheduled.':
+    (gates.length?gates.join(' · ')+' · ':'')+'No fixed trade time; all six checks and broker safeguards must pass.');
   const budget=demo.budget;
   setText('instantRate',budget?`${budget.positions_minute} / ${budget.minute_limit}`:'—');
   setText('instantBudget',budget?`${budget.positions_today} / ${budget.day_limit}`:'—');
@@ -1729,7 +1803,7 @@ async function pollInstant(force=false){
   if(!token||location.hash!=='#instant'||instantPending||(!force&&Date.now()-instantLast<1500))return;
   instantPending=true;instantLast=Date.now();
   try{const data=await api('instant-scalp');instantPending=false;drawInstant(data);}
-  catch(error){setText('instantState',error.message);$('instantDemo').disabled=true;}
+  catch(error){setText('instantState',error.message);$('instantDemo').disabled=true;for(const prefix of ['instantGold','instantBtc']){const score=$(prefix+'Score');score.textContent='— / 6';score.dataset.state='offline';for(const node of $(prefix+'Meter').children)node.dataset.state='unknown';for(const node of $(prefix+'FactorGrid').children){node.dataset.state='unknown';node.querySelector('b').textContent='–';node.setAttribute('aria-label','Not evaluated');}$(prefix+'WarmupArea').hidden=true;$(prefix+'Trace').replaceChildren();setText(prefix+'Peak','Research status unavailable');setText(prefix+'Phase','Waiting for fresh research status.');}setText('instantNextGate','Execution status unavailable. No estimated trade time.');}
   finally{instantPending=false;}
 }
 instantPanel.querySelector('#instantMode').onchange=drawInstantMode;
