@@ -39,13 +39,16 @@ def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
     report=dict(instant_demo_status,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
-                budget=None,recent=[],open=None)
+                budget=None,recent=[],open=None,performance=None)
     if all(account):
         trades=account_trades
         if ((trades.get('account'),trades.get('server'))==account and not trades.get('error')
                 and 0<=time.time()-trades.get('updated_at',0)<=20 and isinstance(trades.get('positions'),list)):
             report['open']=sum(p.get('source')=='Aurum Instant Scalp' for p in trades['positions'])
             report['open_by_symbol']={symbol:sum(p.get('source')=='Aurum Instant Scalp' and p.get('symbol')==symbol for p in trades['positions']) for symbol in instant_demo.CONTRACTS}
+            if isinstance(trades.get('instant_performance'),dict):
+                report['performance']=dict(markets=trades['instant_performance'],currency=trades.get('currency'),
+                                           updated_at=trades['updated_at'],history_from=trades.get('history_from'))
         book=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{'groups':[]})
         # A stable read of already persisted/reserved attempts; no native broker calls in HTTP.
         groups=[dict(g) for g in book.get('groups',[])]
