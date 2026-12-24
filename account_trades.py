@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from time import time
 from demo_execution import MAGIC as SCALP_MAGIC
+from instant_demo import MAGIC as INSTANT_MAGIC
 
 SYMBOLS = ('XAUUSDm','BTCUSDm')
 ORDER_TYPES = {0:'Buy',1:'Sell',2:'Buy limit',3:'Sell limit',4:'Buy stop',
@@ -11,6 +12,8 @@ ENTRIES = {0:'Entry',1:'Exit',2:'Reversal',3:'Close by'}
 
 def trade_source(identifier, main_magic):
     """Identify the sender of this MT5 record, including manual exits."""
+    if identifier == INSTANT_MAGIC:
+        return 'Aurum Instant Scalp'
     if identifier == SCALP_MAGIC:
         return 'Aurum Scalp'
     if identifier == 0:
