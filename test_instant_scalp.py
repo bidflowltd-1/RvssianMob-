@@ -1,7 +1,7 @@
 import sqlite3
 import unittest
 
-from instant_scalp import Engine, fit, quote, net_r, features, vector, entry_factors, MAX_POSITIONS_PER_MINUTE, MAX_POSITIONS_PER_DAY
+from instant_scalp import choose_candidate, Engine, fit, quote, net_r, features, vector, entry_factors, MAX_POSITIONS_PER_MINUTE, MAX_POSITIONS_PER_DAY
 
 BASE=2000000000
 def report(t,bid=2000.,ask=2000.1,account=1):
@@ -123,5 +123,32 @@ class InstantTests(unittest.TestCase):
         self.assertIsNone(r[1])
         self.assertIn("unknown",r[2])
 
+    def test_btc_quotes_and_independent_research(self):
+        btcdb=sqlite3.connect(":memory:")
+        try:
+            btc=Engine(btcdb,"BTCUSDm")
+            for i in range(311):
+                now=BASE+i
+                r=report(now,2000+i*.02,2000.01+i*.02)
+                r["quotes"]["BTCUSDm"]=dict(bid=30000+i*.2,ask=30000.01+i*.2,time_msc=int(now*1000))
+                btc.advance(r,now,False,3)
+                self.engine.advance(r,now,False,3)
+            c=btc.snapshot(False,3)["candidate"]
+            self.assertEqual(c["symbol"],"BTCUSDm")
+            self.assertGreater(c["price"],30000)
+            self.assertEqual(self.engine.snapshot(False,3)["candidate"]["symbol"],"XAUUSDm")
+            del r["quotes"]["BTCUSDm"]
+            self.assertIsNone(quote(r,now,"BTCUSDm"))
+            self.assertIsNotNone(quote(r,now,"XAUUSDm"))
+        finally:btcdb.close()
+    def test_candidate_selection_freshness_and_fairness(self):
+        gold=dict(symbol="XAUUSDm",account="Demo:1",stamp=BASE)
+        btc=dict(symbol="BTCUSDm",account="Demo:1",stamp=BASE)
+        report=dict(candidates={"XAUUSDm":gold,"BTCUSDm":btc})
+        self.assertEqual(choose_candidate(report,(1,"Demo"),BASE-1,BASE,"XAUUSDm"),btc)
+        self.assertEqual(choose_candidate(report,(1,"Demo"),BASE-1,BASE,"BTCUSDm"),gold)
+        btc["stamp"]=BASE-10
+        self.assertEqual(choose_candidate(report,(1,"Demo"),BASE-20,BASE,"XAUUSDm"),gold)
+        self.assertIsNone(choose_candidate(report,(2,"Demo"),BASE-20,BASE))
 if __name__=="__main__":
     unittest.main()

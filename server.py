@@ -29,6 +29,7 @@ from outcome_model import MIN_TARGET_PROBABILITY
 
 import demo_execution as demo
 import instant_demo
+from instant_scalp import choose_candidate
 instant_demo_arm={}
 instant_demo_status={'armed':False,'message':'Demo entries off.','open':0}
 demo_arm={}
@@ -44,13 +45,14 @@ def instant_status():
         if ((trades.get('account'),trades.get('server'))==account and not trades.get('error')
                 and 0<=time.time()-trades.get('updated_at',0)<=20 and isinstance(trades.get('positions'),list)):
             report['open']=sum(p.get('source')=='Aurum Instant Scalp' for p in trades['positions'])
+            report['open_by_symbol']={symbol:sum(p.get('source')=='Aurum Instant Scalp' and p.get('symbol')==symbol for p in trades['positions']) for symbol in instant_demo.CONTRACTS}
         book=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{'groups':[]})
         # A stable read of already persisted/reserved attempts; no native broker calls in HTTP.
         groups=[dict(g) for g in book.get('groups',[])]
         minute,day=instant_demo.budget({'groups':groups},time.time())
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=instant_demo.MAX_DAY)
-        report['recent']=[{k:g.get(k) for k in ('time','count','sent','status')} for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):
@@ -65,8 +67,9 @@ def process_instant(account):
     if not instant_demo_arm and instant_demo.identity(account) not in state.get('instant_demo_ledger',{}):
         return
     try:
-        gold=broker.for_symbol('XAUUSDm')
-        instant_demo_status['open']=instant_demo.manage(gold,account,state,write_state,log)
+        groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
+        active={instant_demo.group_symbol(g) for g in groups if g.get('outstanding')}
+        instant_demo_status['open']=sum(instant_demo.manage(broker.for_symbol(symbol),account,state,write_state,log) for symbol in sorted(active))
         if not instant_demo_arm:
             instant_demo_status['message']='Demo entries off; managing owned demo positions.'
             return
@@ -76,7 +79,12 @@ def process_instant(account):
         research=instant_observer.read() if instant_observer else {}
         if research.get('enabled') or research.get('batch'):
             raise RuntimeError('Paper batch active; Instant demo disarmed.')
-        instant_demo_status['message']=instant_demo.run(gold,account,research.get('candidate'),
+        last_symbol=instant_demo.group_symbol(groups[-1]) if groups else None
+        candidate=choose_candidate(research,account,instant_demo_arm['at'],time.time(),last_symbol)
+        if not candidate:
+            instant_demo_status['message']='Waiting for a fresh Gold or Bitcoin signal.'
+            return
+        instant_demo_status['message']=instant_demo.run(broker.for_symbol(candidate['symbol']),account,candidate,
               instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log)
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
         if groups and groups[-1].get('outstanding'):

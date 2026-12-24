@@ -22,13 +22,15 @@ class Fake:
         self.info=R(currency_base='XAU',currency_profit='USD',trade_tick_size=.01,digits=2,point=.01,
                     volume_min=.01,volume_step=.01,volume_max=1.,trade_stops_level=1,trade_freeze_level=1,filling_mode=1)
         self.tick=R(bid=2000.,ask=2000.01,time=NOW)
+        self.btc_info=R(**vars(self.info));self.btc_info.currency_base="BTC"
+        self.btc_tick=R(bid=30000.,ask=30000.01,time=NOW)
         self.positions=[];self.orders=[];self.sent=[]
         self.fail=False
     def account_info(self):return self.a
-    def symbol_info(self,s):return self.info
-    def symbol_info_tick(self,s):return self.tick
-    def positions_get(self,**kw):return tuple(self.positions)
-    def orders_get(self,**kw):return tuple(self.orders)
+    def symbol_info(self,s):return self.btc_info if s=="BTCUSDm" else self.info
+    def symbol_info_tick(self,s):return self.btc_tick if s=="BTCUSDm" else self.tick
+    def positions_get(self,**kw):return tuple(p for p in self.positions if not kw.get("symbol") or p.symbol==kw["symbol"])
+    def orders_get(self,**kw):return tuple(p for p in self.orders if not kw.get("symbol") or p.symbol==kw["symbol"])
     def order_calc_profit(self,side,s,volume,price,stop):return -abs(price-stop)*100*volume
     def order_check(self,r):return R(retcode=0)
     def order_send(self,r):
@@ -41,7 +43,7 @@ class Fake:
         elif 'position' in r:
             self.positions=[p for p in self.positions if p.ticket!=r['position']]
         else:
-            self.positions.append(R(ticket=ticket,magic=r['magic'],comment=r['comment'],sl=r['sl'],tp=r['tp'],
+            self.positions.append(R(symbol=r["symbol"],ticket=ticket,magic=r['magic'],comment=r['comment'],sl=r['sl'],tp=r['tp'],
                 volume=r['volume'],price_open=r['price'],time=NOW,type=r['type']))
         return R(retcode=self.TRADE_RETCODE_DONE,order=ticket,deal=ticket)
 class Adapter:
@@ -56,7 +58,7 @@ class Tests(unittest.TestCase):
         self.clock=patch('time.time',return_value=NOW)
         self.clock.start();self.addCleanup(self.clock.stop)
         self.a=Adapter();self.m=self.a.mt5;self.state={};self.save=Mock();self.log=Mock()
-        self.c=dict(account=identity(ACCOUNT),stamp=NOW,direction=1,price=2000.01,distance=1.)
+        self.c=dict(symbol="XAUUSDm",account=identity(ACCOUNT),stamp=NOW,direction=1,price=2000.01,distance=1.)
     def run_group(self,n=3):
         return run(self.a,ACCOUNT,self.c,NOW-1,n,self.state,self.save,self.log)
     def test_individual_protected_orders(self):
@@ -79,7 +81,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(RuntimeError):self.run_group()
         self.assertFalse(self.m.sent)
     def test_existing_manual_position_blocks(self):
-        self.m.positions=[R(ticket=1,magic=0,comment='manual')]
+        self.m.positions=[R(symbol="XAUUSDm",ticket=1,magic=0,comment='manual')]
         self.assertIn("existing",self.run_group())
         self.assertFalse(self.m.sent)
     def test_stale_and_spread(self):
@@ -105,13 +107,13 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.m.sent)
     def test_unknown_matching_magic_ticket_is_not_managed(self):
         self.run_group(1)
-        self.m.positions.append(R(ticket=500,magic=MAGIC,comment=TAG,time=NOW-100))
+        self.m.positions.append(R(symbol="XAUUSDm",ticket=500,magic=MAGIC,comment=TAG,time=NOW-100))
         self.m.tick.time=NOW+91
         with self.assertRaises(RuntimeError):manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+91)
         self.assertEqual(len(self.m.sent),1)
     def test_timed_exit_only_owned_positions(self):
         self.run_group(2)
-        self.m.positions.append(R(ticket=1,magic=0,comment='manual',time=NOW-100))
+        self.m.positions.append(R(symbol="XAUUSDm",ticket=1,magic=0,comment='manual',time=NOW-100))
         self.m.tick.time=NOW+91
         manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+91)
         self.assertEqual([p.ticket for p in self.m.positions],[1])
@@ -126,5 +128,44 @@ class Tests(unittest.TestCase):
     def test_wrong_candidate_account(self):
         self.c['account']='different'
         self.assertIn('matching',self.run_group())
+        self.assertFalse(self.m.sent)
+    def btc(self):
+        adapter=Adapter();adapter.mt5=self.m;adapter.symbol="BTCUSDm"
+        candidate=dict(self.c,symbol="BTCUSDm",price=30000.01)
+        return adapter,candidate
+    def test_btc_protected_group(self):
+        a,c=self.btc()
+        self.assertIn("BTCUSDm",run(a,ACCOUNT,c,NOW-1,3,self.state,self.save,self.log))
+        self.assertTrue(all(p.symbol=="BTCUSDm" and p.sl<30000 and p.tp>30000.01 for p in self.m.positions))
+        self.assertEqual(self.state["instant_demo_ledger"][identity(ACCOUNT)]["groups"][0]["symbol"],"BTCUSDm")
+        self.assertIn("existing",self.run_group())
+    def test_gold_blocks_btc_and_wrong_symbol_rejected(self):
+        a,c=self.btc()
+        self.assertIn("matching",run(a,ACCOUNT,self.c,NOW-1,3,self.state,self.save,self.log))
+        self.run_group()
+        self.assertIn("existing",run(a,ACCOUNT,c,NOW-1,3,self.state,self.save,self.log))
+        self.assertEqual(len(self.m.sent),3)
+    def test_shared_attempt_limit(self):
+        a,c=self.btc()
+        self.state={"instant_demo_ledger":{identity(ACCOUNT):{"groups":[dict(symbol="XAUUSDm",time=NOW-10,stamp=NOW-10,count=10,status="complete")],"exits":{},"last_flat":0}}}
+        self.assertIn("limit",run(a,ACCOUNT,c,NOW-1,3,self.state,self.save,self.log))
+        self.assertFalse(self.m.sent)
+    def test_btc_management_does_not_clear_gold(self):
+        self.run_group(1)
+        a,c=self.btc()
+        manage(a,ACCOUNT,self.state,self.save,self.log,NOW)
+        self.assertTrue(self.state["instant_demo_ledger"][identity(ACCOUNT)]["groups"][0]["outstanding"])
+    def test_btc_timed_exit_only_btc(self):
+        a,c=self.btc()
+        run(a,ACCOUNT,c,NOW-1,1,self.state,self.save,self.log)
+        self.m.positions.append(R(symbol="XAUUSDm",ticket=1,magic=0,comment="manual"))
+        self.m.btc_tick.time=NOW+91
+        manage(a,ACCOUNT,self.state,self.save,self.log,NOW+91)
+        self.assertEqual([p.ticket for p in self.m.positions],[1])
+        self.assertEqual(self.m.sent[-1]["symbol"],"BTCUSDm")
+    def test_wrong_btc_contract_rejected(self):
+        a,c=self.btc()
+        self.m.btc_info.currency_base="XAU"
+        with self.assertRaises(RuntimeError):run(a,ACCOUNT,c,NOW-1,3,self.state,self.save,self.log)
         self.assertFalse(self.m.sent)
 if __name__=='__main__':unittest.main()
