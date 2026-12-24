@@ -107,6 +107,12 @@ class InstantTests(unittest.TestCase):
         t+=1
         self.engine.advance(report(t,2006.24,2006.25),t,True,3)
         self.assertIn("Unresolved",self.engine.status)
+    def test_demo_candidate_is_fresh_and_matches_account(self):
+        self.warm(False)
+        report=self.engine.snapshot(False,3)
+        self.assertEqual(report["candidate"]["account"],"Demo:1")
+        self.engine.advance({},BASE+311,False,3)
+        self.assertIsNone(self.engine.snapshot(False,3)["candidate"])
     def test_restart_marks_uncertain(self):
         self.db.execute("INSERT INTO batches(account,opened,count,side,entry,distance,reason) VALUES(?,?,?,?,?,?,?)",
                         ("Demo:1",BASE,3,1,2000.,1.,"Open simulation"))
