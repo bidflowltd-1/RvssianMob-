@@ -8,6 +8,7 @@ import threading
 import time
 import traceback
 from http.server import ThreadingHTTPServer
+from update_guard import blocker
 
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.environ["AURUM_DATA_DIR"])
@@ -116,6 +117,20 @@ def host():
                 msg=json.loads(line)
                 if msg.get("stop"):
                     break
+                if msg.get("prepare_update"):
+                    try:
+                        with server.lock:
+                            reason = "Legacy engine selected." if ENGINE != BASE else blocker(server, time.time())
+                            if not reason:
+                                server.restart_required = True
+                        if reason:
+                            emit(update_deferred=reason)
+                        else:
+                            emit(update_allowed=True)
+                            break
+                    except Exception:
+                        emit(update_deferred="Could not verify a safe restart.")
+                    continue
                 if msg.get("pair"):
                     try:
                         connect_member(msg["pair"])
@@ -192,7 +207,12 @@ def host():
             server.AurumHTTPServer=Managed
         else:
             server.ThreadingHTTPServer=Managed
-        server.run_update=lambda pull=False: {"message":"Close Aurum and run the next desktop installer to upgrade."}
+        def desktop_update(pull=False):
+            if pull:
+                emit(update_check=True)
+                return {"message":"Update check requested. Aurum will install and restart when safe. See the desktop update status."}
+            return {"message":"Automatic updates use verified GitHub desktop releases."}
+        server.run_update=desktop_update
         threading.Thread(target=members.serve_forever,daemon=True).start()
         sys.argv=[str(ENGINE/"server.py"),"--port",str(port)]
         try:

@@ -22,6 +22,12 @@ class Centre : Form {
     readonly string prefs=Path.Combine(Aurum.Home,"desktop-preferences");
     readonly object logLock=new object();
     Process worker;
+    readonly Label updateStatus;
+    readonly Button updateButton;
+    readonly CheckBox autoUpdate;
+    DesktopUpdates.Release pending;
+    bool checking,preparing,installing,resumeAfter;
+    DateTime nextCheck=DateTime.UtcNow.AddSeconds(30);
     bool closing,stopping,ready,waiting,skip,remoteMode;
     DateTime lastReport,started;
     string selected="",data="";
@@ -68,7 +74,7 @@ class Centre : Form {
         Save("role",client?"remote":"host");
         UpdateControls();
     }
-    internal Centre(bool auto) {
+    internal Centre(bool auto,bool resume=false) {
         Directory.CreateDirectory(prefs);
         Text="Aurum Desktop  "+Aurum.Version;BackColor=Ink;ForeColor=White;
         Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterScreen;
@@ -81,6 +87,11 @@ class Centre : Form {
         hostTab=B("Host on this PC",()=>ShowMode(false));
         remoteTab=B("Connect to another PC",()=>ShowMode(true));
         page.Controls.Add(Row(hostTab,remoteTab));
+        updateStatus=L("Updates: checking GitHub releases automatically",Muted,10,34);
+        updateButton=B("Check and install update",()=>CheckUpdate(true));
+        autoUpdate=new CheckBox{Text="Automatic updates",Width=265,Height=39,Checked=Read("auto-update")!="off"};
+        autoUpdate.CheckedChanged+=(s,e)=>Save("auto-update",autoUpdate.Checked?"on":"off");
+        page.Controls.Add(Row(updateButton,autoUpdate));page.Controls.Add(updateStatus);
         health=L("Host stopped",White,15,34);
         broker=L("",Muted,10,27);detail=L("Open MT5 and sign in, then start the host.",Muted,10,42);
         hint=L("",Muted,10,38);link=L("Member portal  /  Local test billing",Gold,11,30);
@@ -109,15 +120,15 @@ class Centre : Form {
           L("Private HTTPS address",Gold,10,28),remote,Row(B("Open dashboard",()=>{string url=Platform.PrivateUrl(remote.Text);Save("address",url);Aurum.Open(url);},true),B("Install Tailscale",()=>Install(false))),
           L("Use the dashboard token from the host PC when prompted.",Muted,10,48)});
         page.Controls.AddRange(remoteControls.ToArray());
-        ShowMode(Read("role")=="remote" && !auto);
+        ShowMode(Read("role")=="remote" && !auto && !resume);
         timer.Tick+=(s,e)=>{try{Tick();}catch(Exception ex){waiting=false;detail.Text=ex.Message;UpdateControls();}};
         timer.Start();
-        Shown+=(s,e)=>{if(auto && Aurum.Auto){waiting=true;WindowState=FormWindowState.Minimized;UpdateControls();}};
-        FormClosing+=(s,e)=>{if(worker!=null){e.Cancel=true;if(!stopping)StopHost(true);}};
+        Shown+=(s,e)=>{if((auto && Aurum.Auto)||resume){waiting=true;WindowState=FormWindowState.Minimized;UpdateControls();}};
+        FormClosing+=(s,e)=>{if(preparing||installing){e.Cancel=true;return;}if(worker!=null){e.Cancel=true;if(!stopping)StopHost(true);}};
     }
     void UpdateControls(){
         bool active=worker!=null || waiting;
-        start.Enabled=choose.Enabled=previous.Enabled=!active;stop.Enabled=active && !stopping;
+        start.Enabled=choose.Enabled=previous.Enabled=!active && !preparing && !installing;stop.Enabled=active && !stopping && !preparing;updateButton.Enabled=!checking && !preparing && !installing;
         remoteTab.Enabled=!active;
         token.Enabled=trade.Enabled=member.Enabled=pair.Enabled=phone.Enabled=ready && !stopping;
         if(!active) {
@@ -159,7 +170,7 @@ class Centre : Form {
         }else Warn(message);
     }
     void StartHost(){
-        if(worker!=null || remoteMode)return;
+        if(worker!=null || remoteMode || preparing || installing)return;
         waiting=false;
         if(Aurum.OldStarts().Length>0 || Busy(8765)||Busy(8790)) {
             health.Text="Another launch may be active";detail.Text="Check for conflicts. Close any old session before starting this one.";UpdateControls();return;
@@ -192,6 +203,15 @@ class Centre : Form {
         Dictionary<string,object> x;
         try{x=json.Deserialize<Dictionary<string,object>>(line);}catch{return;}
         if(x==null)return;
+        if(x.ContainsKey("update_check")){CheckUpdate(true);return;}
+        if(x.ContainsKey("update_deferred") && preparing){
+            preparing=false;pending=null;nextCheck=DateTime.UtcNow.AddMinutes(10);
+            updateStatus.Text="Update deferred: "+Convert.ToString(x["update_deferred"]);UpdateControls();return;
+        }
+        if(x.ContainsKey("update_allowed") && preparing){
+            preparing=false;installing=true;stopping=true;started=DateTime.UtcNow;
+            updateStatus.Text="Stopping host safely for update";UpdateControls();return;
+        }
         if(x.ContainsKey("notice")){Warn((string)x["notice"]);return;}
         if(x.ContainsKey("unavailable")){
             ready=false;lastReport=DateTime.UtcNow;health.Text="Dashboard unavailable";health.ForeColor=Gold;
@@ -215,17 +235,49 @@ class Centre : Form {
         try{Send(new {stop=true});worker.StandardInput.Close();}catch(IOException){}catch(InvalidOperationException){}
         UpdateControls();
     }
+    async void CheckUpdate(bool manual){
+        if(checking||preparing||installing||stopping)return;
+        if(!remoteMode && previous.Checked){updateStatus.Text="Legacy engine selected; switch to GitHub engine to update.";nextCheck=DateTime.UtcNow.AddHours(6);return;}
+        checking=true;nextCheck=DateTime.UtcNow.AddHours(6);updateStatus.Text="Checking and verifying published update...";UpdateControls();
+        try{
+            pending=await Task.Run(()=>DesktopUpdates.Check(DesktopUpdates.InstalledSequence(Aurum.Base),Aurum.Home));
+            if(IsDisposed)return;
+            if(pending==null){updateStatus.Text="Aurum is up to date.";return;}
+            if(stopping || (!remoteMode && previous.Checked)){pending=null;nextCheck=DateTime.UtcNow.AddMinutes(10);updateStatus.Text="Update deferred until host is ready.";return;}
+            resumeAfter=worker!=null||waiting;
+            if(worker==null){waiting=false;ApplyUpdate();return;}
+            if(!ready){pending=null;nextCheck=DateTime.UtcNow.AddMinutes(10);updateStatus.Text="Update deferred: host health unavailable.";return;}
+            preparing=true;updateStatus.Text="Waiting for safe restart clearance...";Send(new {prepare_update=true});
+        }catch(Exception ex){preparing=false;pending=null;nextCheck=DateTime.UtcNow.AddMinutes(10);updateStatus.Text="Update check failed: "+ex.Message;}
+        finally{checking=false;if(!IsDisposed)UpdateControls();}
+    }
+    void ApplyUpdate(){
+        try{
+            if(worker!=null || pending==null)throw new IOException("Host is still running.");
+            DesktopUpdates.Verify(pending,pending.File);
+            string args="--apply-update "+Process.GetCurrentProcess().Id+" "+(resumeAfter?"1":"0")+" "+(Aurum.Auto?"1":"0")+" "+pending.Sequence+" "+Aurum.Q(Application.ExecutablePath);
+            Process.Start(new ProcessStartInfo(pending.File,args){UseShellExecute=true});
+            pending=null;installing=false;preparing=false;Close();
+        }catch(Exception ex){
+            pending=null;installing=false;preparing=false;waiting=resumeAfter;
+            nextCheck=DateTime.UtcNow.AddMinutes(10);updateStatus.Text="Update not installed: "+ex.Message;UpdateControls();
+        }
+    }
     void Tick(){
+        if(autoUpdate.Checked && DateTime.UtcNow>=nextCheck)CheckUpdate(false);
         if(waiting){StartHost();return;}
         if(worker==null)return;
         if(worker.HasExited){
             bool clean=stopping && worker.ExitCode==0;
             worker.Dispose();worker=null;ready=false;stopping=false;
+            if(installing && clean){ApplyUpdate();return;}
+            if(preparing||installing){preparing=false;installing=false;pending=null;nextCheck=DateTime.UtcNow.AddMinutes(10);updateStatus.Text="Update cancelled: unexpected host exit.";}
             health.Text=clean?"Host stopped":"Host exited";health.ForeColor=clean?White:Gold;
             detail.Text=clean?"Local workers have exited.":"Check desktop.log under Open logs and local data, and check port conflicts.";
             link.Text="Member portal  /  Stopped";UpdateControls();if(closing)Close();return;
         }
-        if(stopping && (DateTime.UtcNow-started).TotalSeconds>20){
+        if(stopping && installing){if((DateTime.UtcNow-started).TotalSeconds>20)updateStatus.Text="Waiting for safe host shutdown (not forcing it).";}
+        else if(stopping && (DateTime.UtcNow-started).TotalSeconds>20){
             started=DateTime.UtcNow;
             if(MessageBox.Show("The worker is still closing. Force this Aurum session to exit? Unsaved updates may be lost.","Aurum",MessageBoxButtons.YesNo)==DialogResult.Yes)worker.Kill();
         }else if(!stopping && (DateTime.UtcNow-lastReport).TotalSeconds>12){

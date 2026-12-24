@@ -15,7 +15,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 
-def build(repo, output, revision):
+def build(repo, output, revision, sequence=0):
     if sys.platform != "win32" or struct.calcsize("P") != 8 or sys.version_info[:2] != (3,12):
         raise RuntimeError("Build requires Windows x64 and Python 3.12")
     base = Path(sys.base_prefix)
@@ -35,6 +35,9 @@ def build(repo, output, revision):
                 if not item.is_dir():
                     z.extract(item, root)
         (root/"BUILD_REVISION.txt").write_text(rev+"\n", encoding="utf-8")
+        (root/"BUILD_SEQUENCE.txt").write_text(str(sequence)+"\n", encoding="utf-8")
+        shutil.copy2(HERE/"update_guard.py",root/"update_guard.py")
+        shutil.copy2(HERE/"test_update_guard.py",root/"test_update_guard.py")
         # Only first-party tracked application files and the two runtime wheels.
         shutil.copy2(HERE/"host_session.py",root/"host_session.py")
         for script in root.iterdir():
@@ -51,9 +54,9 @@ def build(repo, output, revision):
             file.write_text(content,encoding="utf8")
         rewrite("dashboard.html", [
             ('Open your Aurum project folder and look for <code>private/admin_token.txt</code>.','Use <b>Copy dashboard token</b> in Aurum Desktop on the host.'),
-            ('Check update setup','How to upgrade'), ('id="update"','id="update" hidden'),
-            ('Disarm before pulling code. Restart the Windows bot after an update.','Stop the host and close Aurum before running an updated installer.')])
-        rewrite("dashboard.js",[("Use private/admin_token.txt from the folder you launched.","Copy the token from the host in Aurum Desktop.")])
+            ('Check update setup','Check and install update'), ('id="update"','id="update" hidden'),
+            ('Disarm before pulling code. Restart the Windows bot after an update.','Updates download automatically from GitHub; restart waits until execution is disarmed and no positions or pending orders remain.')])
+        rewrite("dashboard.js",[("Use private/admin_token.txt from the folder you launched.","Copy the token from the host in Aurum Desktop."), ("$(\'check\').onclick=()=>runCodeUpdate(false);","$(\'check\').onclick=()=>runCodeUpdate(true);"), ("Pulling update from GitHub…","Requesting desktop update…")])
         rewrite("membership/pages.py",[
             ('Open <b>Pair-Member-Terminal.cmd</b> in your Aurum folder.', 'Open Aurum Desktop on the host PC.'),
             ("Enter this portal\u2019s address, then the code above. Keep the connector running.","Enter this code in the pairing field and choose Pair with local code."),
@@ -89,8 +92,11 @@ def build(repo, output, revision):
         args=[str(compiler),"/nologo","/target:winexe","/platform:x64","/optimize+","/win32icon:"+str(ico),
               "/r:System.Windows.Forms.dll","/r:System.Drawing.dll","/r:System.IO.Compression.dll",
               "/r:System.IO.Compression.FileSystem.dll","/r:Microsoft.CSharp.dll","/r:System.Web.Extensions.dll","/r:Microsoft.VisualBasic.dll"]
-        sources=[str(HERE/name) for name in ("AurumLauncher.cs","Centre.cs","Platform.cs")]
+        sources=[str(HERE/name) for name in ("AurumLauncher.cs","Centre.cs","Platform.cs","DesktopUpdates.cs")]
         subprocess.run(args+["/out:"+str(root/"Aurum.exe")]+sources,check=True)
+        harness=stage/"UpdateTests.exe"
+        subprocess.run([x for x in args if x!="/target:winexe"]+["/target:exe","/out:"+str(harness),str(HERE/"DesktopUpdates.cs"),str(HERE/"UpdateTests.cs")],check=True)
+        subprocess.run([str(harness)],check=True,timeout=30)
         env={k:v for k,v in os.environ.items() if k not in ("PYTHONHOME","PYTHONPATH")}
         env["PYTHONNOUSERSITE"]="1"
         env={k:v for k,v in env.items() if not k.startswith("AURUM_")}
@@ -114,7 +120,7 @@ def build(repo, output, revision):
             for name in z.namelist():
                 if (expanded/name).read_bytes()!=z.read(name):
                     raise RuntimeError("Extraction mismatch for "+name)
-        subprocess.run([sys.executable,str(HERE/"verify_desktop.py"),str(expanded)],check=True,timeout=95)
+        subprocess.run([sys.executable,str(HERE/"verify_desktop.py"),str(expanded)],check=True,timeout=180)
         print("Built", output, output.stat().st_size, "bytes from", rev)
 
 if __name__=="__main__":
@@ -122,5 +128,6 @@ if __name__=="__main__":
     p.add_argument("--repo",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--revision",default="HEAD")
+    p.add_argument("--sequence",type=int,default=0)
     a=p.parse_args()
-    build(a.repo.resolve(),a.out.resolve(),a.revision)
+    build(a.repo.resolve(),a.out.resolve(),a.revision,a.sequence)

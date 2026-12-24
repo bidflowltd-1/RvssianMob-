@@ -591,7 +591,9 @@ class Handler(BaseHTTPRequestHandler):
             body=self.json_body()
             if self.path=='/api/instant-scalp':
                 if not instant_observer:raise ValueError('Research worker unavailable.')
-                self.reply(200,instant_observer.control(body.get('enabled'),body.get('count')))
+                with lock:
+                    if restart_required:raise ValueError('Aurum is restarting for an update.')
+                    self.reply(200,instant_observer.control(body.get('enabled'),body.get('count')))
                 return
             if self.path in ('/api/member-control','/api/member-permit'):
                 if self.client_address[0] not in ('127.0.0.1','::1'):
