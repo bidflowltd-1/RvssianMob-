@@ -77,6 +77,18 @@ class WebAppTests(unittest.TestCase):
             observer.control.assert_not_called()
             post({'enabled':False,'count':3})
             observer.control.assert_called_once_with(False,3)
+    def test_instant_performance_fresh_matching_account_only(self):
+        now=__import__('time').time()
+        account=dict(account=42,server='Demo',connected=True)
+        trades=dict(account=42,server='Demo',updated_at=now,currency='USD',positions=[],
+                    history_from=now-100,instant_performance={'BTCUSDm':{'closed':2}})
+        with patch.multiple(server,snapshot=dict(account=account,connection='connected'),account_trades=trades):
+            self.assertEqual(server.instant_status()['performance']['markets']['BTCUSDm']['closed'],2)
+            trades['updated_at']=now-30
+            self.assertIsNone(server.instant_status()['performance'])
+            trades['updated_at']=now
+            trades['account']=43
+            self.assertIsNone(server.instant_status()['performance'])
     def test_manifest_and_icons(self):
         with urlopen(self.url+'/manifest.webmanifest') as response:
             manifest=json.load(response)
