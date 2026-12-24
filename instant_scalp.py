@@ -8,6 +8,7 @@ import time
 
 NAME = "Aurum Instant Scalp"
 SYMBOL = "XAUUSDm"
+SYMBOLS = ("XAUUSDm", "BTCUSDm")
 HORIZON = 90
 MAX_GAP = 10
 EXTRA_COST_R = .04
@@ -24,8 +25,9 @@ def bounded(x):
 def sigmoid(x):
     return 1 / (1 + exp(-max(-30., min(30., x))))
 
-def quote(report, now):
-    q = report.get("quotes", {}).get(SYMBOL, {})
+def quote(report, now, symbol=SYMBOL):
+    if symbol not in SYMBOLS:return None
+    q = report.get("quotes", {}).get(symbol, {})
     try:
         bid, ask = float(q["bid"]), float(q["ask"])
         stamp = float(q["time_msc"])/1000
@@ -124,8 +126,9 @@ def fit(rows):
     return w, "Validated candidate. "+evidence
 
 class Engine:
-    def __init__(self, db):
-        self.db=db
+    def __init__(self, db, symbol=SYMBOL):
+        if symbol not in SYMBOLS:raise ValueError('Unsupported Instant market.')
+        self.db,self.symbol=db,symbol
         db.executescript("""
         CREATE TABLE IF NOT EXISTS observations
         (account TEXT, moment INTEGER, direction INTEGER, features TEXT, result REAL,
@@ -152,7 +155,7 @@ class Engine:
         self.batch=None
         self.last_close=0
         self.last_tick=None
-        self.status="Waiting for fresh gold quotes."
+        self.status=f"Waiting for fresh {self.symbol} quotes."
         self.decision="Wait"
         self.probability=None
         self.flow=None
@@ -219,12 +222,12 @@ class Engine:
 
     def advance(self, report, now, enabled, count):
         self.last_now=now
-        q=quote(report,now)
+        q=quote(report,now,self.symbol)
         account="%s:%s"%(report.get("server"),report.get("account"))
         if not q:
             if self.last_tick is not None and now-self.last_tick>MAX_GAP:
                 self.reset_stream(now,"Feed interrupted; simulated exit unknown.")
-            self.status="Waiting for fresh gold quotes."
+            self.status=f"Waiting for fresh {self.symbol} quotes."
             self.decision="Wait"
             self.factors={}
             self.probability=None
@@ -296,7 +299,7 @@ class Engine:
                 self.status="Validated model rejected this candidate."
                 self.decision="Wait"
                 return
-        self.candidate=dict(account=self.account,stamp=stamp,direction=direction,
+        self.candidate=dict(account=self.account,symbol=self.symbol,stamp=stamp,direction=direction,
                             price=ask if direction==1 else bid,distance=f['distance'])
         if not enabled:
             self.status="Research running. Waiting for MT5 execution."
@@ -330,7 +333,7 @@ class Engine:
         rows=self.db.execute("SELECT opened,count,side,result,reason FROM batches "
                              "WHERE account=? ORDER BY id DESC LIMIT 10",(self.account,)).fetchall()
         observations=self.db.execute("SELECT COUNT(*) FROM observations WHERE account=?",(self.account,)).fetchone()[0]
-        return dict(enabled=enabled,count=count,decision=self.decision,status=self.status,
+        return dict(symbol=self.symbol,enabled=enabled,count=count,decision=self.decision,status=self.status,
                     pressure=self.flow,probability=self.probability,evidence=self.evidence,
                     factors=dict(self.factors),budget=self.budget(self.last_now),
                     candidate=dict(self.candidate) if self.candidate else None,
@@ -338,15 +341,15 @@ class Engine:
                     batch=dict(self.batch) if self.batch else None,
                     recent=[dict(opened=t,count=c,side=s,result=r,reason=reason) for t,c,s,r,reason in rows])
 
-class Observer:
+class SymbolObserver:
     """Independent worker: no MT5 calls and no trading state changes."""
-    def __init__(self,path,feed):
-        self.path,self.feed=path,feed
+    def __init__(self,path,feed,symbol):
+        self.path,self.feed,self.symbol=path,feed,symbol
         self.stop=threading.Event()
         self.lock=threading.Lock()
         self.enabled=False
         self.count=3
-        self.report=dict(status="Starting Instant Scalp research.",enabled=False,count=3)
+        self.report=dict(symbol=symbol,status=f"Starting {symbol} research.",enabled=False,count=3)
         self.thread=threading.Thread(target=self.run,daemon=True)
     def start(self):
         self.thread.start()
@@ -371,7 +374,7 @@ class Observer:
         engine=None
         try:
             db=sqlite3.connect(self.path,timeout=2)
-            engine=Engine(db)
+            engine=Engine(db,self.symbol)
             while not self.stop.is_set():
                 with self.lock:
                     enabled,count=self.enabled,self.count
@@ -383,9 +386,49 @@ class Observer:
         except Exception as exc:
             with self.lock:
                 self.enabled=False
-                self.report=dict(status="Research stopped: "+str(exc)[:160],decision="Wait")
+                self.report=dict(symbol=self.symbol,status="Research stopped: "+str(exc)[:160],decision="Wait")
         finally:
             if engine:
                 engine.close(time.time(),None,"Host stopped; simulated outcome unknown.")
             if db:
                 db.close()
+
+class Observer:
+    """Monitor both markets independently; no new paper groups through the product."""
+    def __init__(self,path,feed):
+        from pathlib import Path
+        path=Path(path)
+        self.markets={
+            SYMBOL:SymbolObserver(path,feed,SYMBOL),
+            "BTCUSDm":SymbolObserver(path.with_name(path.stem+"-btc"+path.suffix),feed,"BTCUSDm"),
+        }
+    def start(self):
+        for observer in self.markets.values():observer.start()
+    def read(self):
+        markets={symbol:worker.read() for symbol,worker in self.markets.items()}
+        return dict(markets=markets,candidates={symbol:r['candidate'] for symbol,r in markets.items()
+                                                if r.get('candidate')},
+                    model='Independent market research',enabled=any(r.get('enabled') for r in markets.values()),
+                    count=markets[SYMBOL].get('count',3),
+                    batch=next((r['batch'] for r in markets.values() if r.get('batch')),None),
+                    status='Independent Gold and Bitcoin quote research.')
+    def control(self,enabled,count):
+        if enabled is not False or type(count) is not int or not 1<=count<=10:
+            raise ValueError("Paper entries disabled. Use MT5 Demo.")
+        for worker in self.markets.values():worker.control(False,count)
+        return self.read()
+    def close(self):
+        for worker in self.markets.values():worker.stop.set()
+        for worker in self.markets.values():worker.close()
+
+def choose_candidate(research,account,armed_at,now,last_symbol=None):
+    """Fresh qualifying candidates only; alternate ties rather than compare unrelated models."""
+    key=f"{account[1]}:{account[0]}"
+    candidates=[]
+    for symbol,c in research.get('candidates',{}).items():
+        if (symbol in SYMBOLS and c.get('symbol')==symbol and c.get('account')==key
+                and -1<=now-c.get('stamp',0)<=3 and c['stamp']>armed_at):
+            candidates.append(c)
+    if not candidates:return None
+    # Alternate eligible symbols when both qualify; freshness gate precedes fairness.
+    return min(candidates,key=lambda c:(c['symbol']==last_symbol,-c['stamp'],c['symbol']))
