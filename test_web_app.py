@@ -77,6 +77,19 @@ class WebAppTests(unittest.TestCase):
             observer.control.assert_not_called()
             post({'enabled':False,'count':3})
             observer.control.assert_called_once_with(False,3)
+    def test_instant_timing_reports_only_known_constraints(self):
+        now=2000000000
+        groups=[dict(time=now-50,count=10,status='complete')]
+        result=server.instant_timing(dict(last_flat=now-2),groups,now,3)
+        self.assertEqual(result['minute_wait_seconds'],10)
+        self.assertEqual(result['cooldown_seconds'],3)
+        self.assertEqual(result['daily_wait_seconds'],0)
+        self.assertFalse(result['outstanding'])
+        groups[0]['outstanding']=True
+        self.assertTrue(server.instant_timing({},groups,now,3)['outstanding'])
+        self.assertEqual(server.instant_timing({},groups,now+11,3)['minute_wait_seconds'],0)
+        daily=[dict(time=now-100,count=120,status='complete')]
+        self.assertEqual(server.instant_timing({},daily,now,1)['daily_wait_seconds'],(int(now//86400)+1)*86400-now)
     def test_instant_performance_fresh_matching_account_only(self):
         now=__import__('time').time()
         account=dict(account=42,server='Demo',connected=True)

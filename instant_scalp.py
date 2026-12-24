@@ -1,6 +1,6 @@
 """Adaptive, quote-driven Instant Scalp research. No broker order API is used."""
 from collections import deque
-from math import exp, isfinite
+from math import exp, isfinite, ceil
 import json
 import sqlite3
 import threading
@@ -162,6 +162,8 @@ class Engine:
         self.factors={}
         self.last_now=0
         self.candidate=None
+        self.quote_available=False
+        self.factor_trace=deque(maxlen=61)
 
     def close(self, now, result, reason):
         if self.batch:
@@ -175,6 +177,7 @@ class Engine:
     def reset_stream(self, now, reason):
         self.close(now,None,reason)
         self.history.clear()
+        self.factor_trace.clear()
         self.pending=[]
         self.last_observation=None
         self.last_tick=None
@@ -223,6 +226,7 @@ class Engine:
     def advance(self, report, now, enabled, count):
         self.last_now=now
         q=quote(report,now,self.symbol)
+        self.quote_available=q is not None
         account="%s:%s"%(report.get("server"),report.get("account"))
         if not q:
             if self.last_tick is not None and now-self.last_tick>MAX_GAP:
@@ -287,6 +291,11 @@ class Engine:
             return
         self.flow=f["pressure"]
         direction,self.factors=entry_factors(f)
+        sample=(int(stamp),sum(self.factors.values()))
+        if self.factor_trace and self.factor_trace[-1][0]==sample[0]:
+            self.factor_trace[-1]=sample
+        else:
+            self.factor_trace.append(sample)
         self.decision="Wait"
         self.probability=None
         if not all(self.factors.values()):
@@ -329,13 +338,31 @@ class Engine:
                         distance=f["distance"],net_r=net_r(direction,entry,bid,ask,f["distance"]),peak=-1.)
         self.status="Managing simulated group."
 
+    def readiness(self):
+        """Read-only progress: never forecasts an order or changes an entry check."""
+        span=max(0.,self.history[-1][0]-self.history[0][0]) if self.history else 0.
+        available=self.quote_available and self.last_tick is not None and -2<=self.last_now-self.last_tick<=MAX_GAP
+        trace=[dict(time=t,passed=n) for t,n in self.factor_trace if self.last_now-60<t<=self.last_now+2] if available else []
+        evaluated=available and len(self.factors)==6
+        passed=sum(self.factors.values()) if evaluated else None
+        candidate_fresh=bool(available and evaluated and self.candidate and -1<=self.last_now-self.candidate['stamp']<=3)
+        return dict(available=available, evaluated=evaluated, passed=passed,
+                    history_seconds=min(299, int(span)) if available else None,
+                    required_seconds=299,
+                    warmup_remaining_seconds=max(0,ceil(299-span)) if available else None,
+                    evaluated_at=self.last_tick if evaluated else None,
+                    candidate_fresh=candidate_fresh,
+                    model_veto=bool(evaluated and passed==6 and self.model and self.probability is not None and self.probability<.60),
+                    as_of=self.last_now, trace=trace,
+                    peak_60s=max((x['passed'] for x in trace),default=None))
+
     def snapshot(self, enabled, count):
         rows=self.db.execute("SELECT opened,count,side,result,reason FROM batches "
                              "WHERE account=? ORDER BY id DESC LIMIT 10",(self.account,)).fetchall()
         observations=self.db.execute("SELECT COUNT(*) FROM observations WHERE account=?",(self.account,)).fetchone()[0]
         return dict(symbol=self.symbol,enabled=enabled,count=count,decision=self.decision,status=self.status,
                     pressure=self.flow,probability=self.probability,evidence=self.evidence,
-                    factors=dict(self.factors),budget=self.budget(self.last_now),
+                    factors=dict(self.factors),readiness=self.readiness(),budget=self.budget(self.last_now),
                     candidate=dict(self.candidate) if self.candidate else None,
                     observations=observations,model="Validated" if self.model else "Rule-based research",
                     batch=dict(self.batch) if self.batch else None,

@@ -1,6 +1,7 @@
 """Local MT5 worker and mobile admin dashboard. Run on the same Windows PC as MT5."""
 from __future__ import annotations
 import argparse
+from math import ceil
 import sqlite3
 import socket
 import hmac
@@ -35,11 +36,27 @@ instant_demo_status={'armed':False,'message':'Demo entries off.','open':0}
 demo_arm={}
 VERSION='0.32.10-demo-test'
 
+def instant_timing(book, groups, now, count):
+    """Only known timer constraints. A zero does not imply an impending order."""
+    minute,day=instant_demo.budget({'groups':groups},now)
+    remaining=minute
+    wait=0
+    if remaining+count>instant_demo.MAX_MINUTE:
+        for group in sorted((g for g in groups if g['time']>now-60),key=lambda g:g['time']):
+            remaining-=group['count']
+            if remaining+count<=instant_demo.MAX_MINUTE:
+                wait=max(0,ceil(group['time']+60-now))
+                break
+    daily_wait=max(0,ceil((int(now//86400)+1)*86400-now)) if day+count>instant_demo.MAX_DAY else 0
+    return dict(cooldown_seconds=max(0,ceil(book.get('last_flat',0)+instant_demo.COOLDOWN-now)),
+                minute_wait_seconds=wait,daily_wait_seconds=daily_wait,
+                outstanding=any(g.get('outstanding') or g.get('status')!='complete' for g in groups))
+
 def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
     report=dict(instant_demo_status,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
-                budget=None,recent=[],open=None,performance=None)
+                budget=None,recent=[],open=None,performance=None,timing=None)
     if all(account):
         trades=account_trades
         if ((trades.get('account'),trades.get('server'))==account and not trades.get('error')
@@ -52,7 +69,9 @@ def instant_status():
         book=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{'groups':[]})
         # A stable read of already persisted/reserved attempts; no native broker calls in HTTP.
         groups=[dict(g) for g in book.get('groups',[])]
-        minute,day=instant_demo.budget({'groups':groups},time.time())
+        now=time.time()
+        minute,day=instant_demo.budget({'groups':groups},now)
+        report['timing']=instant_timing(book,groups,now,report['count'])
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=instant_demo.MAX_DAY)
         report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]

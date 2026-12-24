@@ -216,7 +216,33 @@ html{scroll-padding-top:18px}
     .trade-source[data-source="Aurum Scalp"]{background:#e6ddff;color:#48248d}
     .trade-source[data-source="Manual"]{background:#ffedc6;color:#734207}
     .trade-card .trade-source{margin-bottom:9px}
-  </style>
+  
+/* Instant readiness: live checks, not trade probability. */
+.instant-market{min-width:0}
+.instant-readiness{padding:13px 0 4px}
+.instant-readiness-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.instant-readiness-score{color:var(--gold);font-size:29px;font-weight:700;letter-spacing:-1px;line-height:1.15}
+.instant-readiness-score[data-state=ready]{color:var(--green)}
+.instant-readiness-score[data-state=offline]{color:var(--muted)}
+.instant-meter{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:9px 0 12px}
+.instant-segment{height:10px;border-radius:4px;background:var(--surface-inset);border:1px solid var(--line);transition:background .2s,border-color .2s}
+.instant-segment[data-state=pass]{background:var(--green);border-color:var(--green)}
+.instant-segment[data-state=wait]{background:color-mix(in srgb,var(--gold) 24%,var(--surface-inset));border-color:color-mix(in srgb,var(--gold) 48%,var(--line))}
+.instant-factor-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:10px}
+.instant-factor{display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface-inset);border-radius:7px;padding:6px;font-size:11px;min-width:0}
+.instant-factor b{font-size:12px;color:var(--muted);flex:none}
+.instant-factor[data-state=pass] b{color:var(--green)}
+.instant-factor[data-state=wait] b{color:var(--gold)}
+.instant-trace{height:47px;display:grid;grid-template-columns:repeat(60,minmax(0,1fr));align-items:end;gap:1px;border-bottom:1px solid var(--line);margin:8px 0 0}
+.instant-trace span{min-width:0;background:color-mix(in srgb,var(--gold) 66%,var(--surface-inset));border-radius:2px 2px 0 0}
+.instant-trace span[data-ready=true]{background:var(--green)}
+.instant-trace span[data-empty=true]{background:transparent}
+.instant-trace-axis{display:flex;justify-content:space-between;font-size:10px;color:var(--muted)}
+.instant-warmup{height:5px;display:block;width:100%;accent-color:var(--gold);margin:7px 0;background:var(--surface-inset)}
+.instant-timing{color:var(--muted);font-size:12px;margin:6px 0}
+@media(max-width:420px){.instant-factor-grid{grid-template-columns:minmax(0,1fr)}.instant-readiness-score{font-size:25px}}
+@media(prefers-reduced-motion:reduce){.instant-segment{transition:none}}
+</style>
 </head>
 <body>
 
