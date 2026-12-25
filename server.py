@@ -848,6 +848,16 @@ class Handler(BaseHTTPRequestHandler):
             try:self.reply(200,run_update())
             except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
             return
+        if path=='/api/trades':
+            with lock:
+                trades=dict(account_trades)
+            try:
+                from trade_review import contextualize
+                trades=contextualize(trades)
+            except Exception:
+                pass  # A missing research cache does not block account history.
+            self.reply(200,trades)
+            return
         with lock:
             if path=='/api/engine-hub':
                 a=snapshot.get('account') or {}
@@ -872,7 +882,7 @@ class Handler(BaseHTTPRequestHandler):
                               member_paper_main=bool(paired_controls(snapshot.get('account')).get('main'))),'settings':state})
                 return
             if path=='/api/training':self.reply(200,training_status);return
-            if path=='/api/trades':self.reply(200,account_trades);return
+
             if path=='/api/analyzer':
                 reports={}
                 active=strategy_book.active() if strategy_book else {}

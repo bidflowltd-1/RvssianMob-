@@ -122,7 +122,12 @@ def trade_snapshot(mt5, magic):
              fee=float(d.fee),net=float(d.profit+d.commission+d.swap+d.fee),source=origin(d))
         for d in executions[:500]
     ]
-    return dict(updated_at=time(),account=int(after.login),server=after.server,currency=after.currency,
+    try:
+        from trade_review import summarize
+        review=summarize(mt5,executions,positions,origin)
+    except Exception:
+        review=None  # Diagnostics must never suppress the broker snapshot.
+    return dict(review=review,updated_at=time(),account=int(after.login),server=after.server,currency=after.currency,
                 positions=open_positions,orders=pending_orders,deals=history,
                 total_positions=len(positions),total_orders=len(orders),
                 history_from=int(start.timestamp()),history_total=len(executions),

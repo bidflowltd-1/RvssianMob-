@@ -73,6 +73,15 @@ class MarketFeed:
                     self.trendline['intelligence']={'decision':'Local research storage or analysis unavailable'}
             except Exception as exc:
                 self.trendline = dict(status=f'Trendline unavailable: {exc}')
+            self.regime=None
+            try:
+                from trade_review import WINDOW,archive,regime
+                current=mt5.account_info()
+                if current and (current.server,current.login)==account:
+                    self.regime=regime([(b.time,b.high,b.low,b.close) for b in bars[-WINDOW:]],minute)
+                    archive(account,symbol,bars)
+            except Exception:
+                pass  # Research data is optional and never gates signals.
             self.minute = minute
         signals, risky = {}, {}
         spread = quotes['ask']-quotes['bid']
@@ -93,7 +102,7 @@ class MarketFeed:
             else:
                 signals[key] = dict(plan, entry=entry, symbol=symbol)
         return dict(signals=signals,risky=risky,review=self.review,session=current_session,
-                    trendline=self.trendline)
+                    trendline=self.trendline,regime=self.regime)
 
 
 class ScalpFeed:
@@ -128,3 +137,4 @@ class ScalpFeed:
                 'Waiting for alignment, pullback and a valid entry quote.')
             report.update(daily_count=count,daily_limit=DAILY_LIMIT)
         return dict(markets=reports,daily_count=count,daily_limit=DAILY_LIMIT)
+
