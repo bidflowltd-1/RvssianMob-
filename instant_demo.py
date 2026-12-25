@@ -18,6 +18,12 @@ COOLDOWN = 5
 MAX_AGE = 3
 HOLD = 90
 
+class EntryWait(RuntimeError):
+    """Expected market-side entry invalidation; no order submission occurred."""
+
+class QuoteUnavailable(RuntimeError):
+    pass
+
 def identity(account):
     return f"{account[1]}:{account[0]}"
 
@@ -57,7 +63,7 @@ def quote(adapter, now):
     tick=adapter.mt5.symbol_info_tick(adapter.symbol)
     if (not tick or not all(isfinite(float(v)) for v in (tick.bid,tick.ask,tick.time))
             or not 0<tick.bid<=tick.ask or not -2<=now-tick.time<=MAX_AGE):
-        raise RuntimeError("Fresh broker quotes required.")
+        raise QuoteUnavailable("Fresh broker quotes required.")
     return tick
 
 def filling(m, info):
@@ -73,12 +79,16 @@ def price_round(value, info, up):
         raise RuntimeError("Broker price increment unavailable.")
     return round((ceil if up else floor)(value/tick)*tick,info.digits)
 
-def checked_send(adapter, account, request, reserve, verify):
+def checked_send(adapter, account, request, reserve, verify, entry=False):
     m=adapter.mt5
     guard(adapter,account)
     check=m.order_check(request)
     if check is None or check.retcode not in (0,m.TRADE_RETCODE_DONE):
-        raise RuntimeError("Instant broker order check failed.")
+        transient={getattr(m,k,None) for k in ("TRADE_RETCODE_REQUOTE","TRADE_RETCODE_PRICE_CHANGED",
+                   "TRADE_RETCODE_PRICE_OFF","TRADE_RETCODE_INVALID_STOPS","TRADE_RETCODE_MARKET_CLOSED")}
+        if entry and check is not None and check.retcode in transient-{None}:
+            raise EntryWait(f"Broker preflight waiting (code {check.retcode}): price, protection or session changed.")
+        raise RuntimeError("Instant broker order check failed." if check is None else f"Instant broker order check failed (code {check.retcode}).")
     reserve() # durable reservation before any ambiguous broker call
     guard(adapter,account)
     verify()
@@ -99,14 +109,15 @@ def budget(book, now):
             sum(x["count"] for x in book["groups"] if x["time"]>=day))
 
 def entry_tick(adapter,candidate,now):
-    tick=quote(adapter,now)
+    try:tick=quote(adapter,now)
+    except QuoteUnavailable as exc:raise EntryWait(str(exc)) from exc
     distance=candidate["distance"]
     direction=candidate["direction"]
     price=float(tick.ask if direction==1 else tick.bid)
     if (not -1<=now-candidate["stamp"]<=MAX_AGE
             or abs(price-candidate["price"])>.10*distance
             or tick.ask-tick.bid>.20*distance):
-        raise RuntimeError("Candidate expired, moved or widened before submission.")
+        raise EntryWait("Candidate expired, moved or widened before submission.")
     return tick,price
 
 def run(adapter,account,candidate,armed,count,state,save,log,now=None):
@@ -169,36 +180,51 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None):
             book["groups"].append(group)
         save()
     known=set()
-    for i in range(count):
-        tick,price=entry_tick(adapter,candidate,time.time())
-        current=float(tick.bid if buy else tick.ask)
-        minimum=max(float(info.trade_stops_level)*float(info.point),float(info.trade_tick_size))
-        if direction*(current-stop)<minimum or direction*(target-current)<minimum:
-            raise RuntimeError("Broker protection distance not met.")
-        request=dict(action=m.TRADE_ACTION_DEAL,symbol=adapter.symbol,volume=volume,type=side,price=price,
-                     sl=stop,tp=target,deviation=deviation,magic=MAGIC,comment=TAG,type_filling=filling(m,info))
-        def verify():
-            entry_tick(adapter,candidate,time.time())
-            existing,pending=portfolio(adapter)
-            if pending or any(p.symbol!=adapter.symbol or not owned(p) for p in existing) or {int(p.ticket) for p in existing}!=known:
-                raise RuntimeError("Portfolio exposure changed during the batch.")
-        result=checked_send(adapter,account,request,reserve_group,verify)
-        group["sent"]+=1
-        save()
-        log("instant_demo_fill",dict(symbol=adapter.symbol,order=int(result.order),deal=int(result.deal),volume=volume,child=i+1))
-        guard(adapter,account)
-        existing,pending=inventory(adapter)
-        new=[p for p in existing if int(p.ticket) not in known]
-        if (pending or len(new)!=1 or not owned(new[0]) or new[0].sl<=0 or new[0].tp<=0
-                or abs(float(new[0].volume)-volume)>1e-8
-                or abs(float(new[0].sl)-stop)>info.trade_tick_size/2
-                or abs(float(new[0].tp)-target)>info.trade_tick_size/2
-                or direction*(float(new[0].price_open)-worst)>info.trade_tick_size/2
-                or any(not owned(p) for p in existing)):
-            raise RuntimeError("Broker did not confirm a distinct protected fill; inspect MT5.")
-        known.add(int(new[0].ticket))
-        group["tickets"].append(int(new[0].ticket))
-        save()
+    try:
+        for i in range(count):
+            tick,price=entry_tick(adapter,candidate,time.time())
+            current=float(tick.bid if buy else tick.ask)
+            minimum=max(float(info.trade_stops_level)*float(info.point),float(info.trade_tick_size))
+            if direction*(current-stop)<minimum or direction*(target-current)<minimum:
+                raise EntryWait("Broker protection distance not met; waiting for a new signal.")
+            request=dict(action=m.TRADE_ACTION_DEAL,symbol=adapter.symbol,volume=volume,type=side,price=price,
+                         sl=stop,tp=target,deviation=deviation,magic=MAGIC,comment=TAG,type_filling=filling(m,info))
+            def verify():
+                entry_tick(adapter,candidate,time.time())
+                existing,pending=portfolio(adapter)
+                if pending or any(p.symbol!=adapter.symbol or not owned(p) for p in existing) or {int(p.ticket) for p in existing}!=known:
+                    raise RuntimeError("Portfolio exposure changed during the batch.")
+            result=checked_send(adapter,account,request,reserve_group,verify,entry=True)
+            group["sent"]+=1
+            save()
+            log("instant_demo_fill",dict(symbol=adapter.symbol,order=int(result.order),deal=int(result.deal),volume=volume,child=i+1))
+            guard(adapter,account)
+            existing,pending=inventory(adapter)
+            new=[p for p in existing if int(p.ticket) not in known]
+            if (pending or len(new)!=1 or not owned(new[0]) or new[0].sl<=0 or new[0].tp<=0
+                    or abs(float(new[0].volume)-volume)>1e-8
+                    or abs(float(new[0].sl)-stop)>info.trade_tick_size/2
+                    or abs(float(new[0].tp)-target)>info.trade_tick_size/2
+                    or direction*(float(new[0].price_open)-worst)>info.trade_tick_size/2
+                    or any(not owned(p) for p in existing)):
+                raise RuntimeError("Broker did not confirm a distinct protected fill; inspect MT5.")
+            known.add(int(new[0].ticket))
+            group["tickets"].append(int(new[0].ticket))
+            save()
+    except EntryWait as exc:
+        # Only expected pre-send waits reach here. Confirmed children retain their
+        # protection and full group attempt reservation; no ambiguous send is retried.
+        if group in book["groups"]:
+            if group["sent"]!=len(group["tickets"]):
+                raise RuntimeError("Instant group confirmation incomplete; inspect MT5.") from exc
+            group["status"]="complete"
+            group["outstanding"]=bool(group["tickets"])
+            group["entry_wait"]=str(exc)
+            save()
+            log("instant_demo_entry_wait",dict(symbol=adapter.symbol,sent=group["sent"],count=count,reason=str(exc)))
+            if group["sent"]:
+                return f"Submitted {group['sent']}/{count} protected {adapter.symbol} demo positions; remaining entries skipped: {exc}"
+        raise
     group["status"]="complete"
     save()
     return f"Submitted {group['sent']} individual protected {adapter.symbol} demo positions."
