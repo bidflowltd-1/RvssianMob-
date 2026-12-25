@@ -22,13 +22,15 @@ class Fake:
         self.tick=R(bid=2000.,ask=2000.01,time=NOW)
         self.btc_info=R(**vars(self.info));self.btc_info.currency_base="BTC"
         self.btc_tick=R(bid=30000.,ask=30000.01,time=NOW)
-        self.positions=[];self.orders=[];self.sent=[]
+        self.positions=[];self.orders=[];self.sent=[];self.deals=[]
         self.fail=False
     def account_info(self):return self.a
     def symbol_info(self,s):return self.btc_info if s=="BTCUSDm" else self.info
     def symbol_info_tick(self,s):return self.btc_tick if s=="BTCUSDm" else self.tick
     def positions_get(self,**kw):return tuple(p for p in self.positions if not kw.get("symbol") or p.symbol==kw["symbol"])
     def orders_get(self,**kw):return tuple(p for p in self.orders if not kw.get("symbol") or p.symbol==kw["symbol"])
+    def history_deals_get(self,**kw):
+        return tuple(d for d in self.deals if ('ticket' not in kw or d.order==kw['ticket']) and ('position' not in kw or d.position_id==kw['position']))
     def order_calc_profit(self,side,s,volume,price,stop):return -abs(price-stop)*100*volume
     def order_check(self,r):return R(retcode=0)
     def order_send(self,r):
@@ -41,8 +43,10 @@ class Fake:
         elif 'position' in r:
             self.positions=[p for p in self.positions if p.ticket!=r['position']]
         else:
-            self.positions.append(R(symbol=r["symbol"],ticket=ticket,magic=r['magic'],comment=r['comment'],sl=r['sl'],tp=r['tp'],
+            self.positions.append(R(symbol=r["symbol"],ticket=ticket,identifier=ticket,magic=r['magic'],comment=r['comment'],sl=r['sl'],tp=r['tp'],
                 volume=r['volume'],price_open=r['price'],time=NOW,type=r['type']))
+            self.deals.append(R(ticket=ticket,order=ticket,position_id=ticket,symbol=r['symbol'],magic=MAGIC,
+                entry=0,volume=r['volume'],type=r['type'],price=r['price']))
         return R(retcode=self.TRADE_RETCODE_DONE,order=ticket,deal=ticket)
 class Adapter:
     symbol='XAUUSDm'
@@ -59,6 +63,99 @@ class Tests(unittest.TestCase):
         self.c=dict(symbol="XAUUSDm",account=identity(ACCOUNT),stamp=NOW,direction=1,price=2000.01,distance=1.)
     def run_group(self,n=3):
         return run(self.a,ACCOUNT,self.c,NOW-1,n,self.state,self.save,self.log)
+    def test_receipts_persisted_before_delayed_position_confirmation(self):
+        original=self.m.order_send
+        delayed=[]
+        def lag(request):
+            result=original(request)
+            delayed.append(self.m.positions.pop())
+            return result
+        self.m.order_send=lag
+        self.assertIn('awaiting receipt',self.run_group())
+        g=self.state["instant_demo_ledger"][identity(ACCOUNT)]["groups"][0]
+        self.assertEqual(g['status'],'awaiting_confirmation')
+        self.assertEqual(g['receipts'][0]['deal'],101)
+        self.assertFalse(g['receipts'][0]['confirmed'])
+        self.assertEqual(len(self.m.sent),1)
+        self.m.positions.extend(delayed)
+        self.m.positions[0].ticket=999 # position ticket can differ from opening-order identifier
+        manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW)
+        self.assertTrue(g['receipts'][0]['confirmed'])
+        self.assertEqual(g['tickets'],[999])
+        self.assertEqual(g['status'],'complete')
+        self.assertEqual(len(self.m.sent),1)
+
+    def test_same_magic_wrong_order_cannot_be_adopted(self):
+        original=self.m.order_send
+        def wrong(request):
+            result=original(request)
+            self.m.positions[0].identifier=888
+            self.m.positions[0].ticket=888
+            self.m.deals=[]
+            return result
+        self.m.order_send=wrong
+        self.assertIn('awaiting receipt',self.run_group())
+        g=self.state["instant_demo_ledger"][identity(ACCOUNT)]["groups"][0]
+        self.assertFalse(g['receipts'][0]['confirmed'])
+        self.assertFalse(g['tickets'])
+        with patch('time.time',return_value=NOW+16):
+            with self.assertRaisesRegex(RuntimeError,'confirmation is delayed'):
+                manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+16)
+        self.assertFalse(g['tickets'])
+
+    def test_receipt_with_missing_stop_disarms_without_adoption(self):
+        original=self.m.order_send
+        def bad(request):
+            result=original(request);self.m.positions[0].sl=0;return result
+        self.m.order_send=bad
+        with self.assertRaisesRegex(RuntimeError,'stop, target'):
+            self.run_group()
+        group=self.state["instant_demo_ledger"][identity(ACCOUNT)]["groups"][0]
+        self.assertEqual(group['sent'],1)
+        self.assertEqual(group['receipts'][0]['order'],101)
+        self.assertFalse(group['tickets'])
+
+    def test_closed_before_position_snapshot_is_reconciled(self):
+        original=self.m.order_send
+        def instantly_closed(request):
+            result=original(request)
+            p=self.m.positions.pop()
+            self.m.deals.append(R(ticket=200,order=200,position_id=p.identifier,symbol=p.symbol,magic=MAGIC,
+                                  entry=1,volume=p.volume,type=1,price=p.tp))
+            return result
+        self.m.order_send=instantly_closed
+        self.assertIn('closed before confirmation',self.run_group())
+        group=self.state["instant_demo_ledger"][identity(ACCOUNT)]["groups"][0]
+        self.assertEqual(group['status'],'complete')
+        self.assertFalse(group['outstanding'])
+        self.assertEqual(len(self.m.sent),1)
+
+    def test_legacy_only_reconciled_with_exact_closed_history(self):
+        book=self.state.setdefault('instant_demo_ledger',{}).setdefault(identity(ACCOUNT),dict(groups=[],exits={},last_flat=0))
+        group=dict(time=NOW,stamp=NOW-1,count=3,sent=1,status='reserved',outstanding=True,tickets=[],symbol='XAUUSDm')
+        book['groups'].append(group)
+        events=[dict(time=NOW,kind='instant_demo_fill',detail=dict(symbol='XAUUSDm',order=101,deal=102,volume=.01,child=1)),
+                dict(time=NOW,kind='instant_demo_blocked',detail='Broker did not confirm a distinct protected fill; inspect MT5.')]
+        self.m.deals=[R(ticket=102,order=101,position_id=101,symbol='XAUUSDm',magic=MAGIC,entry=0,volume=.01,type=0),
+                      R(ticket=103,order=103,position_id=101,symbol='XAUUSDm',magic=0,entry=1,volume=.01,type=1)]
+        with self.assertRaisesRegex(RuntimeError,'Legacy'):
+            manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW)
+        self.assertEqual(manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW,legacy_events=events),0)
+        self.assertEqual(group['status'],'complete')
+        self.assertTrue(group['legacy_reconciled'])
+
+    def test_explicit_lot_cap_never_exceeds_auto_risk(self):
+        result=run(self.a,ACCOUNT,self.c,NOW-1,3,self.state,self.save,self.log,max_lot=.02)
+        self.assertIn('3 individual',result)
+        self.assertTrue(all(p.volume<=.02 for p in self.m.positions))
+    def test_lot_cap_below_minimum_skips(self):
+        result=run(self.a,ACCOUNT,self.c,NOW-1,3,self.state,self.save,self.log,max_lot=.005)
+        self.assertIn('minimum lot',result)
+        self.assertFalse(self.m.sent)
+    def test_invalid_lot_cap_is_rejected(self):
+        with self.assertRaises(RuntimeError):
+            run(self.a,ACCOUNT,self.c,NOW-1,3,self.state,self.save,self.log,max_lot=.2)
+        self.assertFalse(self.m.sent)
     def test_broker_python_package_missing_symbol_flags(self):
         self.assertFalse(hasattr(self.m,'SYMBOL_FILLING_FOK'))
         self.assertFalse(hasattr(self.m,'SYMBOL_FILLING_IOC'))

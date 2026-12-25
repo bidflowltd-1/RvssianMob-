@@ -83,7 +83,7 @@ class WebAppTests(unittest.TestCase):
         observer=Mock()
         observer.read.return_value={'enabled':False}
         headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
-        body=dict(armed=True,count=3,confirm='DEMO',account='Demo:42')
+        body=dict(armed=True,count=3,confirm='DEMO',account='Demo:42',max_lot=.02)
         def post(route,body):
             req=Request(self.url+'/api/'+route,json.dumps(body).encode(),headers)
             with urlopen(req) as response:return json.load(response)
@@ -91,9 +91,13 @@ class WebAppTests(unittest.TestCase):
                             broker=Mock(),instant_observer=observer,instant_demo_arm={},instant_demo_status={},
                             demo_arm={},training_status={'status':'completed'},restart_required=False), patch.object(server,'write_state'), patch.object(server,'log'):
             self.assertTrue(post('instant-demo',body)['armed'])
+            self.assertEqual(server.instant_demo_arm['max_lot'],.02)
+            self.assertEqual(server.instant_status()['max_lot'],.02)
             self.assertTrue(post('settings',{'armed':True})['settings']['armed'])
             with self.assertRaises(HTTPError):post('settings',{'live':True})
             post('instant-demo',{'armed':False})
+            with self.assertRaises(HTTPError):post('instant-demo',dict(body,max_lot=.2))
+            self.assertFalse(server.instant_demo_arm)
             state['live']=True
             with self.assertRaises(HTTPError) as err:post('instant-demo',body)
             self.assertIn('Aurum Main broker orders',err.exception.read().decode())
