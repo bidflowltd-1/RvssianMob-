@@ -64,6 +64,50 @@ class Tests(unittest.TestCase):
         self.c=dict(symbol="XAUUSDm",account=identity(ACCOUNT),stamp=NOW,direction=1,price=2000.01,distance=1.)
     def run_group(self,n=3):
         return run(self.a,ACCOUNT,self.c,NOW-1,n,self.state,self.save,self.log)
+    def test_second_fill_price_stop_then_verified_flat_does_not_loop(self):
+        original=self.m.order_send
+        def slipped(request):
+            result=original(request)
+            if len(self.m.sent)==2:
+                self.m.positions[-1].price_open+=2
+                self.m.deals[-1].price+=2
+            return result
+        self.m.order_send=slipped
+        with self.assertRaisesRegex(RuntimeError,'outside price limit'):
+            self.run_group(5)
+        book=self.state['instant_demo_ledger'][identity(ACCOUNT)]
+        g=book['groups'][0]
+        self.assertEqual(g['sent'],2)
+        self.assertEqual(g['status'],'awaiting_confirmation')
+        self.m.positions.clear()
+        for d in list(self.m.deals):
+            self.m.deals.append(R(ticket=d.ticket+100,order=d.order+100,position_id=d.position_id,
+                                  symbol=d.symbol,magic=0,entry=1,volume=d.volume,type=1,price=1999))
+        self.m.history_deals_get=lambda *args,**kw: tuple(self.m.deals) if args else ()
+        with self.assertRaisesRegex(RuntimeError,'closed.*outside price limit'):
+            manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+300)
+        self.assertEqual(g['status'],'complete')
+        self.assertFalse(g['outstanding'])
+        self.assertTrue(g['receipts'][1]['price_breach'])
+        self.assertEqual(book['last_flat'],NOW+300)
+        self.assertEqual(manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+301),0)
+        self.assertEqual(len(self.m.sent),2)
+
+    def test_immediately_closed_adverse_fill_requires_manual_arm(self):
+        original=self.m.order_send
+        def closed(request):
+            result=original(request)
+            pos=self.m.positions.pop()
+            self.m.deals[-1].price+=2
+            self.m.deals.append(R(ticket=201,order=201,position_id=pos.identifier,symbol=pos.symbol,
+                                  magic=0,entry=1,volume=pos.volume,type=1,price=pos.sl))
+            return result
+        self.m.order_send=closed
+        with self.assertRaisesRegex(RuntimeError,'closed.*outside price limit'):
+            self.run_group()
+        self.assertEqual(len(self.m.sent),1)
+        self.assertEqual(manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+1),0)
+
     def test_delayed_receipt_holds_new_entries_without_disarm_then_recovers(self):
         original=self.m.order_send
         delayed=[]
