@@ -89,7 +89,8 @@ def instant_status():
                                            updated_at=trades['updated_at'],history_from=trades.get('history_from'))
         book=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{'groups':[]})
         report['legacy_pending']=sum('receipts' not in g and g.get('status')!='complete' for g in book.get('groups',[]))
-        report['legacy_recovery']=legacy_recovery.get(instant_demo.identity(account))
+        report['legacy_recovery']=legacy_recovery.get(instant_demo.identity(account)) if report['legacy_pending'] else None
+        report['receipt_blocked']=any('receipts' in g and g.get('status')!='complete' for g in book.get('groups',[]))
         receipts=[r for g in book.get('groups',[]) if g.get('status')!='complete' for r in g.get('receipts',[]) if not r.get('confirmed')]
         report['receipt_wait']=dict(count=len(receipts),seconds=max(0,int(time.time()-min(r.get('accepted_at',r.get('time',time.time())) for r in receipts))),limit=instant_demo.RECEIPT_WAIT_LIMIT,reason=receipts[0].get('waiting_for','Broker position or deal history')) if receipts else None
         # A stable read of already persisted/reserved attempts; no native broker calls in HTTP.
@@ -800,6 +801,8 @@ class Handler(BaseHTTPRequestHandler):
                         conflict=instant_conflict()
                         if conflict:raise ValueError(conflict)
                         old_groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
+                        if any('receipts' in g and g.get('status')!='complete' for g in old_groups):
+                            raise ValueError('Previous Instant order still unresolved. Verify MT5 orders and positions before arming.')
                         if any('receipts' not in g and g.get('status')!='complete' for g in old_groups):
                             info=legacy_recovery.get(instant_demo.identity(account),{})
                             raise ValueError('Legacy history reconciliation pending. '+info.get('message','Waiting for the broker history check.'))
