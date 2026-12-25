@@ -66,6 +66,11 @@ class MarketFeed:
             try:
                 from trendline import snapshot
                 self.trendline = snapshot(bars)
+                try:
+                    from intelligence import update
+                    self.trendline['intelligence']=update(account,symbol,bars,self.trendline)
+                except Exception:
+                    self.trendline['intelligence']={'decision':'Local research storage or analysis unavailable'}
             except Exception as exc:
                 self.trendline = dict(status=f'Trendline unavailable: {exc}')
             self.minute = minute

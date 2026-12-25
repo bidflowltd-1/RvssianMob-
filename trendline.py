@@ -65,6 +65,11 @@ def inspect_line(bars):
             stop=(min(now.low,side*level)-.25*atr if direction>0 else
                   max(now.high,side*level)+.25*atr+now.spread)
             risk=direction*(entry-stop)
+            result['study']=dict(kind=kind,side=direction,atr=atr,entry=entry,stop=stop,
+                                 momentum=direction*momentum/atr,
+                                 slope=slope/atr,span=j-i,
+                                 touches=sum(abs(edge[k]-line(k))<=tolerance
+                                             for k in pivots if k>=i))
             if direction*momentum<=0:
                 result['status']=kind+' held back by M5 direction.'
             elif risk<=0 or now.spread>.1*risk:
