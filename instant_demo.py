@@ -3,6 +3,7 @@ Called only by the existing serial MT5 owner; no independent MT5 connection.
 """
 from math import ceil, floor, isfinite
 import time
+from broker import select_filling
 
 MAGIC = 526043
 TAG = "Aurum instant"
@@ -67,11 +68,7 @@ def quote(adapter, now):
     return tick
 
 def filling(m, info):
-    if info.filling_mode & m.SYMBOL_FILLING_FOK:
-        return m.ORDER_FILLING_FOK
-    if info.filling_mode & m.SYMBOL_FILLING_IOC:
-        return m.ORDER_FILLING_IOC
-    raise RuntimeError("Broker fill mode unavailable.")
+    return select_filling(m,info,allow_return=False)
 
 def price_round(value, info, up):
     tick=float(info.trade_tick_size)
