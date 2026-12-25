@@ -27,30 +27,30 @@ def reserve_signal(path, account, minute, found):
         return bool(known),count
 
 
-class ScalpFeed:
+class MarketFeed:
     def __init__(self):
         self.account = None
         self.minute = None
         self.review = None
         self.latest = {}
         self.review_day = None
-        self.quota = None
 
-    def update(self, mt5, sample):
+
+    def update(self, mt5, sample, symbol):
         account = sample['server'], sample['account']
         minute = int(sample['sampled_at'])//60*60
         if self.account != account:
             self.__init__()
             self.account = account
-        quotes = sample['quotes'].get('XAUUSDm', {})
+        quotes = sample['quotes'].get(symbol, {})
         quote_time = quotes.get('time_msc',0)/1000
         quote_age = sample['sampled_at']-quote_time
         if not -2 <= quote_age <= 10:
-            return dict(status='Waiting for a fresh gold quote.', signals={}, review=self.review)
+            return dict(status=f'Waiting for a fresh {symbol} quote.', signals={}, review=self.review)
         if minute != self.minute:
             day = minute//DAY*DAY
-            info = mt5.symbol_info('XAUUSDm')
-            rows = closed_rates(mt5,'XAUUSDm',mt5.TIMEFRAME_M1,36000 if self.review_day!=day else 400)
+            info = mt5.symbol_info(symbol)
+            rows = closed_rates(mt5,symbol,mt5.TIMEFRAME_M1,36000 if self.review_day!=day else 400)
             bars = [Candle(int(r['time']),float(r['open']),float(r['high']),float(r['low']),
                            float(r['close']),float(r['spread'])*info.point) for r in rows]
             if not bars or bars[-1].time!=minute-60:
@@ -80,18 +80,39 @@ class ScalpFeed:
             if reasons:
                 risky[key]=dict(plan, entry=entry, reasons=reasons)
             else:
-                signals[key] = dict(plan, entry=entry)
-        if self.quota is None or self.quota[0]!=minute or (signals and not self.quota[1] and self.quota[2]<DAILY_LIMIT):
+                signals[key] = dict(plan, entry=entry, symbol=symbol)
+        return dict(signals=signals,risky=risky,review=self.review,session=current_session)
+
+
+class ScalpFeed:
+    """Separate market histories and one persistent account-wide signal budget."""
+    def __init__(self):
+        self.markets = {s: MarketFeed() for s in ('XAUUSDm','BTCUSDm')}
+        self.quota = None
+
+    def update(self, mt5, sample):
+        account = sample['server'], sample['account']
+        minute = int(sample['sampled_at'])//60*60
+        reports = {}
+        for symbol, market in self.markets.items():
+            try:
+                reports[symbol] = market.update(mt5,sample,symbol)
+            except Exception as exc:
+                reports[symbol] = dict(status=f'{symbol} analysis unavailable: {exc}',signals={})
+        found = any(r['signals'] for r in reports.values())
+        if not self.quota or self.quota[:2] != (account,minute) or (
+                found and not self.quota[2] and self.quota[3] < DAILY_LIMIT):
             import os
             folder=Path(os.environ.get('AURUM_DATA_DIR') or Path(__file__).resolve().parent/'private')
             folder.mkdir(exist_ok=True)
-            admitted,count=reserve_signal(folder/'scalp-signals.sqlite',account,minute,bool(signals))
-            self.quota=(minute,admitted,count)
-        _,admitted,count=self.quota
-        if not admitted:
-            signals={}
-        status = ('Confirmed paper setup.' if signals else
-                  'Daily paper-signal cap reached.' if count>=DAILY_LIMIT else
-                  'Waiting for alignment, pullback and a valid entry quote.')
-        return dict(status=status,signals=signals,risky=risky,review=self.review,
-                    daily_count=count,daily_limit=DAILY_LIMIT,session=current_session)
+            admitted,count=reserve_signal(folder/'scalp-signals.sqlite',account,minute,found)
+            self.quota=(account,minute,admitted,count)
+        _,_,admitted,count=self.quota
+        for report in reports.values():
+            if not admitted:
+                report['signals']={}
+            report.setdefault('status','Confirmed paper setup.' if report['signals'] else
+                'Daily paper-signal cap reached.' if count>=DAILY_LIMIT else
+                'Waiting for alignment, pullback and a valid entry quote.')
+            report.update(daily_count=count,daily_limit=DAILY_LIMIT)
+        return dict(markets=reports,daily_count=count,daily_limit=DAILY_LIMIT)

@@ -317,24 +317,28 @@ def process_instant(account):
             stop_instant(str(exc)[:200])
 
 def process_demo(account):
-    gold=broker.for_symbol('XAUUSDm')
-    a=gold.mt5.account_info()
-    if not a or a.trade_mode!=gold.mt5.ACCOUNT_TRADE_MODE_DEMO or (a.login,a.server)!=account:
+    a=broker.mt5.account_info()
+    if not a or a.trade_mode!=broker.mt5.ACCOUNT_TRADE_MODE_DEMO or (a.login,a.server)!=account:
         demo_arm.clear()
         return
     if demo_arm and (demo_arm['account']!=account or not scalp_access().get('enabled') or training_status['status'] in ('queued','running')):
         demo_arm.clear()
-    if not a.trade_allowed or not gold.mt5.terminal_info().trade_allowed:
+    if not a.trade_allowed or not broker.mt5.terminal_info().trade_allowed:
         demo_arm.clear()
         return
-    for result in gold.close_expired_patterns(demo.MAGIC,account,scalp_demo=True):
-        log('scalp_demo_exit',result)
+    for symbol in demo.SYMBOLS:
+        # Avoid selecting a closed or unavailable market when it has no owned trades.
+        positions=broker.mt5.positions_get(symbol=symbol)
+        if positions is None:raise RuntimeError(f'Cannot verify {symbol} exposure.')
+        if any(p.magic==demo.MAGIC for p in positions):
+            for result in broker.for_symbol(symbol).close_expired_patterns(demo.MAGIC,account,scalp_demo=True):
+                log('scalp_demo_exit',result)
     if demo_arm:
-        wait=hub_wait(gold,account)
+        wait=hub_wait(broker,account)
         if wait:
             snapshot['demo_status']=wait
             return
-        snapshot['demo_status']=demo.run(gold,account,live_feed.read(),demo_arm['variant'],
+        snapshot['demo_status']=demo.route(broker,account,live_feed.read(),demo_arm['variant'],
                                          demo_arm['at'],state,write_state,log)
 
 ROOT=Path(__file__).resolve().parent

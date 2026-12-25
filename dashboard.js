@@ -1287,6 +1287,7 @@ async function refresh(){
   explainScalp();
   $('demoState').textContent=(r.demo_variant?'Demo on. ':'Demo off. ')+(r.demo_status||'Uses the selected strategy and existing risk limits.');
   db.onclick=async()=>{
+    if(!r.demo_variant&&!confirm('Arm regular Scalp on MT5 DEMO for Gold and Bitcoin? Orders may be sent automatically.'))return;
     db.disabled=true;
     try{await api('scalp-demo',{variant:r.demo_variant?null:scalpVariant.value,account:access?.account})}
     catch(e){notice(e.message)}
@@ -1294,8 +1295,8 @@ async function refresh(){
   };
   renderScalpSignal();
   if(location.hash==='#scalp')renderScalpResearch();
-  const scalpStatus=r.demo_variant?'MT5 demo entries armed for gold':access?.status||(!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
-    access.enabled?'Enabled · gold paper signals':'Off');
+  const scalpStatus=r.demo_variant?'MT5 demo entries armed for Gold and Bitcoin':access?.status||(!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
+    access.enabled?'Enabled · Gold and Bitcoin paper signals':'Off');
   for(const id of ['scalpOverview','scalpDetail']){
     setText(id,scalpStatus);
     const toggle=$(id+'Toggle');
@@ -1548,7 +1549,7 @@ scalpPanel.append(scalpControls('scalpDetail'));
 let scalpEnabled=false;
 const scalpNames={'fib-balanced':'Balanced Fib · 50–78.6%','fib-deep':'Deep Fib · 61.8–78.6%','compression-retest':'Compression breakout retest'};
 scalpPanel.insertAdjacentHTML('beforeend',`
-  <h2>Gold scalp signals</h2>
+  <h2>Gold and Bitcoin scalp signals</h2>
   <p>The 3- and 5-minute charts set direction. A closed 2-minute candle and a 1-minute break confirm the entry.</p>
   <label>Strategy<select id="scalpVariant">
     <option value="daily">Daily review recommendation</option>
@@ -1556,7 +1557,10 @@ scalpPanel.insertAdjacentHTML('beforeend',`
     <option value="fib-deep">Deep Fib · 61.8–78.6%</option>
     <option value="compression-retest">Compression breakout retest</option>
   </select></label>
-  <div id="scalpSignal" role="status"></div>
+  <div class="quote-grid">
+    <div><strong>Gold · XAUUSDm</strong><p id="scalpSignal" role="status"></p></div>
+    <div><strong>Bitcoin · BTCUSDm</strong><p id="btcScalpSignal" role="status"></p></div>
+  </div>
   <button type="button" id="demoScalp" disabled>Arm MT5 demo entries</button>
   <p id="demoState" role="status"></p>
   <p id="scalpQuota"></p>
@@ -1574,37 +1578,43 @@ let scalpReviewSignature='';
 let scalpResearchLoaded=false;
 let scalpResearchPending=false;
 function renderScalpSignal(){
-  const output=$('scalpSignal');
-  if(!output)return;
-  const report=liveData?.scalp;
-  const review=feedFresh()?report?.review:null;
-  const key=scalpVariant.value==='daily'?review?.preferred:scalpVariant.value;
-  const plan=key && quoteFresh('XAUUSDm')?report?.signals?.[key]:null;
-  let message;
-  if(!scalpEnabled)message='Enable Scalp to see fresh signals.';
-  else if(!feedFresh())message='Waiting for the MT5 feed.';
-  else if(scalpVariant.value==='daily'&&!key)message='WAIT · Daily review has no strategy meeting the 57% and after-cost criteria.';
-  else if(plan)message=(plan.direction===1?'BUY':'SELL')+' · '+priceText('XAUUSDm',plan.entry)
-    +' · Stop '+priceText('XAUUSDm',plan.stop)+' · Target '+priceText('XAUUSDm',plan.target)
-    +' · Entry zone '+plan.zone.map(v=>priceText('XAUUSDm',v)).join('–')+' · Paper signal';
-  else message='WAIT · '+(report?.status==='Confirmed paper setup.'?'Selected strategy is waiting for a qualifying setup.':report?.status||'Waiting for scalp analysis.');
-  if(output.textContent!==message)output.textContent=message;
-  const fresh=Boolean(scalpEnabled&&quoteFresh('XAUUSDm'));
-  const quota=fresh&&report?.daily_count!=null
-    ? report.daily_count+' / '+report.daily_limit+' paper setups today (UTC) · '+report.session : '';
-  const risk=fresh?Object.entries(report?.risky||{}).map(([id,idea])=>scalpNames[id]+' · '+(idea.direction===1?'BUY':'SELL')+' · '+idea.reasons.join(' ')):[];
+  if(!$('scalpSignal'))return;
+  const data=feedFresh()?liveData?.scalp:null;
+  const reviews=[],risks=[];
+  for(const [symbol,id] of [['XAUUSDm','scalpSignal'],['BTCUSDm','btcScalpSignal']]){
+    const report=data?.markets?.[symbol];
+    const review=report?.review;
+    if(review)reviews.push([symbol,review]);
+    const key=scalpVariant.value==='daily'?review?.preferred:scalpVariant.value;
+    const plan=report?.signals?.[key];
+    let message;
+    if(!scalpEnabled)message='Enable Scalp to see fresh signals.';
+    else if(!data)message='Waiting for the MT5 feed.';
+    else if(!quoteFresh(symbol))message='Waiting for a fresh '+symbol+' quote.';
+    else if(!report?.session)message=report?.status||data.status||'Waiting for analysis.';
+    else if(!key)message='Daily review · No strategy qualified for this market.';
+    else if(plan?.symbol===symbol)message=(plan.direction===1?'BUY':'SELL')+' · '+priceText(symbol,plan.entry)
+      +' · Stop '+priceText(symbol,plan.stop)+' · Target '+priceText(symbol,plan.target)
+      +' · Entry zone '+plan.zone.map(v=>priceText(symbol,v)).join('–')+' · Paper signal';
+    else message='WAIT · '+(report.status==='Confirmed paper setup.'?'Selected strategy is waiting for a qualifying setup.':report.status);
+    if($(id).textContent!==message)setText(id,message);
+    if(scalpEnabled&&quoteFresh(symbol))for(const [variant,idea] of Object.entries(report?.risky||{}))
+      risks.push(symbol+' · '+scalpNames[variant]+' · '+(idea.direction===1?'BUY':'SELL')+' · '+idea.reasons.join(' '));
+  }
+  const quota=scalpEnabled&&data?.daily_count!=null
+    ? data.daily_count+' / '+data.daily_limit+' signal minutes today (UTC) · Shared across both markets' : '';
   if($('scalpQuota').textContent!==quota)setText('scalpQuota',quota);
-  const riskMessage=risk.length?'Risky · '+risk.join(' / '):'';
+  const riskMessage=risks.length?'Risky · '+risks.join(' / '):'';
   if($('scalpRisk').textContent!==riskMessage)setText('scalpRisk',riskMessage);
-  const signature=JSON.stringify(review);
+  const signature=JSON.stringify(reviews);
   if(signature===scalpReviewSignature)return;
   scalpReviewSignature=signature;
   const host=$('scalpReview');
   host.replaceChildren();
-  if(review){
+  for(const [symbol,review] of reviews){
     const rows=Object.entries(review.variants).map(([id,r])=>[scalpNames[id],r.trades,
       r.win_rate==null?'—':(r.win_rate*100).toFixed(1)+'%',r.net_r.toFixed(2),r.meets_target?'Qualifies':'Observe']);
-    tradeTable(host,'Daily review · '+stamp(review.as_of)+' · '+Math.min(20,Math.max(0,review.history_days||0)).toFixed(1)+' of 20 days covered',['Strategy','Trades','Win rate','Net R','Status'],rows);
+    tradeTable(host,symbol+' · Daily review · '+stamp(review.as_of)+' · '+Math.min(20,Math.max(0,review.history_days||0)).toFixed(1)+' of 20 days covered',['Strategy','Trades','Win rate','Net R','Status'],rows);
     const sessions=document.createElement('details');
     const title=document.createElement('summary');
     title.textContent='Session performance and setup frequency';
@@ -1941,7 +1951,7 @@ function drawHub(h,research){
   setText('hubGate',!h.updated?'Waiting for current broker inventory':busy?'Entry hold · '+(h.pending||'Instant')+' awaiting broker reconciliation':exposed?'Gold / Bitcoin · '+h.positions.length+' positions · '+h.orders.length+' pending · new demo entries held':'Gold and Bitcoin clear · one demo group at a time');
   setText('hubLimits','Main & Scalp · '+h.risk+'% risk per entry. Account · '+h.daily+'% daily limit. Instant · '+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—')+' daily attempts.');
   const reasons=[h.main_reason||'Waiting for strategy data.',h.scalp?h.scalp_reason||'Waiting for the next M1 signal.':h.access?.enabled?'Ready for the selected M1 strategy.':'Enable Scalp in Controls first.',d.conflict||d.message||'Waiting for broker data.'];
-  const labels=[(h.symbols||[]).join(' · ')||'Active strategy','XAUUSDm · '+(h.scalp||scalpVariant.value),'XAUUSDm · BTCUSDm · '+d.count+' per group'];
+  const labels=[(h.symbols||[]).join(' · ')||'Active strategy','XAUUSDm · BTCUSDm · '+(h.scalp||scalpVariant.value),'XAUUSDm · BTCUSDm · '+d.count+' per group'];
   for(let i=0;i<3;i++){
     const paper=i===0&&h.main&&!h.broker;
     const hold=on[i]&&!paper&&(busy||exposed||!h.updated);
@@ -1976,7 +1986,7 @@ async function pollHub(){
 async function hubControl(i){
   if(hubBusy||(!hubState&&i!==-1))return;
   const h=hubState,arm=i>=0&&![h.main||h.broker,!!h.scalp,h.instant.armed][i];
-  if(arm&&!confirm('Arm Aurum '+hubNames[i]+' on MT5 DEMO '+h.account+'? '+(i===2?h.instant.count+' positions per group. '+h.instant.sizing+' sizing: '+(h.instant.max_lot??'automatic')+' each, group cap '+h.instant.group_lots+' lots. ':i===1?'Strategy: '+scalpVariant.value+'. ':'')+'Orders may be sent automatically.'))return;
+  if(arm&&!confirm('Arm Aurum '+hubNames[i]+' on MT5 DEMO '+h.account+'? '+(i===2?h.instant.count+' positions per group. '+h.instant.sizing+' sizing: '+(h.instant.max_lot??'automatic')+' each, group cap '+h.instant.group_lots+' lots. ':i===1?'Gold and Bitcoin · Strategy: '+scalpVariant.value+'. ':'')+'Orders may be sent automatically.'))return;
   hubBusy=true;hubVersion++;
   try{
     if(i===-1)await api('settings',{armed:false});
@@ -1995,7 +2005,7 @@ const appViews=[
   {key:'trading',title:'Overview',description:'Account, markets and bot controls',
     elements:[$('trading'),$('tradeControlCard'),$('companion'),$('portfolio'),$('paperMonitor'),$('decisions')]},
   {key:'engines',title:'Engine Hub',description:'Demo execution and account activity',elements:[hub]},
-  {key:'scalp',title:'Scalp',description:'Gold signals and demo execution',elements:[scalpPanel]},
+  {key:'scalp',title:'Scalp',description:'Gold and Bitcoin signals and demo execution',elements:[scalpPanel]},
   {key:'instant',title:'Instant Scalp',description:'Gold and Bitcoin analysis with MT5 demo execution',elements:[instantPanel]},
   {key:'accountTrades',title:'Trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
   {key:'analyzer',title:'Signals',description:'Market direction, setups and entry conditions',elements:[$('analyzer')]},
