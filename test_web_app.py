@@ -142,6 +142,12 @@ class WebAppTests(unittest.TestCase):
         with patch.multiple(server,state=state,snapshot=dict(connection='connected',account=account,bars=10),
                             broker=Mock(),instant_observer=observer,instant_demo_arm={},instant_demo_status={},
                             demo_arm={},training_status={'status':'completed'},restart_required=False), patch.object(server,'write_state'), patch.object(server,'log'):
+            state['instant_demo_ledger']={'Demo:42':dict(groups=[dict(status='awaiting_confirmation',receipts=[],time=1,count=1,sent=1)])}
+            with self.assertRaises(HTTPError) as error:post('instant-demo',body)
+            self.assertIn('still unresolved',error.exception.read().decode())
+            self.assertFalse(server.instant_demo_arm)
+            self.assertTrue(server.instant_status()['receipt_blocked'])
+            state.pop('instant_demo_ledger')
             self.assertTrue(post('instant-demo',body)['armed'])
             self.assertEqual(server.instant_demo_arm['max_lot'],.02)
             self.assertEqual(server.instant_status()['max_lot'],.02)
