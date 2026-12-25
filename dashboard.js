@@ -1250,8 +1250,10 @@ $('strategyForm').onsubmit = event => {
 };
 async function refresh(){
  const requestedToken=token;
+ let statusReceived=false;
  try{
   const data=await api('status');
+  statusReceived=true;
   if(token!==requestedToken)return;
   $('login').hidden=true;$('workspace').hidden=false;
   signOut.hidden=false;
@@ -1347,7 +1349,7 @@ async function refresh(){
    if(token!==requestedToken)return;
    if(err.status===401)clearSession();
    else{
-     setText('mode','Unknown');setText('account','Awaiting connection');setText('bar','Status unavailable');setText('connection','Unreachable');setText('equity','—');setText('balance','Unavailable');setText('demoSummary','Status unavailable');
+     setText('mode','Unknown');setText('account','Awaiting connection');setText('bar','Status unavailable');setText('connection',statusReceived?'Dashboard error':'Unreachable');setText('equity','—');setText('balance','Unavailable');setText('demoSummary','Status unavailable');
      $('connection').dataset.connected='false';
      $('arm').disabled=true;$('live').disabled=true;
    }
@@ -1937,8 +1939,9 @@ async function hubControl(i){
   }catch(err){setText('hubNotice',err.message)}
   finally{hubBusy=false;await pollHub();await refresh()}
 }
-for(let i=0;i<3;i++)$('hb'+i).onclick=()=>hubControl(i);
-$('hubStop').onclick=()=>hubControl(-1);
+// The hub is detached until appViews mounts its section.
+for(let i=0;i<3;i++)hub.querySelector('#hb'+i).onclick=()=>hubControl(i);
+hub.querySelector('#hubStop').onclick=()=>hubControl(-1);
 setInterval(()=>{if(!document.hidden)pollHub()},3000);
 const appViews=[
   {key:'trading',title:'Overview',description:'Account, markets and bot controls',
