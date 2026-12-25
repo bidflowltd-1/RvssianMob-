@@ -323,6 +323,26 @@ class Tests(unittest.TestCase):
         self.assertTrue(g['outstanding'])
         self.assertNotIn('legacy_reconciliation',g)
 
+    def test_requested_size_and_group_budget(self):
+        from instant_demo import size_result
+        inputs=dict(minimum=.01,step=.01,maximum=1,risk=100,remaining=500,loss_per_lot=100)
+        self.assertEqual(size_result(inputs,10,.1)['volume'],.01)
+        self.assertEqual(size_result(inputs,5,.1)['volume'],.02)
+        self.assertEqual(size_result(inputs,5,.05,.25,'fixed')['volume'],.05)
+        self.assertEqual(size_result(inputs,5,.055,.5,'fixed')['volume'],.05)
+        self.assertEqual(size_result(dict(inputs,risk=6),5,.05,.25,'fixed')['volume'],.01)
+        self.assertEqual(size_result(dict(inputs,remaining=2),5,.05,.25,'fixed')['volume'],0)
+        self.assertIsNone(size_result(None,5,.05,.25,'fixed')['volume'])
+        for cap in (0,1.1,True,float('nan')):
+            with self.assertRaises(ValueError):size_result(inputs,3,.05,cap,'fixed')
+        with self.assertRaises(ValueError):size_result(inputs,3,None,.25,'fixed')
+
+    def test_fixed_execution_uses_preview_size(self):
+        run(self.a,ACCOUNT,self.c,NOW-1,5,self.state,self.save,self.log,max_lot=.05,group_lots=.25,sizing='fixed')
+        g=self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0]
+        self.assertEqual(g['sized']['total'],.25)
+        self.assertEqual([r['volume'] for r in self.m.sent],[.05]*5)
+
     def test_explicit_lot_cap_never_exceeds_auto_risk(self):
         result=run(self.a,ACCOUNT,self.c,NOW-1,3,self.state,self.save,self.log,max_lot=.02)
         self.assertIn('3 individual',result)
