@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace as R
 from unittest.mock import Mock,patch
-from instant_demo import run,manage,MAGIC,TAG,identity,budget
+from instant_demo import run,manage,MAGIC,TAG,identity,budget,EntryWait
 
 NOW=2000000000.
 ACCOUNT=(123,'Exness-Demo')
@@ -133,6 +133,46 @@ class Tests(unittest.TestCase):
         adapter=Adapter();adapter.mt5=self.m;adapter.symbol="BTCUSDm"
         candidate=dict(self.c,symbol="BTCUSDm",price=30000.01)
         return adapter,candidate
+    def test_market_move_is_a_wait_without_submission(self):
+        self.m.tick.bid=2000.2
+        self.m.tick.ask=2000.21
+        with self.assertRaises(EntryWait):self.run_group()
+        self.assertFalse(self.m.sent)
+        self.assertFalse(self.state["instant_demo_ledger"][identity(ACCOUNT)]["groups"])
+    def test_preflight_price_off_is_wait_not_an_order_attempt(self):
+        self.m.TRADE_RETCODE_PRICE_OFF=10021
+        self.m.order_check=lambda req:R(retcode=10021)
+        with self.assertRaises(EntryWait):self.run_group()
+        self.assertFalse(self.m.sent)
+    def test_wait_after_reservation_is_reconciled_without_submission(self):
+        def move_after_reservation():
+            self.m.tick.bid=2000.5
+            self.m.tick.ask=2000.51
+        self.save.side_effect=move_after_reservation
+        with self.assertRaises(EntryWait):self.run_group()
+        self.assertFalse(self.m.sent)
+        g=self.state["instant_demo_ledger"][identity(ACCOUNT)]["groups"][0]
+        self.assertEqual(g["status"],"complete")
+        self.assertFalse(g["outstanding"])
+        self.assertEqual((g["sent"],g["count"]),(0,3))
+        self.assertEqual(budget(self.state["instant_demo_ledger"][identity(ACCOUNT)],NOW)[0],3)
+    def test_partial_protected_group_on_market_move_does_not_retry(self):
+        original=self.m.order_send
+        def move_after_first(request):
+            result=original(request)
+            self.m.tick.bid=2000.5
+            self.m.tick.ask=2000.51
+            return result
+        self.m.order_send=move_after_first
+        self.assertIn("1/3 protected",self.run_group())
+        self.assertEqual(len(self.m.sent),1)
+        g=self.state["instant_demo_ledger"][identity(ACCOUNT)]["groups"][0]
+        self.assertEqual(g["status"],"complete")
+        self.assertTrue(g["outstanding"])
+        self.assertEqual((g["sent"],len(g["tickets"]),g["count"]),(1,1,3))
+        self.assertTrue(g["entry_wait"])
+        self.assertIn("existing",self.run_group())
+        self.assertEqual(len(self.m.sent),1)
     def test_btc_protected_group(self):
         a,c=self.btc()
         self.assertIn("BTCUSDm",run(a,ACCOUNT,c,NOW-1,3,self.state,self.save,self.log))

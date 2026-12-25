@@ -32,9 +32,26 @@ import demo_execution as demo
 import instant_demo
 from instant_scalp import choose_candidate
 instant_demo_arm={}
-instant_demo_status={'armed':False,'message':'Demo entries off.','open':0}
+instant_demo_status={'armed':False,'message':'Demo entries off.','open':0,'stop_reason':None,'stopped_at':None,'last_entry_wait':None,'last_entry_wait_at':None}
 demo_arm={}
 VERSION='0.32.10-demo-test'
+
+def instant_conflict():
+    # Paper-only Main never sends orders. Keep broker entry engines mutually exclusive.
+    if state.get('live'):
+        return 'Aurum Main broker orders are enabled. Disable Main broker orders first.'
+    if demo_arm:
+        return 'Regular Aurum Scalp MT5 demo is armed. Disarm regular Scalp demo first.'
+    return None
+
+def stop_instant(reason, blocked=True):
+    was_armed=bool(instant_demo_arm)
+    instant_demo_arm.clear()
+    previous=instant_demo_status.get('message')
+    instant_demo_status.update(message=reason,stop_reason=reason if blocked else None,
+                               stopped_at=time.time() if blocked else None)
+    if was_armed or (blocked and previous!=reason):
+        log('instant_demo_blocked' if blocked else 'instant_demo_disarmed',reason)
 
 def instant_timing(book, groups, now, count):
     """Only known timer constraints. A zero does not imply an impending order."""
@@ -56,7 +73,7 @@ def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
     report=dict(instant_demo_status,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
-                budget=None,recent=[],open=None,performance=None,timing=None)
+                budget=None,recent=[],open=None,performance=None,timing=None,conflict=instant_conflict())
     if all(account):
         trades=account_trades
         if ((trades.get('account'),trades.get('server'))==account and not trades.get('error')
@@ -74,7 +91,7 @@ def instant_status():
         report['timing']=instant_timing(book,groups,now,report['count'])
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=instant_demo.MAX_DAY)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):
@@ -84,8 +101,8 @@ def instant_modes(research):
 def process_instant(account):
     # Called exclusively by the MT5 worker under lock. Disarm on account changes.
     if instant_demo_arm and instant_demo_arm['account']!=account:
-        instant_demo_arm.clear()
-        instant_demo_status.update(message='Account changed; Instant demo disarmed.',open=0)
+        stop_instant('Account changed; Instant demo disarmed.')
+        instant_demo_status['open']=0
     if not instant_demo_arm and instant_demo.identity(account) not in state.get('instant_demo_ledger',{}):
         return
     try:
@@ -93,11 +110,13 @@ def process_instant(account):
         active={instant_demo.group_symbol(g) for g in groups if g.get('outstanding')}
         instant_demo_status['open']=sum(instant_demo.manage(broker.for_symbol(symbol),account,state,write_state,log) for symbol in sorted(active))
         if not instant_demo_arm:
-            instant_demo_status['message']='Demo entries off; managing owned demo positions.'
+            # Preserve the exact stop reason; management must not overwrite it.
             return
-        if (training_status['status'] in ('queued','running') or restart_required or update_lock.locked()
-                or state.get('armed') or state.get('live') or demo_arm):
-            raise RuntimeError('Other execution, training or restart active; Instant demo disarmed.')
+        conflict=instant_conflict()
+        if conflict:raise RuntimeError(conflict)
+        if training_status['status'] in ('queued','running') or restart_required or update_lock.locked():
+            raise RuntimeError('Training or restart active; Instant demo disarmed.')
+        instant_demo.guard(broker,account)
         research=instant_observer.read() if instant_observer else {}
         if research.get('enabled') or research.get('batch'):
             raise RuntimeError('Paper batch active; Instant demo disarmed.')
@@ -111,12 +130,13 @@ def process_instant(account):
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
         if groups and groups[-1].get('outstanding'):
             instant_demo_status['open']=groups[-1].get('sent',0)
+    except instant_demo.EntryWait as exc:
+        message='Waiting for a new signal: '+str(exc)[:180]
+        if instant_demo_status.get('last_entry_wait')!=message:
+            log('instant_demo_entry_wait',message)
+        instant_demo_status.update(message=message,last_entry_wait=message,last_entry_wait_at=time.time())
     except Exception as exc:
-        previous=instant_demo_status.get('message')
-        instant_demo_arm.clear()
-        instant_demo_status['message']=str(exc)[:200]
-        if previous!=instant_demo_status['message']:
-            log('instant_demo_blocked',instant_demo_status['message'])
+        stop_instant(str(exc)[:200])
 
 def process_demo(account):
     gold=broker.for_symbol('XAUUSDm')
@@ -529,8 +549,8 @@ def worker(symbol):
                 live_feed.clear_fallback()
             with lock:
                 demo_arm.clear()
-                instant_demo_arm.clear()
-                instant_demo_status['message']='MT5 connection interrupted; demo entries disarmed.'
+                if instant_demo_arm or instant_demo_status.get('open'):
+                    stop_instant('MT5 connection interrupted; demo entries disarmed. '+str(exc)[:140])
                 if state['armed'] or state['live']:
                     state['armed']=False
                     state['live']=False
@@ -706,8 +726,7 @@ class Handler(BaseHTTPRequestHandler):
                 with lock:
                     if type(body.get('armed')) is not bool:raise ValueError('Expected an explicit demo arm or disarm.')
                     if not body['armed']:
-                        instant_demo_arm.clear()
-                        instant_demo_status['message']='Demo entries off; existing owned demo positions remain protected.'
+                        stop_instant('Demo entries off; existing owned demo positions remain protected.',blocked=False)
                     else:
                         count=body.get('count')
                         a=snapshot.get('account') or {}
@@ -719,14 +738,14 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError('Connect the matching MT5 demo account first.')
                         if training_status['status'] in ('queued','running') or restart_required or update_lock.locked():
                             raise ValueError('Wait for training or restart.')
-                        if state.get('armed') or state.get('live') or demo_arm:
-                            raise ValueError('Disarm other broker execution controls first.')
+                        conflict=instant_conflict()
+                        if conflict:raise ValueError(conflict)
                         research=instant_observer.read()
                         if research.get('enabled') or research.get('batch'):raise ValueError('Pause paper groups and wait for exit.')
                         # Actual native account validation occurs in the serial worker, not this HTTP thread.
                         # The UI can request arming only for the currently connected account; no order is sent here.
                         instant_demo_arm.update(account=account,count=count,at=time.time())
-                        instant_demo_status['message']='Demo requested; checking matching hedging account and new signals.'
+                        instant_demo_status.update(message='Demo requested; checking matching hedging account and new signals.',stop_reason=None,stopped_at=None,last_entry_wait=None,last_entry_wait_at=None)
                     self.reply(200,instant_status())
                 return
             if self.path in ('/api/member-control','/api/member-permit'):
@@ -816,7 +835,8 @@ class Handler(BaseHTTPRequestHandler):
                 if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance'}:raise ValueError('Unknown setting.')
                 with lock:
                     changes={}
-                    if (body.get('armed') or body.get('live')) and instant_demo_arm:raise ValueError('Disarm Instant MT5 demo first.')
+                    if instant_demo_arm and (body.get('live') is True or (body.get('armed') is True and body.get('live',state['live']) is True)):
+                        raise ValueError('Disarm Instant MT5 demo first before enabling Main broker orders.')
                     if 'appearance' in body:
                         if body['appearance'] not in ('ambient','classic'):raise ValueError('Choose Ambient or Classic.')
                         changes['appearance']=body['appearance']
@@ -849,7 +869,8 @@ class Handler(BaseHTTPRequestHandler):
                         member_lease.clear()
                     if changes.get('armed') is False or changes.get('live') is False:
                         demo_arm.clear()
-                        instant_demo_arm.clear()
+                    if changes.get('armed') is False and instant_demo_arm:
+                        stop_instant('All broker entry controls were explicitly disarmed.',blocked=False)
                     state.update(changes)
                     write_state();log('settings',{k:v for k,v in changes.items() if k!='member_permit'})
                     self.reply(200,{'settings':state})
@@ -857,7 +878,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/strategies':
                 with lock:
                     demo_arm.clear()
-                    instant_demo_arm.clear()
+                    if instant_demo_arm:stop_instant('Strategy changed; Instant demo disarmed.')
                     state['armed']=False
                     state['live']=False
                     write_state()
@@ -868,7 +889,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/strategies/rollback':
                 with lock:
                     demo_arm.clear()
-                    instant_demo_arm.clear()
+                    if instant_demo_arm:stop_instant('Strategy changed; Instant demo disarmed.')
                     state['armed']=False
                     state['live']=False
                     write_state()
@@ -879,7 +900,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/strategies/activate':
                 with lock:
                     demo_arm.clear()
-                    instant_demo_arm.clear()
+                    if instant_demo_arm:stop_instant('Strategy changed; Instant demo disarmed.')
                     state['armed']=False
                     state['live']=False
                     write_state()
