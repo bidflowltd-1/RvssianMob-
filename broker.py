@@ -96,7 +96,8 @@ class MT5Broker:
             raise RuntimeError('A fresh valid broker quote is required.')
         if self.occupied():raise RuntimeError(f'{self.symbol} already has an open position or pending order.')
         if scalp_demo:
-            if not plan or self.symbol!='XAUUSDm':raise RuntimeError('Gold setup required.')
+            if not plan or self.symbol not in SUPPORTED_SYMBOLS or plan.get('symbol','XAUUSDm')!=self.symbol:
+                raise RuntimeError('Scalp requires a matching market setup.')
             self.check_demo(expected_account)
             validate_scalp_tick(tick,plan,direction)
         elif tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds the active strategy limit.')
