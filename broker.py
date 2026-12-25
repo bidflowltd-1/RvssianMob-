@@ -8,6 +8,21 @@ import time
 
 SUPPORTED_SYMBOLS = {'XAUUSDm': 'XAU', 'BTCUSDm': 'BTC'}
 
+# SYMBOL_FILLING_MODE is a bit mask (MQL5 flags 1 and 2), not the
+# ORDER_FILLING_* enumeration. Python MT5 wheels need not export the symbol flags.
+def select_filling(m, info, allow_return=False):
+    mask=getattr(info,'filling_mode',None)
+    if type(mask) is not int or mask<0:
+        raise RuntimeError('Broker filling policy is unavailable.')
+    if mask & 1:return m.ORDER_FILLING_FOK
+    if mask & 2:return m.ORDER_FILLING_IOC
+    # RETURN may leave a partially filled order active; Instant deliberately forbids it.
+    execution=getattr(info,'trade_exemode',None)
+    market=getattr(m,'SYMBOL_TRADE_EXECUTION_MARKET',2)
+    if allow_return and execution in (0,1,2,3) and execution!=market:
+        return m.ORDER_FILLING_RETURN
+    raise RuntimeError('No supported broker order fill policy.')
+
 class MT5Broker:
     def __init__(self,symbol='XAUUSDm'):
         if symbol not in SUPPORTED_SYMBOLS:
@@ -115,10 +130,7 @@ class MT5Broker:
         request=dict(action=m.TRADE_ACTION_DEAL,symbol=self.symbol,volume=volume,type=side,
                      price=entry,sl=stop,tp=target,deviation=10,magic=magic,
                      comment='Aurum scalp demo' if scalp_demo else 'Aurum pattern' if plan else 'Aurum structure')
-        if symbol.filling_mode & m.SYMBOL_FILLING_FOK:request['type_filling']=m.ORDER_FILLING_FOK
-        elif symbol.filling_mode & m.SYMBOL_FILLING_IOC:request['type_filling']=m.ORDER_FILLING_IOC
-        elif symbol.trade_exemode!=m.SYMBOL_TRADE_EXECUTION_MARKET:request['type_filling']=m.ORDER_FILLING_RETURN
-        else:raise RuntimeError('No supported broker order fill policy.')
+        request['type_filling']=select_filling(m,symbol,allow_return=True)
         if dry_run:
             if before_submit:before_submit(request)
             return dict(mode='paper',request=request,risk_budget=cash)
@@ -191,10 +203,7 @@ class MT5Broker:
                          volume=float(position.volume),type=side,price=float(tick.bid if side==m.ORDER_TYPE_SELL else tick.ask),
                          deviation=10,magic=magic,comment=tag+' timeout')
             info=m.symbol_info(self.symbol)
-            if info.filling_mode & m.SYMBOL_FILLING_FOK:request['type_filling']=m.ORDER_FILLING_FOK
-            elif info.filling_mode & m.SYMBOL_FILLING_IOC:request['type_filling']=m.ORDER_FILLING_IOC
-            elif info.trade_exemode!=m.SYMBOL_TRADE_EXECUTION_MARKET:request['type_filling']=m.ORDER_FILLING_RETURN
-            else:raise RuntimeError('No supported fill policy for timed exit.')
+            request['type_filling']=select_filling(m,info,allow_return=True)
             check=m.order_check(request)
             if check is None or check.retcode not in (0,m.TRADE_RETCODE_DONE):
                 raise RuntimeError(f'Timed exit check failed: {check}')

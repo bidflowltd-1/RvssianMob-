@@ -12,8 +12,6 @@ class Fake:
     ORDER_TYPE_SELL=1
     TRADE_ACTION_DEAL=1
     TRADE_ACTION_SLTP=6
-    SYMBOL_FILLING_FOK=1
-    SYMBOL_FILLING_IOC=2
     ORDER_FILLING_FOK=0
     ORDER_FILLING_IOC=1
     TRADE_RETCODE_DONE=10009
@@ -61,6 +59,20 @@ class Tests(unittest.TestCase):
         self.c=dict(symbol="XAUUSDm",account=identity(ACCOUNT),stamp=NOW,direction=1,price=2000.01,distance=1.)
     def run_group(self,n=3):
         return run(self.a,ACCOUNT,self.c,NOW-1,n,self.state,self.save,self.log)
+    def test_broker_python_package_missing_symbol_flags(self):
+        self.assertFalse(hasattr(self.m,'SYMBOL_FILLING_FOK'))
+        self.assertFalse(hasattr(self.m,'SYMBOL_FILLING_IOC'))
+        self.m.info.filling_mode=2
+        self.assertIn("3 individual",self.run_group())
+        self.assertTrue(all(r['type_filling']==self.m.ORDER_FILLING_IOC for r in self.m.sent))
+    def test_fok_is_preferred_when_both_allowed(self):
+        self.m.info.filling_mode=3
+        self.run_group(1)
+        self.assertEqual(self.m.sent[0]['type_filling'],self.m.ORDER_FILLING_FOK)
+    def test_unsupported_filling_never_sends(self):
+        self.m.info.filling_mode=4
+        with self.assertRaisesRegex(RuntimeError,'fill policy'):self.run_group()
+        self.assertFalse(self.m.sent)
     def test_individual_protected_orders(self):
         self.assertIn("3 individual",self.run_group())
         self.assertEqual(len(self.m.positions),3)

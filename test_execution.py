@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace as Row
 from unittest.mock import patch
-from broker import MT5Broker
+from broker import MT5Broker, select_filling
 from execution import choose_pattern,run_pattern
 from strategies import DEFAULT_RULES,StrategyBook
 
@@ -16,10 +16,9 @@ class FakeMT5:
     DEAL_TYPE_BUY=ORDER_TYPE_BUY=0
     DEAL_TYPE_SELL=ORDER_TYPE_SELL=1
     TRADE_ACTION_DEAL=1
-    SYMBOL_FILLING_FOK=ORDER_FILLING_FOK=1
-    SYMBOL_FILLING_IOC=ORDER_FILLING_IOC=2
-    SYMBOL_TRADE_EXECUTION_MARKET=2
-    ORDER_FILLING_RETURN=3
+    ORDER_FILLING_FOK=0
+    ORDER_FILLING_IOC=1
+    ORDER_FILLING_RETURN=2
     TRADE_RETCODE_DONE=10009
     TRADE_RETCODE_DONE_PARTIAL=10010
     TRADE_RETCODE_PLACED=10008
@@ -77,6 +76,16 @@ class ExecutionTests(unittest.TestCase):
         self.run=lambda:run_pattern(self.adapter,self.report,(123,'Exness-test'),self.rules,
             self.settings,lambda:self.events.append('saved'),lambda kind,detail:self.events.append(kind))
 
+    def test_filling_flags_without_mql_symbol_enum(self):
+        m=self.adapter.mt5
+        from types import SimpleNamespace
+        for mask,expected in ((1,0),(2,1),(3,0)):
+            self.assertEqual(select_filling(m,SimpleNamespace(filling_mode=mask,trade_exemode=2)),expected)
+        with self.assertRaises(RuntimeError):
+            select_filling(m,SimpleNamespace(filling_mode=0,trade_exemode=2),allow_return=True)
+        self.assertEqual(select_filling(m,SimpleNamespace(filling_mode=0,trade_exemode=3),allow_return=True),2)
+        with self.assertRaises(RuntimeError):
+            select_filling(m,SimpleNamespace(filling_mode=0,trade_exemode=3),allow_return=False)
     def test_real_and_demo_accounts_use_same_submission_path(self):
         for account_type in (0,2):
             self.settings.pop('pattern_attempts',None)
