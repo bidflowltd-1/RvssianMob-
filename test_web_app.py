@@ -77,6 +77,49 @@ class WebAppTests(unittest.TestCase):
             observer.control.assert_not_called()
             post({'enabled':False,'count':3})
             observer.control.assert_called_once_with(False,3)
+    def test_instant_arm_allows_main_paper_not_broker_controls(self):
+        account=dict(server='Demo',account=42,connected=True,trade_allowed=True)
+        state=dict(server.DEFAULT,armed=True,live=False)
+        observer=Mock()
+        observer.read.return_value={'enabled':False}
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
+        body=dict(armed=True,count=3,confirm='DEMO',account='Demo:42')
+        def post(route,body):
+            req=Request(self.url+'/api/'+route,json.dumps(body).encode(),headers)
+            with urlopen(req) as response:return json.load(response)
+        with patch.multiple(server,state=state,snapshot=dict(connection='connected',account=account,bars=10),
+                            broker=Mock(),instant_observer=observer,instant_demo_arm={},instant_demo_status={},
+                            demo_arm={},training_status={'status':'completed'},restart_required=False), patch.object(server,'write_state'), patch.object(server,'log'):
+            self.assertTrue(post('instant-demo',body)['armed'])
+            self.assertTrue(post('settings',{'armed':True})['settings']['armed'])
+            with self.assertRaises(HTTPError):post('settings',{'live':True})
+            post('instant-demo',{'armed':False})
+            state['live']=True
+            with self.assertRaises(HTTPError) as err:post('instant-demo',body)
+            self.assertIn('Aurum Main broker orders',err.exception.read().decode())
+            state['live']=False
+            server.demo_arm['variant']='test'
+            with self.assertRaises(HTTPError) as err:post('instant-demo',body)
+            self.assertIn('Regular Aurum Scalp MT5 demo',err.exception.read().decode())
+    def test_instant_wait_keeps_armed_and_hard_stop_persists(self):
+        pair=(42,'Demo')
+        arm=dict(account=pair,count=3,at=1)
+        state=dict(server.DEFAULT,armed=True,live=False,instant_demo_ledger={'Demo:42':{'groups':[]}})
+        observer=Mock()
+        observer.read.return_value={}
+        with patch.multiple(server,state=state,instant_demo_arm=arm,instant_demo_status={},
+                            demo_arm={},broker=Mock(),instant_observer=observer,
+                            training_status={'status':'completed'},restart_required=False), patch.object(server,'log'), \
+             patch.object(server.instant_demo,'guard'), patch.object(server,'choose_candidate',return_value={'symbol':'BTCUSDm'}), \
+             patch.object(server.instant_demo,'run',side_effect=[server.instant_demo.EntryWait('Price moved'),RuntimeError('Broker outcome uncertain')]):
+            server.process_instant(pair)
+            self.assertTrue(arm)
+            self.assertIn('Price moved',server.instant_demo_status['last_entry_wait'])
+            server.process_instant(pair)
+            self.assertFalse(arm)
+            self.assertIn('Broker outcome uncertain',server.instant_demo_status['stop_reason'])
+            server.process_instant(pair)
+            self.assertEqual(server.instant_demo_status['message'],'Broker outcome uncertain')
     def test_instant_timing_reports_only_known_constraints(self):
         now=2000000000
         groups=[dict(time=now-50,count=10,status='complete')]
