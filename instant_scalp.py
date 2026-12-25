@@ -291,6 +291,7 @@ class Engine:
             return
         self.flow=f["pressure"]
         direction,self.factors=entry_factors(f)
+        self.size_sample=dict(account=self.account,stamp=stamp,direction=direction,distance=f['distance'])
         sample=(int(stamp),sum(self.factors.values()))
         if self.factor_trace and self.factor_trace[-1][0]==sample[0]:
             self.factor_trace[-1]=sample
@@ -363,6 +364,7 @@ class Engine:
         return dict(symbol=self.symbol,enabled=enabled,count=count,decision=self.decision,status=self.status,
                     pressure=self.flow,probability=self.probability,evidence=self.evidence,
                     factors=dict(self.factors),readiness=self.readiness(),budget=self.budget(self.last_now),
+                    size_sample=getattr(self,'size_sample',None) if self.factors else None,
                     candidate=dict(self.candidate) if self.candidate else None,
                     observations=observations,model="Validated" if self.model else "Rule-based research",
                     batch=dict(self.batch) if self.batch else None,
