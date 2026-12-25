@@ -241,6 +241,117 @@ def reconcile_legacy_closed(adapter,account,group,events,positions,orders,save,l
     log("instant_demo_legacy_closed_reconciled",dict(symbol=adapter.symbol,sent=group["sent"]))
     return True
 
+def reconcile_legacy_history(adapter,account,state,save,log,now=None):
+    """Recover only flat *legacy* groups from the current account's broker evidence.
+    No trade requests, no deletion, no automatic arming; original reservations remain.
+    """
+    now=time.time() if now is None else now
+    book=state.get("instant_demo_ledger",{}).get(identity(account))
+    if not book:return 0
+    groups=book["groups"]
+    pending=[(i,g) for i,g in enumerate(groups) if g["status"]!="complete" and "receipts" not in g]
+    if not pending:return 0
+    if any(g["status"]!="complete" and "receipts" in g for g in groups):
+        raise RuntimeError("Modern receipt reconciliation is still pending; legacy recovery deferred.")
+    guard(adapter,account)
+    positions,orders=portfolio(adapter)
+    if positions or orders:
+        raise RuntimeError("Gold or Bitcoin still has broker positions or pending orders.")
+    for _,g in pending:
+        if (type(g.get("count")) is not int or not 1<=g["count"]<=MAX_GROUP
+                or type(g.get("sent")) is not int or not 0<=g["sent"]<=g["count"]
+                or group_symbol(g) not in CONTRACTS or
+                any(type(g.get(k)) not in (int,float) or not isfinite(g[k]) or g[k]<=0 for k in ("time","stamp"))):
+            raise RuntimeError("Legacy group metadata is incomplete; inspect the journal.")
+        if now-max(g["time"],g["stamp"])<120:
+            raise RuntimeError("Waiting for broker history to settle (two minutes from the legacy attempt).")
+    m=adapter.mt5
+    start=int(min(min(g["time"],g["stamp"]) for _,g in pending))-3
+    deal_rows=m.history_deals_get(start,int(now)+1)
+    order_rows=m.history_orders_get(start,int(now)+1)
+    guard(adapter,account)
+    if deal_rows is None or order_rows is None:
+        raise RuntimeError("Broker order or deal history is unavailable.")
+    deals=[x for x in deal_rows if x.symbol in CONTRACTS and x.type in (0,1)]
+    historical=[o for o in order_rows if o.symbol in CONTRACTS and o.magic==MAGIC]
+    terminal={getattr(m,"ORDER_STATE_CANCELED",2),getattr(m,"ORDER_STATE_FILLED",4),
+              getattr(m,"ORDER_STATE_REJECTED",5),getattr(m,"ORDER_STATE_EXPIRED",6)}
+    filled=getattr(m,"ORDER_STATE_FILLED",4)
+    if any(o.state not in terminal for o in historical):
+        raise RuntimeError("An Instant historical order is not in a final broker state.")
+    order_map={int(o.ticket):o for o in historical}
+    if len(order_map)!=len(historical):
+        raise RuntimeError("Broker order history has duplicate ticket records.")
+    deal_order_ids={int(x.order) for x in deals}
+    if any(o.state==filled and int(o.ticket) not in deal_order_ids for o in historical):
+        raise RuntimeError("A filled Instant order is missing its linked broker deal.")
+    opened=[x for x in deals if x.entry==0 and x.magic==MAGIC]
+    by_position={}
+    for entry in opened:
+        pid=int(entry.position_id)
+        order=order_map.get(int(entry.order))
+        if (pid<=0 or not order or int(order.position_id)!=pid or order.symbol!=entry.symbol
+                or not str(order.comment).startswith(TAG) or order.type!=entry.type
+                or not isfinite(float(entry.volume)) or entry.volume<=0):
+            raise RuntimeError("An Instant opening deal cannot be matched to its historical order.")
+        by_position.setdefault(pid,[]).append(entry)
+    verified={}
+    for pid,entries in by_position.items():
+        symbol=entries[0].symbol
+        opening_orders={int(e.order) for e in entries}
+        rows=m.history_deals_get(position=pid)
+        if rows is None:raise RuntimeError("Broker position history is unavailable.")
+        rows=[r for r in rows if int(r.position_id)==pid and r.symbol==symbol and r.type in (0,1)]
+        ins=[r for r in rows if r.entry==0]
+        outs=[r for r in rows if r.entry in (1,3)]
+        if (len(opening_orders)!=1 or not ins or not outs
+                or any(r.entry not in (0,1,3) for r in rows)
+                or any(r.magic!=MAGIC or int(r.order) not in opening_orders for r in ins)
+                or {int(r.ticket) for r in ins}!={int(e.ticket) for e in entries}
+                or any(not isfinite(float(r.volume)) or r.volume<=0 for r in rows)
+                or abs(sum(float(r.volume) for r in ins)-sum(float(r.volume) for r in outs))>1e-7):
+            raise RuntimeError("Instant position history does not prove complete closure.")
+        verified[pid]=dict(symbol=symbol,time=min(int(e.time) for e in entries),order=next(iter(opening_orders)))
+    plan=[]
+    claimed=set()
+    for i,g in pending:
+        lower=min(g["time"],g["stamp"])-2
+        # No overlapping windows or guessing between nearby recorded groups.
+        later=[min(h.get("time",now),h.get("stamp",now)) for h in groups[i+1:]
+               if group_symbol(h)==group_symbol(g)]
+        upper=min(later) if later else now+1
+        matches=[pid for pid,r in verified.items() if r["symbol"]==group_symbol(g) and lower<=r["time"]<upper]
+        if not matches or len(matches)<g["sent"] or len(matches)>g["count"] or claimed.intersection(matches):
+            raise RuntimeError(f"Legacy {group_symbol(g)}: history proves {len(matches)} closed openings for {g['sent']} recorded fills / {g['count']} reserved attempts. Manual journal review needed.")
+        if any(int(ticket) not in matches and int(ticket) not in {verified[pid]["order"] for pid in matches}
+               for ticket in g.get("tickets",[])):
+            raise RuntimeError("Recorded legacy position tickets do not match closed broker history.")
+        # A fully proven history may include an acknowledged fill that had not yet been journaled,
+        # but it may never exceed the originally reserved group's count.
+        claimed.update(matches)
+        plan.append((g,matches))
+    guard(adapter,account)
+    positions,orders=portfolio(adapter)
+    guard(adapter,account)
+    if positions or orders:
+        raise RuntimeError("Broker exposure changed during legacy reconciliation.")
+    prior=[(g,dict(g)) for g,_ in plan]
+    old_flat=book.get("last_flat",0)
+    for g,matches in plan:
+        g["legacy_reconciliation"]={"at":now,"method":"broker_closed_history","previous_status":g["status"],
+            "position_ids":sorted(matches),"order_ids":sorted(verified[pid]["order"] for pid in matches)}
+        g.update(status="complete",outstanding=False,legacy_reconciled=True)
+    book["last_flat"]=now
+    try:save()
+    except Exception:
+        for g,previous in prior:
+            g.clear();g.update(previous)
+        book["last_flat"]=old_flat
+        raise
+    log("instant_demo_legacy_history_reconciled",dict(account=identity(account),groups=len(plan),
+                                                    closed_positions=len(claimed)))
+    return len(plan)
+
 def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None):
     now=time.time() if now is None else now
     if adapter.symbol not in CONTRACTS:raise RuntimeError("Unsupported Instant symbol.")
