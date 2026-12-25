@@ -89,7 +89,10 @@ def instant_status():
                                            updated_at=trades['updated_at'],history_from=trades.get('history_from'))
         book=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{'groups':[]})
         report['legacy_pending']=sum('receipts' not in g and g.get('status')!='complete' for g in book.get('groups',[]))
-        report['legacy_recovery']=legacy_recovery.get(instant_demo.identity(account))
+        report['legacy_recovery']=legacy_recovery.get(instant_demo.identity(account)) if report['legacy_pending'] else None
+        report['receipt_blocked']=any('receipts' in g and g.get('status')!='complete' for g in book.get('groups',[]))
+        receipts=[r for g in book.get('groups',[]) if g.get('status')!='complete' for r in g.get('receipts',[]) if not r.get('confirmed')]
+        report['receipt_wait']=dict(count=len(receipts),seconds=max(0,int(time.time()-min(r.get('accepted_at',r.get('time',time.time())) for r in receipts))),limit=instant_demo.RECEIPT_WAIT_LIMIT,reason=receipts[0].get('waiting_for','Broker position or deal history')) if receipts else None
         # A stable read of already persisted/reserved attempts; no native broker calls in HTTP.
         groups=[dict(g) for g in book.get('groups',[])]
         now=time.time()
@@ -131,6 +134,7 @@ def process_instant(account):
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
         key=instant_demo.identity(account)
         had_legacy=any('receipts' not in g and g.get('status')!='complete' for g in groups)
+        had_receipt_wait=any(g.get('status')=='awaiting_confirmation' for g in groups)
         if had_legacy:
             if instant_demo_arm:
                 stop_instant('Legacy Instant history must be reconciled before new entries.')
@@ -154,10 +158,12 @@ def process_instant(account):
             legacy_recovery[key]=dict(status='complete',message=msg)
             instant_demo_status.update(message=msg,stop_reason=None,stopped_at=None)
         if not instant_demo_arm:
-            # Preserve the exact stop reason; management must not overwrite it.
+            # A past timeout remains in the audit log, but no longer describes an active blocker.
+            if had_receipt_wait and not any(g.get('status')!='complete' for g in groups):
+                instant_demo_status['message']='Previous Instant order receipt verified. Demo entries remain off; arm Demo to resume.'
             return
         if any(g.get('status')=='awaiting_confirmation' for g in groups):
-            instant_demo_status['message']='Broker accepted an Instant order; waiting for verified receipt. No new entries until confirmed.'
+            instant_demo_status['message']='Broker accepted an Instant order. Armed, waiting for verified receipt; new entries temporarily held.'
             return
         conflict=instant_conflict()
         if conflict:raise RuntimeError(conflict)
@@ -795,6 +801,8 @@ class Handler(BaseHTTPRequestHandler):
                         conflict=instant_conflict()
                         if conflict:raise ValueError(conflict)
                         old_groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
+                        if any('receipts' in g and g.get('status')!='complete' for g in old_groups):
+                            raise ValueError('Previous Instant order still unresolved. Verify MT5 orders and positions before arming.')
                         if any('receipts' not in g and g.get('status')!='complete' for g in old_groups):
                             info=legacy_recovery.get(instant_demo.identity(account),{})
                             raise ValueError('Legacy history reconciliation pending. '+info.get('message','Waiting for the broker history check.'))

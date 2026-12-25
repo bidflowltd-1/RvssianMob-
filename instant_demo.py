@@ -18,6 +18,7 @@ MAX_GROUP_LOTS = .10
 COOLDOWN = 5
 MAX_AGE = 3
 HOLD = 90
+RECEIPT_WAIT_LIMIT = 120
 
 class EntryWait(RuntimeError):
     """Expected market-side entry invalidation; no order submission occurred."""
@@ -121,36 +122,67 @@ def entry_tick(adapter,candidate,now):
 def position_id(p):
     return int(getattr(p,"identifier",p.ticket))
 
-def entry_deal(m,symbol,receipt):
-    rows=m.history_deals_get(ticket=int(receipt["order"]))
+def receipt_history(m,receipt):
+    """Bounded fallback to the same date-range history used by the account report."""
+    accepted=receipt.get("accepted_at",receipt.get("time"))
+    if type(accepted) not in (int,float) or not isfinite(accepted) or accepted<=0:
+        return None
+    return m.history_deals_get(int(accepted)-120,int(time.time())+60)
+
+def merge_deal_rows(*sources):
+    rows={}
+    for source in sources:
+        for d in source or ():
+            key=int(d.ticket)
+            if key in rows and rows[key]!=d:
+                raise RuntimeError("Instant broker returned inconsistent deal records; inspect MT5.")
+            rows[key]=d
+    return tuple(rows.values())
+
+def entry_deal(m,symbol,receipt,rows=None):
+    if rows is None:rows=m.history_deals_get(ticket=int(receipt["order"]))
     if rows is None:return None
     matches=[d for d in rows if int(d.ticket)==receipt["deal"] and int(d.order)==receipt["order"]
              and d.symbol==symbol and d.magic==MAGIC and d.entry==0
+             and int(d.position_id)>0 and isfinite(float(d.volume))
              and abs(float(d.volume)-receipt["volume"])<=1e-8]
     if len(matches)!=1:return None
     return matches[0]
 
-def position_closed(m,symbol,receipt,deal):
+def position_closed(m,symbol,receipt,deal,rows=None):
     if deal is None:return False
     pid=int(deal.position_id)
-    rows=m.history_deals_get(position=pid)
+    if rows is None:rows=m.history_deals_get(position=pid)
     if rows is None:return False
     related=[d for d in rows if int(d.position_id)==pid and d.symbol==symbol and d.type in (0,1)]
     entries=[d for d in related if d.entry==0]
     exits=[d for d in related if d.entry in (1,3)]
-    return (len(entries)==1 and int(entries[0].ticket)==receipt["deal"] and bool(exits)
-            and all(d.entry in (0,1,3) for d in related)
+    return (len(entries)==1 and int(entries[0].ticket)==receipt["deal"]
+            and int(entries[0].order)==receipt["order"] and entries[0].magic==MAGIC and bool(exits)
+            and all(d.entry in (0,1,3) and isfinite(float(d.volume)) and d.volume>0 for d in related)
+            and abs(float(entries[0].volume)-receipt["volume"])<=1e-8
+            and all(d.type!=entries[0].type for d in exits)
             and abs(sum(float(d.volume) for d in exits)-receipt["volume"])<=1e-8)
 
 def confirm_receipt(adapter,account,receipt,positions,orders):
-    """Identify by opening order / broker deal, never merely trade magic or position count."""
+    """Match exact accepted IDs. Date-range history is a fallback for delayed ticket lookups."""
     guard(adapter,account)
     m=adapter.mt5
     pid=int(receipt["order"])
     matched=[p for p in positions if position_id(p)==pid]
     deal=None
+    ranged=None
     if not matched:
-        deal=entry_deal(m,adapter.symbol,receipt)
+        direct=m.history_deals_get(ticket=int(receipt["order"]))
+        deal=entry_deal(m,adapter.symbol,receipt,direct or ())
+        if deal is None:
+            ranged=receipt_history(m,receipt)
+            exact=merge_deal_rows(
+                [d for d in direct or () if int(d.ticket)==receipt["deal"]],
+                [d for d in ranged or () if int(d.ticket)==receipt["deal"]])
+            deal=entry_deal(m,adapter.symbol,receipt,exact)
+            if exact and deal is None:
+                raise RuntimeError("Instant accepted deal differs from the journaled order, symbol, magic or volume; inspect MT5.")
         if deal is not None:
             pid=int(deal.position_id)
             matched=[p for p in positions if position_id(p)==pid]
@@ -158,29 +190,69 @@ def confirm_receipt(adapter,account,receipt,positions,orders):
     if len(matched)>1:
         raise RuntimeError("Instant receipt matches multiple positions; inspect MT5.")
     if not matched:
-        if not orders and position_closed(m,adapter.symbol,receipt,deal):
-            guard(adapter,account)
-            direction=1 if receipt["side"]==m.ORDER_TYPE_BUY else -1
-            if deal.type!=receipt["side"] or direction*(float(deal.price)-receipt["worst"])>receipt["tick_size"]/2:
-                raise RuntimeError("Instant closed fill exceeded the expected execution bounds; inspect MT5.")
-            return dict(position_id=pid,ticket=None,closed=True)
+        if deal is not None and not orders:
+            direct_position=m.history_deals_get(position=pid)
+            rows=merge_deal_rows(direct_position)
+            closed=position_closed(m,adapter.symbol,receipt,deal,rows)
+            if not closed:
+                if ranged is None:ranged=receipt_history(m,receipt)
+                rows=merge_deal_rows(rows,[d for d in ranged or () if int(d.position_id)==pid])
+                closed=position_closed(m,adapter.symbol,receipt,deal,rows)
+            if closed:
+                guard(adapter,account)
+                direction=1 if receipt["side"]==m.ORDER_TYPE_BUY else -1
+                if deal.type!=receipt["side"] or not isfinite(float(deal.price)) or float(deal.price)<=0:
+                    raise RuntimeError("Invalid closed Instant fill side or price; inspect MT5.")
+                breach=direction*(float(deal.price)-receipt["worst"])>receipt["tick_size"]/2
+                # Confirm fresh inventory too: a stale flat snapshot cannot prove closure.
+                current,pending=inventory(adapter)
+                guard(adapter,account)
+                if any(position_id(p)==pid for p in current) or pending:
+                    receipt["waiting_for"]="Fresh flat position and order inventory"
+                    return None
+                result=dict(position_id=pid,ticket=None,closed=True)
+                if breach:
+                    if current:
+                        receipt["waiting_for"]="Flat symbol inventory after an execution price breach"
+                        return None
+                    result.update(price_breach=True,fill_price=float(deal.price))
+                return result
+        receipt["waiting_for"]=("Linked position closure and full exit volume" if deal is not None
+                                else "Exact accepted opening order and deal in broker history")
         return None
     p=matched[0]
     direction=1 if receipt["side"]==m.ORDER_TYPE_BUY else -1
     if not owned(p) or p.symbol!=adapter.symbol or p.type!=receipt["side"]:
         raise RuntimeError("Instant receipt position identity differs; inspect MT5.")
+    if not all(isfinite(float(v)) and float(v)>0 for v in (p.volume,p.sl,p.tp,p.price_open)):
+        raise RuntimeError("Invalid Instant volume, stop, target or price; inspect MT5.")
+    if direction*(float(p.price_open)-receipt["worst"])>receipt["tick_size"]/2:
+        raise RuntimeError(f"Instant {adapter.symbol} fill {p.price_open} outside price limit {receipt['worst']:.5f}. Entries stopped. Checking MT5 for closure.")
     if (abs(float(p.volume)-receipt["volume"])>1e-8 or p.sl<=0 or p.tp<=0
          or abs(float(p.sl)-receipt["sl"])>receipt["tick_size"]/2
-         or abs(float(p.tp)-receipt["tp"])>receipt["tick_size"]/2
-         or direction*(float(p.price_open)-receipt["worst"])>receipt["tick_size"]/2):
+         or abs(float(p.tp)-receipt["tp"])>receipt["tick_size"]/2):
         raise RuntimeError("Instant broker fill matched, but volume, stop, target or execution price differs; inspect MT5.")
     return dict(position_id=pid,ticket=int(p.ticket),closed=False)
 
 def record_confirmation(group,receipt,confirmation,save):
+    previous=dict(receipt)
+    tickets=list(group["tickets"])
     receipt.update(confirmation,confirmed=True)
+    receipt.pop("waiting_for",None)
     if confirmation["ticket"] is not None and confirmation["ticket"] not in group["tickets"]:
         group["tickets"].append(confirmation["ticket"])
-    save()
+    try:save()
+    except Exception:
+        receipt.clear();receipt.update(previous)
+        group["tickets"][:]=tickets
+        raise
+
+def price_stop(group):
+    for r in group.get("receipts",[]):
+        if r.get("confirmed") and r.get("closed") and r.get("price_breach"):
+            return (f"{group_symbol(group)} order {r['order']} closed. Fill {r['fill_price']} outside price limit "
+                    f"{r['worst']:.5f}. Review in MT5 before manually arming Demo.")
+    return None
 
 def reconcile_group(adapter,account,group,positions,orders,save,log):
     if group.get("pending_send"):
@@ -193,14 +265,17 @@ def reconcile_group(adapter,account,group,positions,orders,save,log):
         if receipt.get("confirmed"):continue
         found=confirm_receipt(adapter,account,receipt,positions,orders)
         if found is None:
-            if time.time()-receipt.get("accepted_at",receipt["time"])>15:
-                raise RuntimeError("Broker accepted Instant order but confirmation is delayed; entries disarmed until MT5 reconciles.")
+            if time.time()-receipt.get("accepted_at",receipt["time"])>RECEIPT_WAIT_LIMIT:
+                raise RuntimeError("Broker accepted Instant order but confirmation is delayed beyond 120 seconds; "+receipt.get("waiting_for","broker receipt")+"; inspect MT5.")
             return False
         record_confirmation(group,receipt,found,save)
+    previous=dict(group)
     group["status"]="complete"
-    # A confirmed ticket might already have closed; manage verifies fresh inventory.
     group["outstanding"]=bool(positions or orders)
-    save()
+    try:save()
+    except Exception:
+        group.clear();group.update(previous)
+        raise
     log("instant_demo_reconciled",dict(symbol=adapter.symbol,sent=group["sent"]))
     return True
 
@@ -460,6 +535,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
                 group["outstanding"]=bool(existing or pending)
                 if not group["outstanding"]:book["last_flat"]=time.time()
                 save()
+                if price_stop(group):raise RuntimeError(price_stop(group))
                 return f"Broker confirmed {group['sent']}/{count} positions; a position closed before confirmation. Remaining entries skipped."
             known.add(found["ticket"])
             group["status"]="reserved"
@@ -501,6 +577,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         if was_outstanding and not group.get("outstanding"):
             book["last_flat"]=now
             save()
+        if price_stop(group):raise RuntimeError(price_stop(group))
     tickets={t for g in groups for t in g.get("tickets",[])}
     identifiers={r["position_id"] for g in groups for r in g.get("receipts",[]) if r.get("confirmed")}
     own=[p for p in positions if owned(p) and (int(p.ticket) in tickets or position_id(p) in tickets or position_id(p) in identifiers)]

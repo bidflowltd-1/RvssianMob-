@@ -1652,11 +1652,11 @@ function drawInstantMode(){
   $('instantCount').disabled=instantPending||live||Boolean(demo.armed);
   $('instantLot').disabled=instantPending||live||Boolean(demo.armed);
   const btn=$('instantDemo');
-  btn.disabled=instantPending||live||(!demo.armed&&(!local||!expectedAccount||Boolean(data.batch)||Boolean(data.enabled)||Boolean(demo.conflict)||Boolean(demo.legacy_pending)||!data.model));
+  btn.disabled=instantPending||live||(!demo.armed&&(!local||!expectedAccount||Boolean(data.batch)||Boolean(data.enabled)||Boolean(demo.conflict)||Boolean(demo.legacy_pending)||Boolean(demo.receipt_blocked)||!data.model));
   btn.textContent=live?'MT5 Live · Locked':demo.armed?'Disarm MT5 Demo':'Arm MT5 Demo';
   setText('instantDemoStatus',live?(data.live?.reason||'Live execution is locked pending broker validation.'):
     (demo.conflict&&!demo.armed?demo.conflict:demo.message||'Demo entries off.')+(!local?' · Arm on the host PC only.':''));
-  setText('instantRecovery',demo.legacy_pending?(demo.legacy_pending+' legacy group(s) · '+(demo.legacy_recovery?.message||'Checking matching MT5 history automatically.')):(demo.legacy_recovery?.status==='complete'?demo.legacy_recovery.message:''));
+  setText('instantRecovery',demo.receipt_wait?(demo.armed?'Receipt verification · ':'Unresolved receipt · ')+instantDuration(demo.receipt_wait.seconds)+' / '+instantDuration(demo.receipt_wait.limit)+' · '+demo.receipt_wait.reason:demo.legacy_pending?(demo.legacy_pending+' legacy group(s) · '+(demo.legacy_recovery?.message||'Checking matching MT5 history automatically.')):(demo.legacy_recovery?.status==='complete'?demo.legacy_recovery.message:''));
   setText('instantStopReason',demo.stop_reason?'Last automatic stop · '+stamp(demo.stopped_at)+' · '+demo.stop_reason:'');
   setText('instantLastWait',demo.last_entry_wait?'Last skipped signal · '+stamp(demo.last_entry_wait_at)+' · '+demo.last_entry_wait:'');
 }
@@ -1780,7 +1780,7 @@ function drawInstant(data){
   if(timing?.cooldown_seconds>0)gates.push('Re-entry cooldown: '+instantDuration(timing.cooldown_seconds));
   if(timing?.minute_wait_seconds>0)gates.push('Rolling attempt capacity: '+instantDuration(timing.minute_wait_seconds));
   if(timing?.daily_wait_seconds>0)gates.push('Daily attempt reset: '+instantDuration(timing.daily_wait_seconds));
-  setText('instantNextGate',!demo.armed?'Demo entries disarmed. No trade scheduled.':
+  setText('instantNextGate',!demo.armed?'Demo entries disarmed. No trade scheduled.':demo.receipt_wait?'New orders locked until the accepted broker order is verified.':
     (gates.length?gates.join(' · ')+' · ':'')+'No fixed trade time; all six checks and broker safeguards must pass.');
   const budget=demo.budget;
   setText('instantRate',budget?`${budget.positions_minute} / ${budget.minute_limit}`:'—');
