@@ -73,8 +73,11 @@ def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
     report=dict(instant_demo_status,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
-                budget=None,recent=[],open=None,performance=None,timing=None,conflict=instant_conflict())
+                budget=None,recent=[],open=None,performance=None,timing=None,conflict=instant_conflict(),max_lot=instant_demo_arm.get("max_lot"))
     if all(account):
+        prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
+        if not instant_demo_arm:
+            report.update(count=prefs.get('count',3),max_lot=prefs.get('max_lot'))
         trades=account_trades
         if ((trades.get('account'),trades.get('server'))==account and not trades.get('error')
                 and 0<=time.time()-trades.get('updated_at',0)<=20 and isinstance(trades.get('positions'),list)):
@@ -91,12 +94,28 @@ def instant_status():
         report['timing']=instant_timing(book,groups,now,report['count'])
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=instant_demo.MAX_DAY)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):
     return dict(research,demo=instant_status(),
                 live={'available':False,'reason':'MT5 Live is locked until demo execution is validated and live safeguards are implemented.'})
+
+def instant_fill_events():
+    # Read a bounded local tail; no account records leave the host.
+    try:
+        with LOG_FILE.open('rb') as f:
+            f.seek(0,2)
+            size=f.tell()
+            f.seek(max(0,size-1048576))
+            data=f.read().splitlines()
+        rows=[]
+        for line in data:
+            try:row=json.loads(line)
+            except (ValueError,UnicodeError):continue
+            if isinstance(row,dict) and row.get('kind') in ('instant_demo_fill','instant_demo_blocked'):rows.append(row)
+        return rows
+    except OSError:return []
 
 def process_instant(account):
     # Called exclusively by the MT5 worker under lock. Disarm on account changes.
@@ -107,10 +126,14 @@ def process_instant(account):
         return
     try:
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
-        active={instant_demo.group_symbol(g) for g in groups if g.get('outstanding')}
-        instant_demo_status['open']=sum(instant_demo.manage(broker.for_symbol(symbol),account,state,write_state,log) for symbol in sorted(active))
+        active={instant_demo.group_symbol(g) for g in groups if g.get('outstanding') or g.get('status')!='complete'}
+        legacy=instant_fill_events() if any('receipts' not in g and g.get('status')!='complete' for g in groups) else None
+        instant_demo_status['open']=sum(instant_demo.manage(broker.for_symbol(symbol),account,state,write_state,log,legacy_events=legacy) for symbol in sorted(active))
         if not instant_demo_arm:
             # Preserve the exact stop reason; management must not overwrite it.
+            return
+        if any(g.get('status')=='awaiting_confirmation' for g in groups):
+            instant_demo_status['message']='Broker accepted an Instant order; waiting for verified receipt. No new entries until confirmed.'
             return
         conflict=instant_conflict()
         if conflict:raise RuntimeError(conflict)
@@ -126,7 +149,7 @@ def process_instant(account):
             instant_demo_status['message']='Waiting for a fresh Gold or Bitcoin signal.'
             return
         instant_demo_status['message']=instant_demo.run(broker.for_symbol(candidate['symbol']),account,candidate,
-              instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log)
+              instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log,max_lot=instant_demo_arm.get('max_lot'))
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
         if groups and groups[-1].get('outstanding'):
             instant_demo_status['open']=groups[-1].get('sent',0)
@@ -729,6 +752,9 @@ class Handler(BaseHTTPRequestHandler):
                         stop_instant('Demo entries off; existing owned demo positions remain protected.',blocked=False)
                     else:
                         count=body.get('count')
+                        max_lot=body.get('max_lot')
+                        if max_lot is not None and (type(max_lot) not in (int,float) or not 0<max_lot<=instant_demo.MAX_GROUP_LOTS):
+                            raise ValueError('Per-position lot cap must be greater than zero and at most 0.10, or leave it blank for automatic sizing.')
                         a=snapshot.get('account') or {}
                         account=(a.get('account'),a.get('server'))
                         if body.get('confirm')!='DEMO' or type(count) is not int or not 1<=count<=instant_demo.MAX_GROUP:
@@ -744,7 +770,9 @@ class Handler(BaseHTTPRequestHandler):
                         if research.get('enabled') or research.get('batch'):raise ValueError('Pause paper groups and wait for exit.')
                         # Actual native account validation occurs in the serial worker, not this HTTP thread.
                         # The UI can request arming only for the currently connected account; no order is sent here.
-                        instant_demo_arm.update(account=account,count=count,at=time.time())
+                        state.setdefault('instant_demo_preferences',{})[instant_demo.identity(account)]=dict(count=count,max_lot=max_lot)
+                        write_state()
+                        instant_demo_arm.update(account=account,count=count,max_lot=max_lot,at=time.time())
                         instant_demo_status.update(message='Demo requested; checking matching hedging account and new signals.',stop_reason=None,stopped_at=None,last_entry_wait=None,last_entry_wait_at=None)
                     self.reply(200,instant_status())
                 return
