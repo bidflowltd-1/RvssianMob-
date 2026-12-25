@@ -95,6 +95,7 @@ function updateLiveViews(){
   setText('feedState',fresh?'Live prices':liveData?'Feed delayed':'Waiting for feed');
   renderScalpSignal();
   renderTrendline();
+  renderRegimes();
   pollInstant();
   for(const panel of quoteContainers){
     panel.querySelector('.quote-status').textContent=liveData?.error||
@@ -189,6 +190,14 @@ tradePanel.innerHTML=`
     <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum Main</option><option>Aurum Scalp</option><option>Aurum Instant Scalp</option><option>Manual</option><option>Other</option></select></label>
   </div>
   <div id="runningTrades"></div><div id="pendingTrades"></div>
+  <h2>Market conditions <small>Closed M1 candles</small></h2>
+  <div class="quote-grid"><div><strong>Gold · XAUUSDm</strong><p id="marketGold"></p></div>
+    <div><strong>Bitcoin · BTCUSDm</strong><p id="marketBitcoin"></p></div></div>
+  <section id="tradeReview"></section>
+  <details><summary>How the review works</summary>
+    <p>The last 12 one-minute moves are compared with earlier ranges in an uninterrupted hour. A trend needs 55% directional efficiency and a move of at least two typical ranges. Volatile means at least 1.8× the earlier median true range. Quiet means 0.6× or less.</p>
+    <p>At entry uses candles closed before the first fill. Gaps or missing history show as unavailable. Conditions describe the market and cannot establish what caused a loss. Source follows the entry. Final exit uses the last broker reason. Costs include linked commission, swap and fees. Prices are volume-weighted.</p>
+  </details>
   <details><summary>Trade history</summary><p id="tradeHistoryCoverage"></p><div id="executedTrades"></div></details>
   <p class="training-note">Account records come from MT5. History lists executions, including partial fills and exits. Source follows each MT5 record. Manual means the identifier is zero. Other means the identifier is missing or unrecognized.</p>`;
 $('learning').parentElement.before(tradePanel);
@@ -225,12 +234,94 @@ function tradeTable(parent,caption,headings,rows){
   }
   table.append(body);wrapper.append(table);parent.append(wrapper);
 }
+function renderRegimes(){
+  for(const [symbol,id] of [['XAUUSDm','marketGold'],['BTCUSDm','marketBitcoin']]){
+    const node=$(id);
+    if(!node)continue;
+    const r=liveData?.scalp?.markets?.[symbol]?.regime;
+    const age=r?liveClock()-r.as_of:Infinity;
+    const status=!quoteFresh(symbol)?'Waiting for fresh quotes':
+      !r||age<0||age>=60?'Waiting for 60 consecutive closed minutes':
+      r.trend+' · '+r.pace+' · '+r.ratio.toFixed(2)+'× usual range · '+Math.round(100*r.efficiency)+'% efficiency';
+    if(node.textContent!==status)node.textContent=status;
+  }
+}
+
+function renderAutopsy(data){
+  const host=$('tradeReview');
+  if(!host)return;
+  const market=$('tradeMarket').value,source=$('tradeSource').value;
+  const report=data.review;
+  const mismatch=expectedAccount&&(expectedAccount.account!==data.account||expectedAccount.server!==data.server);
+  const signature=JSON.stringify([market,source,data.server,data.account,data.currency,!!data.error,!!mismatch,report]);
+  if(host._review===signature)return;
+  host.replaceChildren();
+  function add(tag,text){
+    const n=document.createElement(tag);
+    n.textContent=text;host.append(n);return n;
+  }
+  add('h2','Trade Autopsy');
+  if(data.error||mismatch||!report){
+    add('p','Waiting for matching MT5 deal history.');
+    return;
+  }
+  const rows=report.positions.filter(p=>(!market||p.symbol===market)&&(!source||p.source===source));
+  const money=v=>v.toFixed(2)+' '+data.currency;
+  add('p',rows.length+' matching positions from the latest '+report.positions.length+' of '+report.total+
+    ' closed in 90 days · '+report.excluded+' incomplete or ambiguous groups excluded before filtering.');
+  if(!rows.length){host._review=signature;return}
+  const groups=new Map();
+  for(const p of rows){
+    const label=p.regime?p.regime.trend+' · '+p.regime.pace:'Unavailable';
+    const g=groups.get(label)||{count:0,wins:0,net:0,costs:0};
+    g.count++;g.wins+=Number(p.net>0);g.net+=p.net;g.costs+=p.costs;groups.set(label,g);
+  }
+  tradeTable(host,'Results by entry conditions',['Market state','Closed','Wins','Signed costs','Net'],
+    Array.from(groups,([name,g])=>[name,g.count,g.wins,money(g.costs),money(g.net)]));
+  const label=add('label','Inspect a position');
+  const select=document.createElement('select');
+  const key=JSON.stringify([data.server,data.account]);
+  const previous=host._key===key?host._position:null;
+  for(const p of rows){
+    const opt=document.createElement('option');
+    opt.value=p.position;
+    opt.textContent=stamp(p.closed)+' · '+p.symbol+' · '+p.source+' · '+money(p.net)+' · #'+p.position;
+    select.append(opt);
+  }
+  label.append(select);
+  if(rows.some(p=>p.position===previous))select.value=previous;
+  const detail=add('div','');
+  function show(){
+    const p=rows.find(r=>r.position===select.value)||rows[0];
+    host._position=p.position;host._key=key;
+    detail.replaceChildren();
+    const r=p.regime;
+    const alignment=!r?'Unavailable':r.trend==='Ranging'?'No directional trend':
+      (p.side==='Buy')===(r.trend==='Uptrend')?'With trend':'Against trend';
+    const outcome=p.gross>0&&p.net<0?'Recorded costs turned a gross gain into a loss.':
+      p.net>0?'Closed with a net gain.':p.net<0?'Closed with a net loss.':'Closed flat.';
+    const title=document.createElement('h3');
+    title.textContent=p.side+' · '+p.volume.toFixed(4)+' lots · '+money(p.net);
+    const note=document.createElement('p');
+    note.textContent=outcome+' Gross '+money(p.gross)+' · Signed costs '+money(p.costs)+'.';
+    detail.append(title,note);
+    tradeTable(detail,'Position #'+p.position,['Stage','Time','Source','Average fill','Evidence'],[
+      ['Entry',stamp(p.opened),p.source,priceText(p.symbol,p.entry),r?r.trend+' · '+r.pace+' · '+alignment:alignment],
+      ['Final exit',stamp(p.closed),p.exit_source,priceText(p.symbol,p.exit),
+        p.reason+' · '+p.exits+' exit fills · '+p.seconds+'s held']
+    ]);
+  }
+  select.onchange=show;show();host._review=signature;
+}
+
 function renderTrades(data){
   if(!data.error&&liveData?.account===data.account&&liveData?.server===data.server&&feedFresh()&&Array.isArray(liveData.positions)){
     data={...data,positions:liveData.positions,
       positions_updated_at:liveData.sampled_at};
   }
   lastTrades=data;
+  renderRegimes();
+  renderAutopsy(data);
   $('runningTrades').replaceChildren();
   if(data.error){
     $('pendingTrades').replaceChildren();$('executedTrades').replaceChildren();
@@ -1450,6 +1541,7 @@ function clearSession(){
   clearTimeout(liveTimer);liveTimer=null;
   if(liveRequest)liveRequest.abort();
   liveData=null;lastTrades=null;
+  renderAutopsy({error:true});
   expectedAccount=null;
   updateLiveViews();
   token='';
