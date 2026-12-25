@@ -4,6 +4,7 @@ Called only by the existing serial MT5 owner; no independent MT5 connection.
 from math import ceil, floor, isfinite
 import time
 from broker import select_filling
+from instant_scalp import RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD
 
 MAGIC = 526043
 TAG = "Aurum instant"
@@ -512,14 +513,16 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     tick,entry=entry_tick(adapter,candidate,now)
     distance=candidate["distance"]
     stop=price_round(entry-direction*distance,info,not buy)
-    target=price_round(entry+direction*distance*.39,info,buy)
+    score=candidate.get('runner_score')
+    runner=(candidate.get('runner') is True and type(score) in (int,float) and RUNNER_THRESHOLD<=score<=1)
+    target=price_round(entry+direction*distance*(RUNNER_TARGET if runner else .39),info,buy)
     deviation=10
     worst=entry+direction*(deviation*float(info.point)+.10*distance)
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,adapter.day_net())
     sized=size_result(inputs,count,max_lot,group_lots,sizing)
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
-    group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"sized":sized}
+    group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance}
     # Reserve the entire requested group, including unsubmitted children, on the first attempt.
     def reserve_group():
         group['time']=time.time() # conservative pace accounting through last reserved child
@@ -639,7 +642,15 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         buy=p.type==m.ORDER_TYPE_BUY
         direction=1 if buy else -1
         current=float(tick.bid if buy else tick.ask)
-        if now-p.time>=HOLD:
+        # Only a confirmed receipt in this account's original group can extend a hold.
+        group=next((g for g in reversed(groups) if any(r.get("confirmed") and
+                    r.get("position_id")==position_id(p) for r in g.get("receipts",[]))),{})
+        runner=bool(group.get("runner") and group.get("initial_distance",0)>0)
+        cost_distance=group["initial_distance"] if runner else abs(p.tp-p.price_open)/.39
+        movement=direction*(current-p.price_open)
+        protected=(runner and p.sl>0 and p.tp>0 and direction*(p.sl-p.price_open)>=.09*cost_distance
+                   and movement>=.39*cost_distance and now-p.time<RUNNER_HOLD)
+        if now-p.time>=HOLD and not protected:
             request=dict(action=m.TRADE_ACTION_DEAL,position=int(ticket),symbol=adapter.symbol,volume=float(p.volume),
                  type=m.ORDER_TYPE_SELL if buy else m.ORDER_TYPE_BUY,price=current,deviation=10,magic=MAGIC,
                  comment=TAG+" timeout",type_filling=filling(m,info))
@@ -655,11 +666,9 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
             log("instant_demo_exit",dict(symbol=adapter.symbol,position=int(ticket),deal=int(result.deal)))
         elif p.sl>0 and p.tp>0:
             # Trail only when it tightens the broker stop and remains outside freeze/stops levels.
-            # Derive initial distance from original TP; no fictitious fill or market-wide volume.
-            cost_distance=abs(p.tp-p.price_open)/.39
-            movement=direction*(current-p.price_open)
             if cost_distance>0 and movement>=.24*cost_distance:
-                proposed=price_round(current-direction*.15*cost_distance,info,not buy)
+                gap=.30 if runner and movement>=.54*cost_distance else .15
+                proposed=price_round(current-direction*gap*cost_distance,info,not buy)
                 minimum=max(info.trade_stops_level,getattr(info,"trade_freeze_level",0))*info.point
                 if direction*(proposed-p.sl)>info.trade_tick_size and direction*(current-proposed)>=minimum:
                     request=dict(action=m.TRADE_ACTION_SLTP,position=int(ticket),symbol=adapter.symbol,sl=proposed,tp=float(p.tp),magic=MAGIC)

@@ -1791,7 +1791,9 @@ function drawInstant(data){
     const evaluated=drawInstantReadiness(prefix,market,fresh,checksHelp);
     setText(prefix+'Decision',fresh?(market.decision||'Wait')+' · '+(market.status||'Starting research'):'Wait · Fresh quotes required');
     setText(prefix+'Feed',fresh?'Fresh broker quotes':'Waiting for fresh broker quotes');
-    setText(prefix+'Learn',(market.model||'Collecting evidence')+' · '+(market.observations||0)+' labelled quote observations (not broker trades)');
+    const continuation=market.continuation||{};
+    const policy=continuation.extended?'Extended target eligible · up to 180s':continuation.validated?'Standard exit · monitoring momentum':'Standard exit · learning longer holds';
+    setText(prefix+'Learn',(market.model||'Collecting evidence')+' · '+(market.observations||0)+' labelled quote observations (not broker trades) · '+policy+' · '+(continuation.pairs||0)+' paired exit samples');
     const checks=Object.entries(checksHelp).map(([name,meaning])=>{
       const p=document.createElement('p');
       const state=evaluated?market.factors?.[name]:null;
@@ -1831,7 +1833,7 @@ function drawInstant(data){
   const recoveries=liveData?.reader_restarts||0;
   setText('instantFeedStatus',feedNotice+(recoveries?' · Reader recoveries: '+recoveries:''));
   setText('instantGroup',Number.isInteger(demo.open)&&expectedAccount?String(demo.open):'—');
-  setText('instantEvidence',Object.entries(data.markets||{}).map(([symbol,m])=>symbol+': '+(m.evidence||'Waiting for observations.')).join(' · '));
+  setText('instantEvidence',Object.entries(data.markets||{}).map(([symbol,m])=>symbol+': '+(m.evidence||'Waiting for observations.')+' '+(m.continuation?.evidence||'')).join(' · '));
   setText('instantStats','One group at a time across Gold and Bitcoin. Shared account limits.');
   const resetSizing=!prior||prior.demo?.account!==demo.account;
   if(resetSizing||demo.armed){
@@ -1843,7 +1845,7 @@ function drawInstant(data){
   previewLots(resetSizing);
   const lines=(demo.recent||[]).map(r=>{
     const p=document.createElement('p');
-    p.textContent=stamp(r.time)+' · '+(r.symbol||'XAUUSDm')+' · '+r.sent+' / '+r.count+' submissions · '+(r.sized?r.sized.volume+' lots each · '+r.sized.reason+' · ':'')+(r.status==='complete'?(r.entry_wait?(r.sent?'Partial group · ':'No submission · ')+r.entry_wait:'Batch submitted'):r.status==='awaiting_confirmation'?'Awaiting broker receipt confirmation':'Needs reconciliation');
+    p.textContent=stamp(r.time)+' · '+(r.symbol||'XAUUSDm')+' · '+r.sent+' / '+r.count+' submissions · '+(r.runner?'Extended target · ':'Standard target · ')+(r.sized?r.sized.volume+' lots each · '+r.sized.reason+' · ':'')+(r.status==='complete'?(r.entry_wait?(r.sent?'Partial group · ':'No submission · ')+r.entry_wait:'Batch submitted'):r.status==='awaiting_confirmation'?'Awaiting broker receipt confirmation':'Needs reconciliation');
     return p;
   });
   if(!lines.length){

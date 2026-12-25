@@ -216,7 +216,7 @@ def instant_status():
         report['timing']=instant_timing(book,groups,now,report['count'])
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=instant_demo.MAX_DAY)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):

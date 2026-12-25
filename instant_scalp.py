@@ -125,11 +125,65 @@ def fit(rows):
         return None, "Candidate rejected. "+evidence
     return w, "Validated candidate. "+evidence
 
+RUNNER_HOLD=180
+RUNNER_TARGET=1.20
+RUNNER_THRESHOLD=.60
+
+def continuation_vector(f,side):
+    # Signed multiscale moves, quote pressure, range location, costs and path quality.
+    return vector(f,side)+[side*f['efficiency'],bounded(f['spread_shock']-1),
+                           bounded(f['changes']/60),bounded(side*(f['vector'][0]-f['vector'][1]/4))]
+
+def fit_continuation(rows):
+    """Train on paired, non-overlapping paths. Keep the newest quarter unseen."""
+    if len(rows)<MIN_ROWS or len({int(row[0]//86400) for row in rows})<3:
+        return None,f"Last daily review: {len(rows)} eligible paired exits. Need {MIN_ROWS} across at least 3 UTC days."
+    split=rows[int(len(rows)*.75)][0]
+    train=[r for r in rows if r[0]+RUNNER_HOLD+MAX_GAP<split]
+    test=[r for r in rows if r[0]>=split]
+    if len(train)<150 or len(test)<50 or len({y>0 for _,_,y in train})<2:
+        return None,"Waiting for varied continuation outcomes."
+    # Fit only the older partition. Positive label means the extension beat the standard exit.
+    w=[0.]*len(train[0][1])
+    for _ in range(80):
+        grad=[0.]*len(w)
+        for _,x,y in train:
+            error=predict(w,x)-(y>0)
+            for i,v in enumerate(x):grad[i]+=error*v
+        w=[v-.15*(grad[i]/len(train)+(.02*v if i else 0.)) for i,v in enumerate(w)]
+    prior=sum(y>0 for _,_,y in train)/len(train)
+    scores=[(predict(w,x),y) for _,x,y in test]
+    improvement=sum((prior-(y>0))**2-(p-(y>0))**2 for p,y in scores)/len(test)
+    selected=[y for p,y in scores if p>=RUNNER_THRESHOLD]
+    mean=sum(selected)/max(1,len(selected))
+    detail=f"{len(test)} held out · {len(selected)} selected · {mean:+.3f}R mean difference."
+    if improvement<.005 or len(selected)<20 or mean<=.04 or sum(selected)-max(selected)<=0:
+        return None,"Standard exits retained. "+detail
+    return w,"Continuation validated on quote paths. "+detail
+
+def observe_exits(path,stamp,bid,ask):
+    """Both branches use the same executable quotes, spread and initial risk."""
+    elapsed=stamp-path['start']
+    r=path['side']*((bid if path['side']==1 else ask)-path['entry'])/path['distance']
+    for name,target in [('standard',.39),('extended',RUNNER_TARGET)]:
+        if name in path:continue
+        stop=path.get(name+'_stop',-1.)
+        extend=name=='extended' and elapsed<RUNNER_HOLD and r>=.39 and stop>=.09
+        if r<=stop or r>=target or (elapsed>=HORIZON and not extend):
+            path[name]=min(target,r)-EXTRA_COST_R
+        elif r>=.24:
+            gap=.30 if name=='extended' and r>=.54 else .15
+            path[name+'_stop']=max(stop,r-gap)
+    return 'standard' in path and 'extended' in path
+
 class Engine:
     def __init__(self, db, symbol=SYMBOL):
         if symbol not in SYMBOLS:raise ValueError('Unsupported Instant market.')
         self.db,self.symbol=db,symbol
         db.executescript("""
+        CREATE TABLE IF NOT EXISTS continuation_v1
+        (account TEXT, symbol TEXT, moment INTEGER, features TEXT, standard REAL, extended REAL,
+         PRIMARY KEY(account,symbol,moment));
         CREATE TABLE IF NOT EXISTS observations
         (account TEXT, moment INTEGER, direction INTEGER, features TEXT, result REAL,
          PRIMARY KEY(account,moment,direction));
@@ -146,6 +200,12 @@ class Engine:
         db.execute("UPDATE batches SET reason='Interrupted; outcome unknown',closed=? WHERE closed IS NULL",(time.time(),))
         db.commit()
         self.account=None
+        self.path=None
+        self.next_path=0
+        self.runner_model=None
+        self.runner_evidence="Waiting for paired exits."
+        self.runner_count=0
+        self.runner_score=None
         self.history=deque(maxlen=2400)
         self.pending=[]
         self.last_observation=None
@@ -176,6 +236,8 @@ class Engine:
 
     def reset_stream(self, now, reason):
         self.close(now,None,reason)
+        self.path=None
+        self.runner_score=None
         self.history.clear()
         self.factor_trace.clear()
         self.pending=[]
@@ -191,6 +253,12 @@ class Engine:
         day=int(now//86400)
         if self.model_day==day:
             return
+        pairs=self.db.execute("SELECT moment,features,extended-standard FROM continuation_v1 "
+            "WHERE account=? AND symbol=? AND moment>=? AND moment<? ORDER BY moment DESC LIMIT 3000",
+            (self.account,self.symbol,(day-30)*86400,day*86400-RUNNER_HOLD-MAX_GAP)).fetchall()
+        self.runner_count=self.db.execute("SELECT COUNT(*) FROM continuation_v1 WHERE account=? AND symbol=?",
+            (self.account,self.symbol)).fetchone()[0]
+        self.runner_model,self.runner_evidence=fit_continuation([(t,json.loads(x),y) for t,x,y in reversed(pairs)])
         saved=self.db.execute("SELECT day,weights,evidence FROM models WHERE account=?",
                               (self.account,)).fetchone()
         if saved and saved[0]==day:
@@ -240,6 +308,10 @@ class Engine:
         if account!=self.account:
             self.reset_stream(now,"Account changed; simulated exit unknown.")
             self.account=account
+            self.next_path=0
+            self.runner_model=None
+            self.runner_count=0
+            self.runner_evidence="Waiting for paired exits."
             self.model_day=None
             self.model=None
             self.last_close=now
@@ -249,6 +321,14 @@ class Engine:
         if self.last_tick is not None and stamp<=self.last_tick:
             return
         self.last_tick=stamp
+        self.runner_score=None
+        if self.path and observe_exits(self.path,stamp,bid,ask):
+            p=self.path
+            inserted=self.db.execute("INSERT OR IGNORE INTO continuation_v1 VALUES(?,?,?,?,?,?)",
+                (self.account,self.symbol,int(p['start']),json.dumps(p['x']),p['standard'],p['extended']))
+            self.db.commit()
+            self.runner_count+=inserted.rowcount
+            self.path=None
         self.candidate=None
         self.history.append(q)
         while self.history and stamp-self.history[0][0]>310:
@@ -309,7 +389,15 @@ class Engine:
                 self.status="Validated model rejected this candidate."
                 self.decision="Wait"
                 return
+        x=continuation_vector(f,direction)
+        if not self.path and stamp>=self.next_path:
+            self.path=dict(start=stamp,side=direction,entry=ask if direction==1 else bid,distance=f['distance'],x=x)
+            self.next_path=stamp+RUNNER_HOLD+MAX_GAP
+        self.runner_score=predict(self.runner_model,x) if self.runner_model else None
+        extend=bool(self.runner_score is not None and self.runner_score>=RUNNER_THRESHOLD
+                    and direction*f['efficiency']>=.35 and f['spread_shock']<=1.5)
         self.candidate=dict(account=self.account,symbol=self.symbol,stamp=stamp,direction=direction,
+                            runner=extend,runner_score=self.runner_score,
                             price=ask if direction==1 else bid,distance=f['distance'])
         if not enabled:
             self.status="Research running. Waiting for MT5 execution."
@@ -364,6 +452,8 @@ class Engine:
         return dict(symbol=self.symbol,enabled=enabled,count=count,decision=self.decision,status=self.status,
                     pressure=self.flow,probability=self.probability,evidence=self.evidence,
                     factors=dict(self.factors),readiness=self.readiness(),budget=self.budget(self.last_now),
+                    continuation=dict(pairs=self.runner_count,evidence=self.runner_evidence,validated=bool(self.runner_model),
+                                      score=self.runner_score if self.candidate else None,extended=bool(self.candidate and self.candidate.get('runner'))),
                     size_sample=getattr(self,'size_sample',None) if self.factors else None,
                     candidate=dict(self.candidate) if self.candidate else None,
                     observations=observations,model="Validated" if self.model else "Rule-based research",
