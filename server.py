@@ -132,6 +132,57 @@ def instant_timing(book, groups, now, count):
                 minute_wait_seconds=wait,daily_wait_seconds=daily_wait,
                 outstanding=any(g.get('outstanding') or g.get('status')!='complete' for g in groups))
 
+size_cache={}
+size_interest={}
+
+def update_size_cache(account):
+    # Called only by the serial MT5 worker. The HTTP handler never calls MT5.
+    key=instant_demo.identity(account)
+    now=time.time()
+    if size_interest.get(key,0)<now or now-size_cache.get(key,{}).get('at',0)<2:return
+    items={}
+    try:
+        a=instant_demo.guard(broker,account)
+        markets=instant_observer.read().get('markets',{})
+        realized=None
+        for symbol,base in instant_demo.CONTRACTS.items():
+            sample=(markets.get(symbol) or {}).get('size_sample') or {}
+            if sample.get('account')!=key or not -1<=now-sample.get('stamp',0)<=3:continue
+            distance=sample.get('distance',0)
+            if not 0<distance<float('inf'):continue
+            try:
+                ad=broker.for_symbol(symbol)
+                m=ad.mt5
+                info=m.symbol_info(symbol)
+                if not info or info.currency_base!=base or info.currency_profit!='USD':continue
+                tick=instant_demo.quote(ad,now)
+                if realized is None:realized=broker.day_net()
+                estimates=[]
+                for direction in ([sample['direction']] if sample.get('direction') in (1,-1) else [1,-1]):
+                    buy=direction==1
+                    entry=float(tick.ask if buy else tick.bid)
+                    stop=instant_demo.price_round(entry-direction*distance,info,not buy)
+                    worst=entry+direction*(10*float(info.point)+.10*distance)
+                    estimates.append(instant_demo.size_inputs(ad,a,state,info,m.ORDER_TYPE_BUY if buy else m.ORDER_TYPE_SELL,worst,stop,realized))
+                items[symbol]=dict(inputs=max(estimates,key=lambda x:x['loss_per_lot']),stamp=sample['stamp'])
+            except Exception:continue
+        instant_demo.guard(broker,account)
+    except Exception:items={}
+    size_cache.clear()
+    size_cache[key]=dict(at=now,items=items)
+
+def size_preview(account,options):
+    key=instant_demo.identity(account)
+    now=time.time()
+    size_interest.clear()
+    size_interest[key]=now+8
+    result={}
+    for symbol in instant_demo.CONTRACTS:
+        item=size_cache.get(key,{}).get('items',{}).get(symbol,{})
+        inputs=item.get('inputs') if -1<=now-item.get('stamp',0)<=4 else None
+        result[symbol]=instant_demo.size_result(inputs,**options)
+    return result
+
 def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
@@ -141,6 +192,9 @@ def instant_status():
         prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
         if not instant_demo_arm:
             report.update(count=prefs.get('count',3),max_lot=prefs.get('max_lot'))
+        selected=instant_demo_arm or prefs
+        report.update(group_lots=selected.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),
+                      sizing=selected.get('sizing','auto'),account=instant_demo.identity(account))
         trades=account_trades
         if ((trades.get('account'),trades.get('server'))==account and not trades.get('error')
                 and 0<=time.time()-trades.get('updated_at',0)<=20 and isinstance(trades.get('positions'),list)):
@@ -162,7 +216,7 @@ def instant_status():
         report['timing']=instant_timing(book,groups,now,report['count'])
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=instant_demo.MAX_DAY)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):
@@ -245,7 +299,8 @@ def process_instant(account):
             instant_demo_status['message']=wait
             return
         instant_demo_status['message']=instant_demo.run(broker.for_symbol(candidate['symbol']),account,candidate,
-              instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log,max_lot=instant_demo_arm.get('max_lot'))
+              instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log,max_lot=instant_demo_arm.get('max_lot'),
+              group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'))
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
         if groups and groups[-1].get('outstanding'):
             instant_demo_status['open']=groups[-1].get('sent',0)
@@ -563,6 +618,7 @@ def worker(symbol):
                 if state.get('hub_receipts',{}).get(instant_demo.identity(pair)) and status.get('is_demo') and status['trade_allowed']:
                     hub_wait(broker,pair)
                 process_instant(pair)
+                update_size_cache(pair)
             run_training(broker.mt5)
             status=broker.status()
             if not status['connected']:raise RuntimeError('MT5 disconnected during training.')
@@ -859,6 +915,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         try:
             body=self.json_body()
+            if self.path=='/api/instant-size':
+                with lock:
+                    a=snapshot.get('account') or {}
+                    account=(a.get('account'),a.get('server'))
+                    if (not all(account) or not a.get('is_demo') or not a.get('connected') or snapshot.get('connection')!='connected'
+                            or body.get('account')!=instant_demo.identity(account)):
+                        raise ValueError('Connect the matching MT5 demo account for sizing.')
+                    options=instant_demo.sizing_options(body.get('count'),body.get('max_lot'),body.get('group_lots'),body.get('sizing'))
+                    self.reply(200,size_preview(account,options))
+                return
             if self.path=='/api/instant-scalp':
                 if not instant_observer:raise ValueError('Research worker unavailable.')
                 with lock:
@@ -901,8 +967,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         count=body.get('count')
                         max_lot=body.get('max_lot')
-                        if max_lot is not None and (type(max_lot) not in (int,float) or not 0<max_lot<=instant_demo.MAX_GROUP_LOTS):
-                            raise ValueError('Per-position lot cap must be greater than zero and at most 0.10, or leave it blank for automatic sizing.')
+                        options=instant_demo.sizing_options(count,max_lot,body.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),body.get('sizing','auto'))
                         a=snapshot.get('account') or {}
                         account=(a.get('account'),a.get('server'))
                         if body.get('confirm')!='DEMO' or type(count) is not int or not 1<=count<=instant_demo.MAX_GROUP:
@@ -924,9 +989,9 @@ class Handler(BaseHTTPRequestHandler):
                         if research.get('enabled') or research.get('batch'):raise ValueError('Pause paper groups and wait for exit.')
                         # Actual native account validation occurs in the serial worker, not this HTTP thread.
                         # The UI can request arming only for the currently connected account; no order is sent here.
-                        state.setdefault('instant_demo_preferences',{})[instant_demo.identity(account)]=dict(count=count,max_lot=max_lot)
+                        state.setdefault('instant_demo_preferences',{})[instant_demo.identity(account)]=options
                         write_state()
-                        instant_demo_arm.update(account=account,count=count,max_lot=max_lot,at=time.time())
+                        instant_demo_arm.update(account=account,at=time.time(),**options)
                         instant_demo_status.update(message='Demo requested; checking matching hedging account and new signals.',stop_reason=None,stopped_at=None,last_entry_wait=None,last_entry_wait_at=None)
                     self.reply(200,instant_status())
                 return
