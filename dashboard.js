@@ -1268,7 +1268,7 @@ async function refresh(){
   setText('balance','Balance  '+amount(r.account?.balance));
   setText('build','Aurum  '+r.version);
   setText('demoSummary',r.demo_variant?'Demo entries armed · '+(scalpNames[r.demo_variant]||'Daily review'):'Demo entries off');
-  setText('mode',!s.armed?(r.member_paper_main?'Member paper':'Disarmed'):s.live?'Live':'Paper');
+  setText('mode',!s.armed?(r.member_paper_main?'Member paper':'Disarmed'):s.live?(s.hub_demo?'MT5 Demo':'Live'):'Paper');
   $('mode').dataset.mode=!s.armed?'Disarmed':s.live?'Live':'Paper';
   setText('bar',r.symbol+' · '+(r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · '+priceText(r.symbol,r.last_close):'Waiting for closed candles'));
   const patterns=r.execution_engine==='patterns';
@@ -1311,7 +1311,7 @@ async function refresh(){
   const liveReady=ready && r.account.trade_allowed;
   $('arm').disabled=!ready || (s.live && !liveReady);
   $('arm').textContent=s.live?'Start live bot':'Start paper mode';
-  $('live').disabled=!liveReady;
+  $('live').disabled=!liveReady||Boolean(s.hub_demo&&s.live);
   setText('tradeStatus',!ready?'Connect to MT5 and load symbol history to start paper mode.'
     :s.live?'Orders go to the connected account. Verify demo or real in MT5.':liveReady?'Paper mode simulates orders locally.'
     :!r.account.account_trade_allowed?'MT5 account does not permit orders. Paper mode is available.'
@@ -1827,9 +1827,123 @@ instantPanel.querySelector('#instantDemo').onclick=async()=>{
   finally{instantPending=false;await pollInstant(true);}
 };
 
+const hub=document.createElement('div');
+hub.className='engine-hub';
+const hubNames=['Main','Scalp','Instant'];
+const hubSources=['Aurum Main','Aurum Scalp','Aurum Instant Scalp'];
+hub.innerHTML='<article class="hub-top"><div><strong id="hubAccount">Connecting to MT5…</strong><p id="hubGate" role="status">Checking account exposure</p></div><button class="hub-alert" id="hubStop">Stop all entries</button></article>'+
+  '<div class="hub-stack">'+hubNames.map((name,i)=>'<article style="--accent:'+['#ecc477','#67d8c3','#9aabff'][i]+'"><div class="hub-line"><h2>Aurum '+name+'</h2><span class="hub-state" id="hs'+i+'">Checking</span></div><small id="hm'+i+'"></small><div class="hub-metric"><span id="hp'+i+'">—</span><b id="hn'+i+'">—</b></div><small id="hw'+i+'"></small><div id="hf'+i+'"></div><p id="hr'+i+'"></p><div class="hub-actions"><button id="hb'+i+'" disabled>Arm demo</button><a href="#'+['trading','scalp','instant'][i]+'">Controls →</a></div></article>').join('')+'</div>'+
+  '<div class="hub-bottom"><article><div class="hub-line"><h2>Combined results</h2><strong id="hubNet">—</strong></div><small id="hubWindow"></small><canvas class="hub-chart" id="hubChart" height="180" width="640"></canvas><p id="hubLimits"></p></article><article><h2>Execution activity</h2><div class="hub-activity" id="hubEvents"></div></article></div><p id="hubNotice" role="status"></p>';
+let hubState=null,hubBusy=false,hubLoading=false,hubVersion=0;
+function hubResults(h){
+  const trades=h.deals||[], groups=new Map(),completed=[];
+  for(const d of trades){
+    if(!d.position_id)continue;
+    const k=d.symbol+':'+d.position_id;
+    if(!groups.has(k))groups.set(k,[]);
+    groups.get(k).push(d);
+  }
+  const owners=new Map();
+  for(const rows of groups.values()){
+    const ins=rows.filter(d=>d.event==='Entry'),outs=rows.filter(d=>['Exit','Close by'].includes(d.event));
+    const idx=hubSources.indexOf(ins[0]?.source);
+    if(idx<0||ins.some(d=>d.source!==hubSources[idx]))continue;
+    for(const d of rows)owners.set(d.ticket,idx);
+    const sum=a=>a.reduce((n,d)=>n+d.volume,0);
+    if(!outs.length||rows.length!==ins.length+outs.length||Math.abs(sum(ins)-sum(outs))>1e-7)continue;
+    completed.push({idx,net:rows.reduce((n,d)=>n+d.net,0),time:Math.max(...outs.map(d=>d.time))});
+  }
+  completed.sort((a,b)=>a.time-b.time);
+  const money=n=>(n>0?'+':'')+n.toFixed(2)+' '+(h.currency||'');
+  const values=[0];
+  for(const d of completed)values.push(values[values.length-1]+d.net);
+  setText('hubNet',completed.length?money(values[values.length-1]):'—');
+  setText('hubWindow',!h.updated?'Waiting for fresh MT5 history':completed.length?completed.length+' completed positions · latest '+trades.length+' account deals':'No complete engine positions in recent history');
+  const c=$('hubChart'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);c.hidden=!completed.length;c.style.display=completed.length?'block':'none';
+  if(completed.length){
+    const lo=Math.min(...values),hi=Math.max(...values),y=v=>12+150*(hi-v)/(hi-lo||1);
+    ctx.strokeStyle='#78899c88';ctx.setLineDash([6,6]);ctx.beginPath();ctx.moveTo(0,y(0));ctx.lineTo(640,y(0));ctx.stroke();ctx.setLineDash([]);
+    ctx.beginPath();values.forEach((v,i)=>ctx.lineTo(4+i*632/completed.length,y(v)));ctx.lineWidth=3;ctx.strokeStyle=values.at(-1)>=0?'#67d8c3':'#ff938b';ctx.stroke();
+    const g=ctx.createLinearGradient(0,0,0,180);g.addColorStop(0,ctx.strokeStyle+'40');g.addColorStop(1,ctx.strokeStyle+'00');ctx.lineTo(636,180);ctx.lineTo(4,180);ctx.fillStyle=g;ctx.fill();
+  }
+  for(let i=0;i<3;i++){
+    const rows=completed.filter(d=>d.idx===i);
+    setText('hn'+i,rows.length?money(rows.reduce((n,d)=>n+d.net,0)):'—');
+    setText('hw'+i,rows.length?Math.round(100*rows.filter(d=>d.net>0).length/rows.length)+'% wins · '+rows.filter(d=>d.net>0).length+' won / '+rows.filter(d=>d.net<0).length+' lost':'No completed positions in view');
+    setText('hp'+i,h.updated?h.positions.filter(p=>p.source===hubSources[i]).length+' open · '+rows.length+' closed':'Awaiting MT5');
+  }
+  const list=$('hubEvents');list.replaceChildren();
+  for(const d of trades.filter(d=>owners.has(d.ticket)||hubSources.includes(d.source)).slice(0,6)){
+    const row=document.createElement('div');
+    for(const [tag,value] of [['time',new Date(d.time*1000).toLocaleTimeString()],['span',hubNames[owners.get(d.ticket)??hubSources.indexOf(d.source)]+' · '+d.symbol],['b',d.event+' '+d.volume]]){
+      const el=document.createElement(tag);el.textContent=value;row.append(el);
+    }
+    list.append(row);
+  }
+  if(!list.children.length)list.textContent=h.updated?'No recent engine executions.':'Waiting for MT5 history.';
+}
+function drawHub(h,research){
+  const d=h.instant,local=['127.0.0.1','localhost'].includes(location.hostname);
+  const on=[h.main||h.broker,!!h.scalp,d.armed];
+  const busy=h.pending||d.receipt_blocked||d.legacy_pending||d.timing?.outstanding;
+  const exposed=h.positions?.length||h.orders?.length;
+  setText('hubAccount',!h.connected?'MT5 disconnected':(h.demo?'MT5 Demo':'MT5 broker')+' · '+h.account+' · '+on.filter(Boolean).length+' active');
+  setText('hubGate',!h.updated?'Waiting for current broker inventory':busy?'Entry hold · '+(h.pending||'Instant')+' awaiting broker reconciliation':exposed?'Gold / Bitcoin · '+h.positions.length+' positions · '+h.orders.length+' pending · new demo entries held':'Gold and Bitcoin clear · one demo group at a time');
+  setText('hubLimits','Main & Scalp · '+h.risk+'% risk per entry. Account · '+h.daily+'% daily limit. Instant · '+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—')+' daily attempts.');
+  const reasons=[h.main_reason||'Waiting for strategy data.',h.scalp?h.scalp_reason||'Waiting for the next M1 signal.':h.access?.enabled?'Ready for the selected M1 strategy.':'Enable Scalp in Controls first.',d.conflict||d.message||'Waiting for broker data.'];
+  const labels=[(h.symbols||[]).join(' · ')||'Active strategy','XAUUSDm · '+(h.scalp||scalpVariant.value),'XAUUSDm · BTCUSDm · '+d.count+' per group'];
+  for(let i=0;i<3;i++){
+    const paper=i===0&&h.main&&!h.broker;
+    const hold=on[i]&&!paper&&(busy||exposed||!h.updated);
+    const el=$('hs'+i);el.className='hub-state '+(hold?'wait':on[i]?'on':'');
+    el.textContent=!on[i]?'Off':paper?'Paper':hold?'Entry hold':i===0&&!h.main_demo?'Broker':'Demo armed';
+    setText('hm'+i,labels[i]);setText('hr'+i,reasons[i]);
+    const b=$('hb'+i);b.textContent=on[i]?'Stop entries':'Arm demo';
+    b.disabled=hubBusy||(!on[i]&&(!local||!h.connected||!h.updated||!h.demo||!h.allowed||!!busy||
+      (i===1&&!h.access?.enabled)||(i===2&&!!d.conflict)||(i!==0&&h.broker&&!h.main_demo)));
+  }
+  const meters=$('hf2');meters.replaceChildren();
+  for(const symbol of ['XAUUSDm','BTCUSDm']){
+    const r=research?.markets?.[symbol]?.readiness;
+    const n=r?.available&&r.evaluated&&Number.isInteger(r.passed)&&Math.abs(liveClock()-r.as_of)<=4?r.passed:null;
+    const label=document.createElement('small');label.textContent=(symbol==='BTCUSDm'?'Bitcoin':'Gold')+' · '+(n??'—')+' / 6';meters.append(label);
+    const bar=document.createElement('div');bar.className='hub-bar';
+    for(let i=0;i<6;i++){const seg=document.createElement('i');if(i<n)seg.className='pass';bar.append(seg)}
+    meters.append(bar);
+  }
+  hubResults(h);
+}
+async function pollHub(){
+  if(!token||location.hash!=='#engines'||hubBusy||hubLoading)return;
+  const version=hubVersion,auth=token;hubLoading=true;
+  try{
+    const [h,r]=await Promise.all([api('engine-hub'),api('instant-scalp').catch(()=>null)]);
+    if(version!==hubVersion||auth!==token)return;
+    hubState=h;drawHub(h,r);
+  }catch(err){hubState=null;setText('hubGate','Status unavailable · '+err.message);for(let i=0;i<3;i++)$('hb'+i).disabled=true;}
+  finally{hubLoading=false}
+}
+async function hubControl(i){
+  if(hubBusy||(!hubState&&i!==-1))return;
+  const h=hubState,arm=i>=0&&![h.main||h.broker,!!h.scalp,h.instant.armed][i];
+  if(arm&&!confirm('Arm Aurum '+hubNames[i]+' on MT5 DEMO '+h.account+'? '+(i===2?h.instant.count+' positions per group. Lot cap: '+(h.instant.max_lot??'automatic')+'. ':i===1?'Strategy: '+scalpVariant.value+'. ':'')+'Orders may be sent automatically.'))return;
+  hubBusy=true;hubVersion++;
+  try{
+    if(i===-1)await api('settings',{armed:false});
+    if(i===0)await api('hub-main',{armed:arm,confirm:'DEMO',account:h.account});
+    if(i===1)await api('scalp-demo',{variant:arm?scalpVariant.value:null,account:h.account});
+    if(i===2)await api('instant-demo',{armed:arm,count:h.instant.count,max_lot:h.instant.max_lot??null,confirm:'DEMO',account:h.account});
+    setText('hubNotice',arm?'Demo requested. Checking broker readiness.':'Entries stopped. Existing positions were not closed.');
+  }catch(err){setText('hubNotice',err.message)}
+  finally{hubBusy=false;await pollHub();await refresh()}
+}
+for(let i=0;i<3;i++)$('hb'+i).onclick=()=>hubControl(i);
+$('hubStop').onclick=()=>hubControl(-1);
+setInterval(()=>{if(!document.hidden)pollHub()},3000);
 const appViews=[
   {key:'trading',title:'Overview',description:'Account, markets and bot controls',
     elements:[$('trading'),$('tradeControlCard'),$('companion'),$('portfolio'),$('paperMonitor'),$('decisions')]},
+  {key:'engines',title:'Engine Hub',description:'Demo execution and account activity',elements:[hub]},
   {key:'scalp',title:'Scalp',description:'Gold signals and demo execution',elements:[scalpPanel]},
   {key:'instant',title:'Instant Scalp',description:'Gold and Bitcoin analysis with MT5 demo execution',elements:[instantPanel]},
   {key:'accountTrades',title:'Trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
@@ -1869,6 +1983,7 @@ for(const grid of $('workspace').querySelectorAll(':scope > .grid')){
 function selectView(){
   const requested=location.hash.slice(1);
   const key=['strategies','updates','riskPanel'].includes(requested)?'settings':requested;
+  if(key==='engines' && token)pollHub();
   if(key==='scalp' && token)renderScalpResearch();
   if(key==='instant' && token)pollInstant(true);
   const active=appViews.find(view=>view.key===key)||appViews[0];

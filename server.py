@@ -38,12 +38,74 @@ legacy_recovery={}
 VERSION='0.32.10-demo-test'
 
 def instant_conflict():
-    # Paper-only Main never sends orders. Keep broker entry engines mutually exclusive.
-    if state.get('live'):
-        return 'Aurum Main broker orders are enabled. Disable Main broker orders first.'
-    if demo_arm:
-        return 'Regular Aurum Scalp MT5 demo is armed. Disarm regular Scalp demo first.'
+    if state.get('live') and not state.get('hub_demo'):
+        return 'Aurum Main broker orders are enabled. Use Main Demo in Engine Hub.'
+    if demo_arm and not demo_arm.get('account'):
+        return 'Regular Aurum Scalp MT5 demo account is unverified.'
     return None
+
+def hub_wait(adapter,account):
+    """Only the serial broker worker reads MT5. No delayed signal is queued."""
+    key=instant_demo.identity(account)
+    adapter.check_demo(account)
+    groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
+    if any(g.get('outstanding') or g.get('status')!='complete' for g in groups):
+        return 'Waiting for Instant positions or order confirmation.'
+    positions,orders=instant_demo.portfolio(adapter)
+    pending=state.get('hub_receipts',{}).get(key)
+    if pending:
+        order=pending.get('order')
+        if not order:return 'Uncertain broker submission. Inspect MT5 before further entries.'
+        rows=adapter.mt5.history_deals_get(ticket=order)
+        entries=[d for d in rows or () if d.order==order and d.entry==0 and d.magic==pending['magic'] and d.symbol==pending['symbol']]
+        if not entries:return 'Waiting for the accepted broker order to appear in history.'
+        if not positions and not orders:
+            for pid in {d.position_id for d in entries}:
+                deals=adapter.mt5.history_deals_get(position=pid)
+                linked=[d for d in deals or () if d.position_id==pid and d.type in (0,1)]
+                ins=[d for d in linked if d.entry==0]
+                outs=[d for d in linked if d.entry in (1,3)]
+                if (not pid or not outs or len(ins)+len(outs)!=len(linked)
+                        or {d.ticket for d in ins}!={d.ticket for d in entries if d.position_id==pid}
+                        or any(d.symbol!=pending['symbol'] or not 0<d.volume<float('inf') for d in linked)
+                        or abs(sum(d.volume for d in ins)-sum(d.volume for d in outs))>1e-8):
+                    return 'Waiting for full broker closure confirmation.'
+            adapter.check_demo(account)
+            positions,orders=instant_demo.portfolio(adapter)
+            if not positions and not orders:
+                del state['hub_receipts'][key]
+                try:write_state()
+                except Exception:
+                    state['hub_receipts'][key]=pending
+                    raise
+    if positions or orders:return 'Waiting for Gold and Bitcoin exposure to clear.'
+    return None
+
+def hub_gate(adapter,account,magic,stage,result=None):
+    if not account:raise RuntimeError('Missing execution account.')
+    key=instant_demo.identity(account)
+    if stage=='limit':
+        return min(result,instant_demo.DAILY_RISK*100) if instant_demo_arm else result
+    if stage=='received':
+        pending=state.get('hub_receipts',{}).get(key)
+        if pending and result and getattr(result,'order',0):
+            pending['order']=int(result.order)
+            write_state()
+        return
+    if magic!=demo.MAGIC and not state.get('hub_demo'):
+        groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
+        if any(g.get('outstanding') or g.get('status')!='complete' for g in groups):
+            raise RuntimeError('Previous Instant exposure is unresolved.')
+        if state.get('hub_receipts',{}).get(key):raise RuntimeError('Previous demo order is still unresolved.')
+        if instant_demo_arm or demo_arm:raise RuntimeError('Use Main Demo in Engine Hub.')
+        return
+    if magic!=demo.MAGIC and state.get('hub_demo')!=key:raise RuntimeError('Main Demo account changed.')
+    reason=hub_wait(adapter,account)
+    if reason:raise RuntimeError(reason)
+    if stage=='reserve':
+        adapter.check_demo(account)
+        state.setdefault('hub_receipts',{})[key]=dict(magic=magic,symbol=adapter.symbol,time=time.time())
+        write_state()
 
 def stop_instant(reason, blocked=True):
     was_armed=bool(instant_demo_arm)
@@ -178,6 +240,10 @@ def process_instant(account):
         if not candidate:
             instant_demo_status['message']='Waiting for a fresh Gold or Bitcoin signal.'
             return
+        wait=hub_wait(broker,account) if state.get('hub_receipts',{}).get(key) or state.get('hub_demo') or demo_arm else None
+        if wait:
+            instant_demo_status['message']=wait
+            return
         instant_demo_status['message']=instant_demo.run(broker.for_symbol(candidate['symbol']),account,candidate,
               instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log,max_lot=instant_demo_arm.get('max_lot'))
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
@@ -209,6 +275,10 @@ def process_demo(account):
     for result in gold.close_expired_patterns(demo.MAGIC,account,scalp_demo=True):
         log('scalp_demo_exit',result)
     if demo_arm:
+        wait=hub_wait(gold,account)
+        if wait:
+            snapshot['demo_status']=wait
+            return
         snapshot['demo_status']=demo.run(gold,account,live_feed.read(),demo_arm['variant'],
                                          demo_arm['at'],state,write_state,log)
 
@@ -479,6 +549,7 @@ def worker(symbol):
     while True:
         try:
             if broker is None:broker=MT5Broker(symbol)
+            broker.entry_gate=hub_gate
             status=broker.status()
             if not status['connected']:
                 raise RuntimeError('MT5 terminal is disconnected.')
@@ -488,7 +559,10 @@ def worker(symbol):
                 refresh_account_trades(broker.mt5)
                 account_poll=time.monotonic()
             with lock:
-                process_instant((status['account'],status['server']))
+                pair=(status['account'],status['server'])
+                if state.get('hub_receipts',{}).get(instant_demo.identity(pair)) and status.get('is_demo') and status['trade_allowed']:
+                    hub_wait(broker,pair)
+                process_instant(pair)
             run_training(broker.mt5)
             status=broker.status()
             if not status['connected']:raise RuntimeError('MT5 disconnected during training.')
@@ -558,6 +632,9 @@ def worker(symbol):
                 strategy=strategy_book.active()
                 account=(status['account'],status['server'])
                 if state['armed'] and state['live']:
+                    if state.get('hub_demo'):
+                        if state['hub_demo']!=instant_demo.identity(account):raise RuntimeError('Main Demo account changed.')
+                        broker.check_demo(account)
                     for market in SUPPORTED_SYMBOLS:
                         try:
                             for result in broker.for_symbol(market).close_expired_patterns(state['magic'],account):
@@ -712,6 +789,24 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
             return
         with lock:
+            if path=='/api/engine-hub':
+                a=snapshot.get('account') or {}
+                key=instant_demo.identity((a.get('account'),a.get('server')))
+                pending=state.get('hub_receipts',{}).get(key)
+                metrics=account_trades
+                fresh=(snapshot.get('connection')=='connected' and a.get('connected') and not metrics.get('error')
+                       and (metrics.get('account'),metrics.get('server'))==(a.get('account'),a.get('server'))
+                       and 0<=time.time()-metrics.get('updated_at',0)<=20)
+                self.reply(200,dict(account=key,connected=bool(a.get('connected') and snapshot.get('connection')=='connected'),
+                    demo=bool(a.get('is_demo')),allowed=bool(a.get('trade_allowed')),currency=a.get('currency'),
+                    main=bool(state['armed']),broker=bool(state['live']),main_demo=bool(state.get('hub_demo')==key and state['live']),
+                    main_reason=(snapshot.get('decision') or {}).get('reason'),symbols=snapshot.get('execution_symbols'),
+                    scalp=demo_arm.get('variant'),scalp_reason=snapshot.get('demo_status'),access=scalp_access(),
+                    instant=instant_status(),pending=('Scalp' if pending.get('magic')==demo.MAGIC else 'Main') if pending else None,
+                    positions=metrics.get('positions') if fresh else None,orders=metrics.get('orders') if fresh else None,
+                    deals=metrics.get('deals',[]) if fresh else [],updated=metrics.get('updated_at') if fresh else None,
+                    daily=min(state['daily_limit'],instant_demo.DAILY_RISK*100) if instant_demo_arm else state['daily_limit'],risk=state['risk_percent']))
+                return
             if path=='/api/status':
                 self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access(),demo_variant=demo_arm.get('variant'),
                               member_paper_main=bool(paired_controls(snapshot.get('account')).get('main'))),'settings':state})
@@ -771,7 +866,7 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get('enabled') is not False:raise ValueError('Instant Scalp supports MT5 Demo and locked MT5 Live only. Internal research runs automatically.')
                     self.reply(200,instant_modes(instant_observer.control(False,body.get('count'))))
                 return
-            if self.path=='/api/instant-demo':
+            if self.path in ('/api/instant-demo','/api/hub-main'):
                 # Only local admin can arm; authenticated remote clients may disarm.
                 port=self.server.server_address[1]
                 local_hosts=(f'127.0.0.1:{port}',f'localhost:{port}')
@@ -782,6 +877,25 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(403,{'error':'Use the local trading dashboard on the MT5 PC.'});return
                 with lock:
                     if type(body.get('armed')) is not bool:raise ValueError('Expected an explicit demo arm or disarm.')
+                    if self.path=='/api/hub-main':
+                        a=snapshot.get('account') or {}
+                        key=instant_demo.identity((a.get('account'),a.get('server')))
+                        if body['armed']:
+                            if (body.get('confirm')!='DEMO' or body.get('account')!=key or not a.get('is_demo')
+                                    or not a.get('trade_allowed') or not a.get('connected') or not snapshot.get('bars')
+                                    or snapshot.get('connection')!='connected' or not broker or state.get('live')
+                                    or training_status['status'] in ('queued','running') or restart_required or update_lock.locked()):
+                                raise ValueError('Use a connected, trade-enabled MT5 demo account with Main broker orders off.')
+                            if member_lease:member_lease['main']=False
+                            state.update(armed=True,live=True,hub_demo=key)
+                        else:state.update(armed=False,live=False,hub_demo=None)
+                        try:write_state()
+                        except Exception:
+                            state.update(armed=False,live=False,hub_demo=None)
+                            raise
+                        log('hub_main',dict(armed=body['armed']))
+                        self.reply(200,{'armed':state['armed']})
+                        return
                     if not body['armed']:
                         stop_instant('Demo entries off; existing owned demo positions remain protected.',blocked=False)
                     else:
@@ -824,7 +938,9 @@ class Handler(BaseHTTPRequestHandler):
                     if (snapshot.get('connection')!='connected' or not account.get('connected')
                             or body.get('account')!=f"{account['server']}:{account['account']}"):
                         raise ValueError('MT5 account changed or disconnected.')
-                    if state['armed'] or state['live']:
+                    hub_owner=bool(state.get('hub_demo')==body['account'] and state['armed'] and state['live'] and account.get('is_demo'))
+                    local_paper=state['armed'] and not state['live']
+                    if (state['armed'] or state['live']) and not (hub_owner or local_paper):
                         member_lease.clear()
                         raise ValueError('Local execution controls take priority. Disarm locally to use member paper controls.')
                     if self.path=='/api/member-permit':
@@ -839,7 +955,7 @@ class Handler(BaseHTTPRequestHandler):
                         member_lease.clear()
                         raise ValueError('Waiting for local training or restart.')
                     member_lease.update(account=body['account'],premium=body['premium'],
-                           main=body['premium'] and body['main'],scalp=body['premium'] and body['scalp'],
+                           main=not (hub_owner or local_paper) and body['premium'] and body['main'],scalp=body['premium'] and body['scalp'],
                            expires=time.monotonic()+45)
                     self.reply(200,{'main':member_lease['main'],'scalp':member_lease['scalp']})
                 return
@@ -852,7 +968,7 @@ class Handler(BaseHTTPRequestHandler):
                         demo_arm.clear()
                         snapshot['demo_status']='Demo entries off.'
                     else:
-                        if instant_demo_arm:raise ValueError('Disarm Instant MT5 demo first.')
+                        if state.get('live') and not state.get('hub_demo'):raise ValueError('Use Main Demo in Engine Hub.')
                         access=scalp_access()
                         if not access.get('enabled') or access.get('account')!=body.get('account'):
                             raise ValueError('Enable Scalp for the connected account first.')
@@ -894,7 +1010,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Training is already queued or running.')
                     if instant_demo_arm or instant_demo_status.get('open'):raise ValueError('Pause Instant demo and wait for its positions to close before training.')
                     demo_arm.clear()
-                    state.update(armed=False,live=False)
+                    state.update(armed=False,live=False,hub_demo=None)
                     write_state()
                     training_status.update(status='queued',message='Training queued. Bot disarmed.')
                     self.reply(202,training_status)
@@ -903,8 +1019,10 @@ class Handler(BaseHTTPRequestHandler):
                 if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance'}:raise ValueError('Unknown setting.')
                 with lock:
                     changes={}
-                    if instant_demo_arm and (body.get('live') is True or (body.get('armed') is True and body.get('live',state['live']) is True)):
-                        raise ValueError('Disarm Instant MT5 demo first before enabling Main broker orders.')
+                    if state.get('hub_demo') and state.get('live') and body.get('live') is True:
+                        raise ValueError('Stop Main Demo in Engine Hub before switching execution mode.')
+                    if (instant_demo_arm or demo_arm) and (body.get('live') is True or (body.get('armed') is True and body.get('live',state['live']) is True)):
+                        raise ValueError('Disarm Instant MT5 demo first and stop Scalp, or use Main Demo in Engine Hub.')
                     if 'appearance' in body:
                         if body['appearance'] not in ('ambient','classic'):raise ValueError('Choose Ambient or Classic.')
                         changes['appearance']=body['appearance']
@@ -932,10 +1050,13 @@ class Handler(BaseHTTPRequestHandler):
                         if changes.get('live'):
                             raise ValueError('Disarm disables live orders. Enable live orders separately when ready.')
                         changes['live']=False
-                    if 'armed' in changes or 'live' in changes:
-                        changes['member_permit']=None
-                        member_lease.clear()
-                    if changes.get('armed') is False or changes.get('live') is False:
+                    if changes.get('armed') is False or changes.get('live',state['live']):
+                        if 'armed' in changes or 'live' in changes:
+                            changes['member_permit']=None
+                            member_lease.clear()
+                    if 'live' in changes or 'armed' in changes:
+                        if changes.get('live') is not None or changes.get('armed') is False:changes['hub_demo']=None
+                    if changes.get('armed') is False:
                         demo_arm.clear()
                     if changes.get('armed') is False and instant_demo_arm:
                         stop_instant('All broker entry controls were explicitly disarmed.',blocked=False)
@@ -990,7 +1111,7 @@ def load_market(symbol):
     STATE_FILE=market_dir/'state.json'
     LOG_FILE=market_dir/'events.jsonl'
     state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
-    state.update(armed=False,live=False)
+    state.update(armed=False,live=False,hub_demo=None)
     strategy_book=StrategyBook(market_dir/'strategies.json',name=f'{symbol} structure')
     if not state.get('pattern_execution_migrated'):
         if strategy_book.active()['rules'].get('engine')!='patterns':

@@ -26,6 +26,88 @@ class WebAppTests(unittest.TestCase):
         cls.thread.join()
         server.TOKEN=cls.token
 
+    def test_hub_three_demo_arms_and_independent_stops(self):
+        pair=(42,'Demo')
+        a=dict(account=42,server='Demo',is_demo=True,connected=True,trade_allowed=True)
+        state=dict(server.DEFAULT)
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
+        def post(path,**body):
+            req=Request(self.url+'/api/'+path,json.dumps(body).encode(),headers)
+            with urlopen(req) as resp:return json.load(resp)
+        observer=Mock()
+        observer.read.return_value={}
+        body=dict(account='Demo:42',armed=True,confirm='DEMO')
+        with patch.multiple(server,state=state,snapshot=dict(connection='connected',account=a,bars=100),
+                broker=Mock(),instant_observer=observer,instant_demo_arm={},instant_demo_status={},demo_arm={},
+                member_lease={},training_status={'status':'completed'},restart_required=False), patch.object(server,'write_state'), patch.object(server,'log'), patch.object(server,'scalp_access',return_value=dict(enabled=True,account='Demo:42')):
+            a['is_demo']=False
+            with self.assertRaises(HTTPError):post('hub-main',**body)
+            a['is_demo']=True
+            post('hub-main',**body)
+            post('member-permit',account='Demo:42')
+            self.assertEqual(post('member-control',account='Demo:42',main=True,scalp=True,premium=True),dict(main=False,scalp=True))
+            post('scalp-demo',account='Demo:42',variant='daily')
+            post('instant-demo',count=3,**body)
+            with urlopen(Request(self.url+'/api/engine-hub',headers=headers)) as resp:hub=json.load(resp)
+            self.assertTrue(hub['main_demo'] and hub['instant']['armed'] and hub['scalp'])
+            self.assertEqual(hub['daily'],.5)
+            post('hub-main',armed=False)
+            self.assertFalse(state['armed'])
+            self.assertTrue(server.demo_arm and server.instant_demo_arm)
+            post('scalp-demo',variant=None)
+            self.assertTrue(server.instant_demo_arm)
+            post('settings',armed=False)
+            self.assertFalse(server.instant_demo_arm)
+
+    def test_hub_pattern_order_gate_propagates_and_rechecks_demo(self):
+        from test_execution import FakeMT5
+        from broker import MT5Broker
+        pair=(123,'Exness-test')
+        mt=FakeMT5()
+        mt.ACCOUNT_TRADE_MODE_DEMO=0
+        mt.account.trade_mode=0
+        parent=object.__new__(MT5Broker)
+        parent.mt5=mt
+        parent.entry_gate=server.hub_gate
+        adapter=parent.for_symbol('XAUUSDm')
+        state=dict(server.DEFAULT,armed=True,live=True,hub_demo='Exness-test:123')
+        def submit():
+            return adapter.execute(1,1,.25,1,1,526041,dry_run=False,expected_account=pair)
+        with patch.multiple(server,state=state,instant_demo_arm={'account':pair},demo_arm={}),patch.object(server,'write_state'):
+            mt.account.trade_mode=2
+            with self.assertRaisesRegex(RuntimeError,'matching MT5 demo'):submit()
+            self.assertFalse(mt.sent)
+            mt.account.trade_mode=0
+            mt.history_deals_get=lambda *args,**kwargs:[]
+            submit()
+            self.assertEqual(len(mt.sent),1)
+            with self.assertRaisesRegex(RuntimeError,'appear in history'):submit()
+            self.assertEqual(len(mt.sent),1)
+
+    def test_hub_blocks_other_market_and_uncertain_receipt(self):
+        from types import SimpleNamespace as Row
+        adapter=Mock()
+        pair=(42,'Demo')
+        adapter.symbol='BTCUSDm'
+        adapter.mt5.positions_get.return_value=[Row(symbol='XAUUSDm')]
+        adapter.mt5.orders_get.return_value=[]
+        with patch.multiple(server,state=dict(server.DEFAULT,hub_demo='Demo:42'),instant_demo_arm={'account':pair}),patch.object(server,'write_state'):
+            with self.assertRaisesRegex(RuntimeError,'exposure'):
+                server.hub_gate(adapter,pair,526041,'reserve')
+            adapter.mt5.positions_get.return_value=[]
+            server.hub_gate(adapter,pair,526041,'reserve')
+            self.assertIn('Uncertain',server.hub_wait(adapter,pair))
+            server.hub_gate(adapter,pair,526041,'received',Row(order=123))
+            adapter.mt5.history_deals_get.return_value=[]
+            self.assertIn('history',server.hub_wait(adapter,pair))
+            entry=Row(order=123,entry=0,magic=526041,symbol='BTCUSDm',position_id=44,ticket=1,type=0,volume=.01)
+            exit_row=Row(entry=1,symbol='BTCUSDm',position_id=44,ticket=2,type=1,volume=.01)
+            adapter.mt5.history_deals_get.side_effect=lambda **kw:[entry] if 'ticket' in kw else [entry,exit_row]
+            self.assertIsNone(server.hub_wait(adapter,pair))
+            self.assertFalse(server.state['hub_receipts'])
+            self.assertEqual(server.hub_gate(adapter,pair,526041,'limit',1),.5)
+            adapter.mt5.order_send.assert_not_called()
+
     def test_disarm_clears_live_flag_and_allows_paired_paper_control(self):
         account=dict(server='Demo',account=42,connected=True)
         state=dict(server.DEFAULT,armed=True,live=True,member_permit=None)

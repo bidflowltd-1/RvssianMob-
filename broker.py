@@ -52,6 +52,7 @@ class MT5Broker:
             raise RuntimeError(f'{symbol} is unavailable on the current account.')
         adapter=object.__new__(MT5Broker)
         adapter.mt5=self.mt5
+        adapter.entry_gate=getattr(self,'entry_gate',None)
         adapter.symbol=symbol
         return adapter
     def bars(self,count=H1_HISTORY):
@@ -63,6 +64,7 @@ class MT5Broker:
         account=m.account_info();terminal=m.terminal_info();symbol=m.symbol_info(self.symbol)
         if not account or not terminal or not symbol:raise RuntimeError('MT5 account, terminal or symbol info unavailable.')
         return dict(account=int(account.login),server=account.server,currency=account.currency,
+                    is_demo=getattr(account,'trade_mode',None)==getattr(m,'ACCOUNT_TRADE_MODE_DEMO',0),
                     equity=float(account.equity),balance=float(account.balance),
                     connected=bool(terminal.connected),trade_allowed=bool(terminal.trade_allowed and account.trade_allowed),
                     terminal_trade_allowed=bool(terminal.trade_allowed),account_trade_allowed=bool(account.trade_allowed),
@@ -99,6 +101,8 @@ class MT5Broker:
             validate_scalp_tick(tick,plan,direction)
         elif tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds the active strategy limit.')
         net=self.day_net();start_balance=status['balance']-net
+        if not dry_run and getattr(self,'entry_gate',None):
+            daily_limit=self.entry_gate(self,expected_account,magic,'limit',daily_limit)
         remaining=start_balance*daily_limit/100+net
         cash=min(status['equity']*risk_percent/100,remaining)
         if cash<=0:raise RuntimeError('Daily loss budget is exhausted.')
@@ -151,11 +155,15 @@ class MT5Broker:
             if direction*(final_price-worst_entry)>0:
                 raise RuntimeError('Price moved beyond the sized risk allowance.')
         if self.occupied():raise RuntimeError('A position or pending order appeared during order checking.')
+        gate=getattr(self,'entry_gate',None)
+        if gate:gate(self,expected_account,magic,'check')
         if before_submit:before_submit(request)
         if scalp_demo:
             validate_scalp_tick(m.symbol_info_tick(self.symbol),plan,direction,worst_entry)
             self.check_demo(expected_account)
+        if gate:gate(self,expected_account,magic,'reserve')
         result=m.order_send(request)
+        if gate:gate(self,expected_account,magic,'received',result)
         if result is None or result.retcode not in (m.TRADE_RETCODE_DONE,m.TRADE_RETCODE_DONE_PARTIAL,m.TRADE_RETCODE_PLACED):
             raise RuntimeError(f'Broker rejected order: {result}')
         return dict(mode='live',order=int(result.order),deal=int(result.deal),retcode=int(result.retcode),
