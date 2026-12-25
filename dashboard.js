@@ -1652,7 +1652,7 @@ function drawInstantMode(){
   $('instantCount').disabled=instantPending||live||Boolean(demo.armed);
   $('instantLot').disabled=instantPending||live||Boolean(demo.armed);
   const btn=$('instantDemo');
-  btn.disabled=instantPending||live||(!demo.armed&&(!local||!expectedAccount||Boolean(data.batch)||Boolean(data.enabled)||Boolean(demo.conflict)||Boolean(demo.legacy_pending)||!data.model));
+  btn.disabled=instantPending||live||(!demo.armed&&(!local||!expectedAccount||Boolean(data.batch)||Boolean(data.enabled)||Boolean(demo.conflict)||Boolean(demo.legacy_pending)||Boolean(demo.receipt_blocked)||!data.model));
   btn.textContent=live?'MT5 Live · Locked':demo.armed?'Disarm MT5 Demo':'Arm MT5 Demo';
   setText('instantDemoStatus',live?(data.live?.reason||'Live execution is locked pending broker validation.'):
     (demo.conflict&&!demo.armed?demo.conflict:demo.message||'Demo entries off.')+(!local?' · Arm on the host PC only.':''));
