@@ -64,6 +64,73 @@ class Tests(unittest.TestCase):
         self.c=dict(symbol="XAUUSDm",account=identity(ACCOUNT),stamp=NOW,direction=1,price=2000.01,distance=1.)
     def run_group(self,n=3):
         return run(self.a,ACCOUNT,self.c,NOW-1,n,self.state,self.save,self.log)
+    def test_delayed_receipt_holds_new_entries_without_disarm_then_recovers(self):
+        original=self.m.order_send
+        delayed=[]
+        def lag(request):
+            result=original(request)
+            delayed.append(self.m.positions.pop())
+            return result
+        self.m.order_send=lag
+        self.assertIn('awaiting receipt',self.run_group())
+        g=self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0]
+        with patch('time.time',return_value=NOW+16):
+            self.assertEqual(manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+16),0)
+        self.assertEqual(g['status'],'awaiting_confirmation')
+        self.assertEqual(len(self.m.sent),1)
+        with self.assertRaisesRegex(RuntimeError,'Unresolved'):
+            self.run_group()
+        self.m.positions.extend(delayed)
+        self.m.tick.time=NOW+20
+        with patch('time.time',return_value=NOW+20):
+            self.assertEqual(manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+20),1)
+        self.assertEqual(g['status'],'complete')
+        self.assertEqual(len(self.m.sent),1)
+
+    def test_closed_receipt_recovers_when_ticket_and_position_queries_stale(self):
+        original=self.m.order_send
+        def closed(request):
+            result=original(request)
+            pos=self.m.positions.pop()
+            self.m.deals.append(R(ticket=201,order=201,position_id=pos.identifier,symbol=pos.symbol,magic=0,
+                                  entry=1,volume=pos.volume,type=1,price=pos.tp))
+            return result
+        self.m.order_send=closed
+        self.m.history_deals_get=lambda *args,**kw: tuple(self.m.deals) if args else ()
+        self.assertIn('closed before confirmation',self.run_group())
+        g=self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0]
+        self.assertEqual(g['status'],'complete')
+        self.assertFalse(g['outstanding'])
+        self.assertEqual(len(self.m.sent),1)
+
+    def test_range_history_wrong_order_cannot_confirm(self):
+        original=self.m.order_send
+        def wrong(request):
+            result=original(request)
+            self.m.positions.clear()
+            self.m.deals[0].order=888
+            return result
+        self.m.order_send=wrong
+        self.m.history_deals_get=lambda *args,**kw: tuple(self.m.deals) if args else ()
+        with self.assertRaisesRegex(RuntimeError,'accepted deal differs'):
+            self.run_group()
+        self.assertEqual(len(self.m.sent),1)
+
+    def test_range_history_partial_close_stays_unconfirmed(self):
+        original=self.m.order_send
+        def partial(request):
+            result=original(request)
+            pos=self.m.positions.pop()
+            self.m.deals.append(R(ticket=201,order=201,position_id=pos.identifier,symbol=pos.symbol,magic=0,
+                                  entry=1,volume=pos.volume/2,type=1,price=pos.tp))
+            return result
+        self.m.order_send=partial
+        self.m.history_deals_get=lambda *args,**kw: tuple(self.m.deals) if args else ()
+        self.assertIn('awaiting receipt',self.run_group())
+        g=self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0]
+        self.assertFalse(g['receipts'][0]['confirmed'])
+        self.assertEqual(len(self.m.sent),1)
+
     def test_receipts_persisted_before_delayed_position_confirmation(self):
         original=self.m.order_send
         delayed=[]
@@ -99,9 +166,9 @@ class Tests(unittest.TestCase):
         g=self.state["instant_demo_ledger"][identity(ACCOUNT)]["groups"][0]
         self.assertFalse(g['receipts'][0]['confirmed'])
         self.assertFalse(g['tickets'])
-        with patch('time.time',return_value=NOW+16):
+        with patch('time.time',return_value=NOW+121):
             with self.assertRaisesRegex(RuntimeError,'confirmation is delayed'):
-                manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+16)
+                manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+121)
         self.assertFalse(g['tickets'])
 
     def test_receipt_with_missing_stop_disarms_without_adoption(self):
