@@ -469,7 +469,8 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     deviation=10
     worst=entry+direction*(deviation*float(info.point)+.10*distance)
     realized=adapter.day_net()
-    cash=min(float(a.equity)*GROUP_RISK,(float(a.balance)-realized)*DAILY_RISK+realized)
+    daily=min(DAILY_RISK,float(state.get("daily_limit",100))/100)
+    cash=min(float(a.equity)*GROUP_RISK,(float(a.balance)-realized)*daily+realized)
     minvol=float(info.volume_min)
     step=float(info.volume_step)
     if not all(isfinite(v) and v>0 for v in (cash,minvol,step,float(info.point))):
