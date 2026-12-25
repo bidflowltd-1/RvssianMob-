@@ -62,6 +62,12 @@ class MarketFeed:
                 self.review['history_days']=(day-bars[0].time)/DAY
                 self.review_day = day
             self.latest = {key:plan for _,key,plan in all_plans(bars[-400:],latest_only=True)}
+            # Read-only study. A failure must never remove a regular Scalp signal.
+            try:
+                from trendline import snapshot
+                self.trendline = snapshot(bars)
+            except Exception as exc:
+                self.trendline = dict(status=f'Trendline unavailable: {exc}')
             self.minute = minute
         signals, risky = {}, {}
         spread = quotes['ask']-quotes['bid']
@@ -81,7 +87,8 @@ class MarketFeed:
                 risky[key]=dict(plan, entry=entry, reasons=reasons)
             else:
                 signals[key] = dict(plan, entry=entry, symbol=symbol)
-        return dict(signals=signals,risky=risky,review=self.review,session=current_session)
+        return dict(signals=signals,risky=risky,review=self.review,session=current_session,
+                    trendline=self.trendline)
 
 
 class ScalpFeed:
