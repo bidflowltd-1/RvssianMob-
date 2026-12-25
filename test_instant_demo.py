@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace as R
 from unittest.mock import Mock,patch
-from instant_demo import run,manage,MAGIC,TAG,identity,budget,EntryWait
+from instant_demo import run,manage,MAGIC,TAG,identity,budget,EntryWait,reconcile_legacy_history
 
 NOW=2000000000.
 ACCOUNT=(123,'Exness-Demo')
@@ -22,15 +22,16 @@ class Fake:
         self.tick=R(bid=2000.,ask=2000.01,time=NOW)
         self.btc_info=R(**vars(self.info));self.btc_info.currency_base="BTC"
         self.btc_tick=R(bid=30000.,ask=30000.01,time=NOW)
-        self.positions=[];self.orders=[];self.sent=[];self.deals=[]
+        self.positions=[];self.orders=[];self.sent=[];self.deals=[];self.historical_orders=[]
         self.fail=False
     def account_info(self):return self.a
     def symbol_info(self,s):return self.btc_info if s=="BTCUSDm" else self.info
     def symbol_info_tick(self,s):return self.btc_tick if s=="BTCUSDm" else self.tick
     def positions_get(self,**kw):return tuple(p for p in self.positions if not kw.get("symbol") or p.symbol==kw["symbol"])
     def orders_get(self,**kw):return tuple(p for p in self.orders if not kw.get("symbol") or p.symbol==kw["symbol"])
-    def history_deals_get(self,**kw):
+    def history_deals_get(self,*args,**kw):
         return tuple(d for d in self.deals if ('ticket' not in kw or d.order==kw['ticket']) and ('position' not in kw or d.position_id==kw['position']))
+    def history_orders_get(self,*args,**kw):return tuple(self.historical_orders)
     def order_calc_profit(self,side,s,volume,price,stop):return -abs(price-stop)*100*volume
     def order_check(self,r):return R(retcode=0)
     def order_send(self,r):
@@ -143,6 +144,73 @@ class Tests(unittest.TestCase):
         self.assertEqual(manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW,legacy_events=events),0)
         self.assertEqual(group['status'],'complete')
         self.assertTrue(group['legacy_reconciled'])
+
+    def legacy_fixture(self):
+        group=dict(symbol='BTCUSDm',time=NOW-300,stamp=NOW-301,count=3,sent=1,status='reserved',outstanding=True,tickets=[])
+        self.state['instant_demo_ledger']={identity(ACCOUNT):dict(groups=[group],exits={},last_flat=0)}
+        for pid in (501,502):
+            self.m.deals.extend([R(ticket=pid,order=pid,position_id=pid,symbol='BTCUSDm',magic=MAGIC,entry=0,volume=.01,type=0,time=NOW-299),
+                                 R(ticket=pid+100,order=pid+100,position_id=pid,symbol='BTCUSDm',magic=0,entry=1,volume=.01,type=1,time=NOW-200)])
+            self.m.historical_orders.append(R(ticket=pid,position_id=pid,symbol='BTCUSDm',magic=MAGIC,state=4,comment=TAG,type=0))
+        return group
+
+    def recover_legacy(self):
+        return reconcile_legacy_history(self.a,ACCOUNT,self.state,self.save,self.log,NOW)
+
+    def test_broker_history_recovers_closed_legacy_without_logs(self):
+        g=self.legacy_fixture()
+        self.assertEqual(self.recover_legacy(),1)
+        self.assertEqual(g['status'],'complete')
+        self.assertFalse(g['outstanding'])
+        self.assertEqual(g['legacy_reconciliation']['position_ids'],[501,502])
+        self.assertEqual((g['sent'],g['count']),(1,3))
+        self.assertFalse(self.m.sent)
+        self.save.assert_called_once()
+
+    def test_broker_history_open_exposure_blocks(self):
+        g=self.legacy_fixture()
+        self.m.positions.append(R(symbol='BTCUSDm'))
+        with self.assertRaisesRegex(RuntimeError,'positions or pending'):
+            self.recover_legacy()
+        self.assertEqual(g['status'],'reserved')
+        self.save.assert_not_called()
+
+    def test_broker_history_partial_close_blocks(self):
+        g=self.legacy_fixture()
+        self.m.deals[1].volume=.005
+        with self.assertRaisesRegex(RuntimeError,'complete closure'):
+            self.recover_legacy()
+        self.assertEqual(g['status'],'reserved')
+
+    def test_broker_history_missing_order_blocks(self):
+        g=self.legacy_fixture()
+        self.m.historical_orders.pop()
+        with self.assertRaisesRegex(RuntimeError,'matched'):
+            self.recover_legacy()
+        self.assertEqual(g['status'],'reserved')
+
+    def test_broker_history_excess_positions_blocks(self):
+        g=self.legacy_fixture()
+        g['count']=1
+        with self.assertRaisesRegex(RuntimeError,'history proves'):
+            self.recover_legacy()
+        self.assertEqual(g['status'],'reserved')
+
+    def test_broker_history_never_clears_unresolved_modern_receipt(self):
+        g=self.legacy_fixture()
+        self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'].append(dict(g,receipts=[]))
+        with self.assertRaisesRegex(RuntimeError,'Modern receipt'):
+            self.recover_legacy()
+        self.assertEqual(g['status'],'reserved')
+
+    def test_broker_history_failed_save_restores_legacy_group(self):
+        g=self.legacy_fixture()
+        self.save.side_effect=RuntimeError('disk failure')
+        with self.assertRaisesRegex(RuntimeError,'disk failure'):
+            self.recover_legacy()
+        self.assertEqual(g['status'],'reserved')
+        self.assertTrue(g['outstanding'])
+        self.assertNotIn('legacy_reconciliation',g)
 
     def test_explicit_lot_cap_never_exceeds_auto_risk(self):
         result=run(self.a,ACCOUNT,self.c,NOW-1,3,self.state,self.save,self.log,max_lot=.02)
