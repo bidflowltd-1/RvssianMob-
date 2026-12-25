@@ -1,5 +1,12 @@
 # Instant Scalp: MT5 execution modes
 
+## Continuation research and demo exits
+
+For each account and market, qualifying signals start non-overlapping paired quote paths at least 190 seconds apart. A gap over ten seconds, account change or restart discards an unfinished comparison. R is the initial stop distance. The baseline uses a 0.39R target and 90 seconds. The alternative uses 1.20R and at most 180 seconds. Both use executable bid/ask quotes, a 0.04R cost allowance, and a tightening stop from 0.24R. The alternative allows a 0.30R trailing gap above 0.54R without loosening an existing stop. Beyond 90 seconds the trade must maintain at least 0.39R movement and a stop locking at least 0.09R. Broker fills, gaps, fees and worker latency can differ from sampled paths.
+
+Daily training compares the exits using signed momentum, path efficiency, quote pressure, range location and spread features. This is a proxy for market activity, not an order book. The newest quarter is reserved for validation with an embargo. The model requires at least 240 comparisons across three UTC days, improved Brier score, at least 20 selected holdout examples and positive incremental performance after removing the largest gain. Thresholds are experimental. Only qualifying new demo signals with strong efficiency and controlled spread can use the extended target. Existing positions retain their original policy. No changes to entry filters, sizing, stop distance, Main, regular Scalp or real-money permissions.
+
+
 The Instant Scalp dashboard offers two modes: **MT5 Demo**, which places actual orders on a virtual-funds MT5 demo account, and **MT5 Live (real money)**, which remains locked until live execution is implemented and validated. No selectable paper-trading mode. Internal learning from sampled Gold (XAUUSDm) and Bitcoin (BTCUSDm) quotes, with independent databases and research histories continues automatically; historical research and simulations remain in local storage and no new paper groups can be enabled through the supported application API.
 
 The six entry checks are 30-second/2-minute/5-minute direction alignment, recent impulse, signed quote pressure, directional path efficiency, range position, and spread/cost. They are sampled quote proxies, not independent proof, exchange volume or true market-wide order flow. The learning model may veto a candidate; its chronological holdout and embargo reject weak historical candidates. This is exploratory research, not proof of future profitability.
