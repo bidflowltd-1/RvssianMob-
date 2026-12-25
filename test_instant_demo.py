@@ -426,6 +426,37 @@ class Tests(unittest.TestCase):
         manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+91)
         self.assertEqual([p.ticket for p in self.m.positions],[1])
         self.assertEqual(len(self.m.sent),4)
+    def test_runner_only_extends_after_locked_profit(self):
+        self.c.update(runner=True,runner_score=.78)
+        self.run_group(1)
+        p=self.m.positions[0]
+        self.assertAlmostEqual(p.sl,1999.01,places=1)
+        self.assertGreaterEqual(p.tp,2001.20)
+        for seconds,price in [(50,2000.51),(95,2000.81),(120,2000.72)]:
+            self.m.tick.time=NOW+seconds
+            self.m.tick.bid=price
+            self.m.tick.ask=price+.01
+            old=p.sl
+            manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+seconds)
+            self.assertGreaterEqual(p.sl,old)
+            self.assertGreater(p.sl,p.price_open)
+            self.assertEqual(len(self.m.positions),1)
+        self.m.tick.time=NOW+180
+        manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+180)
+        self.assertFalse(self.m.positions)
+
+    def test_runner_without_protected_profit_times_out_normally(self):
+        self.c.update(runner=True,runner_score=.8)
+        self.run_group(1)
+        self.m.tick.time=NOW+90
+        manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+90)
+        self.assertFalse(self.m.positions)
+
+    def test_low_score_preserves_standard_target(self):
+        self.c.update(runner=True,runner_score=.4)
+        self.run_group(1)
+        self.assertLess(self.m.positions[0].tp,2000.5)
+
     def test_trailing_tightens_only_owned(self):
         self.run_group(1)
         old=self.m.positions[0].sl
