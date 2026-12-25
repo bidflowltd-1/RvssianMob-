@@ -77,6 +77,43 @@ class WebAppTests(unittest.TestCase):
             observer.control.assert_not_called()
             post({'enabled':False,'count':3})
             observer.control.assert_called_once_with(False,3)
+    def test_receipt_wait_retains_existing_arm_and_blocks_new_entries(self):
+        account=(42,'Demo')
+        receipt=dict(time=1,accepted_at=1,confirmed=False)
+        group=dict(symbol='BTCUSDm',time=1,stamp=1,count=3,sent=1,status='awaiting_confirmation',outstanding=True,tickets=[],receipts=[receipt])
+        state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':dict(groups=[group],exits={},last_flat=0)})
+        arm=dict(account=account,count=3,at=1)
+        observer=Mock()
+        observer.read.return_value={}
+        with patch.multiple(server,state=state,instant_demo_arm=arm,instant_demo_status={},legacy_recovery={},
+                            broker=Mock(),demo_arm={},member_lease={},instant_observer=observer,training_status={'status':'completed'},restart_required=False), patch.object(server,'write_state'), patch.object(server,'log'), patch.object(server.instant_demo,'manage',return_value=0), patch.object(server.instant_demo,'guard'), patch.object(server,'choose_candidate',return_value=None) as choose, patch.object(server.instant_demo,'run') as run:
+            server.process_instant(account)
+            self.assertTrue(server.instant_demo_arm)
+            self.assertIn('temporarily held',server.instant_demo_status['message'])
+            choose.assert_not_called()
+            run.assert_not_called()
+            group.update(status='complete',outstanding=False)
+            receipt['confirmed']=True
+            server.process_instant(account)
+            self.assertTrue(server.instant_demo_arm)
+            choose.assert_called_once()
+            run.assert_not_called()
+
+    def test_disarmed_worker_reports_receipt_recovered_without_rearming(self):
+        account=(42,'Demo')
+        group=dict(symbol='BTCUSDm',time=1,stamp=1,count=3,sent=1,status='awaiting_confirmation',outstanding=True,tickets=[],receipts=[dict(confirmed=False)])
+        state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':dict(groups=[group],exits={},last_flat=0)})
+        def reconcile(*args,**kwargs):
+            group.update(status='complete',outstanding=False)
+            group['receipts'][0]['confirmed']=True
+            return 0
+        with patch.multiple(server,state=state,instant_demo_arm={},instant_demo_status={},legacy_recovery={},
+                            broker=Mock(),demo_arm={},member_lease={},training_status={'status':'completed'},restart_required=False), patch.object(server.instant_demo,'manage',side_effect=reconcile), patch.object(server.instant_demo,'run') as run:
+            server.process_instant(account)
+            self.assertFalse(server.instant_demo_arm)
+            self.assertIn('receipt verified',server.instant_demo_status['message'])
+            run.assert_not_called()
+
     def test_legacy_worker_recovers_without_arming(self):
         account=(42,'Demo')
         group=dict(symbol='BTCUSDm',time=1,stamp=1,count=3,sent=1,status='reserved',outstanding=True,tickets=[])
