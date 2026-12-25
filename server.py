@@ -34,6 +34,7 @@ from instant_scalp import choose_candidate
 instant_demo_arm={}
 instant_demo_status={'armed':False,'message':'Demo entries off.','open':0,'stop_reason':None,'stopped_at':None,'last_entry_wait':None,'last_entry_wait_at':None}
 demo_arm={}
+legacy_recovery={}
 VERSION='0.32.10-demo-test'
 
 def instant_conflict():
@@ -87,6 +88,8 @@ def instant_status():
                 report['performance']=dict(markets=trades['instant_performance'],currency=trades.get('currency'),
                                            updated_at=trades['updated_at'],history_from=trades.get('history_from'))
         book=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{'groups':[]})
+        report['legacy_pending']=sum('receipts' not in g and g.get('status')!='complete' for g in book.get('groups',[]))
+        report['legacy_recovery']=legacy_recovery.get(instant_demo.identity(account))
         # A stable read of already persisted/reserved attempts; no native broker calls in HTTP.
         groups=[dict(g) for g in book.get('groups',[])]
         now=time.time()
@@ -126,9 +129,30 @@ def process_instant(account):
         return
     try:
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
+        key=instant_demo.identity(account)
+        had_legacy=any('receipts' not in g and g.get('status')!='complete' for g in groups)
+        if had_legacy:
+            if instant_demo_arm:
+                stop_instant('Legacy Instant history must be reconciled before new entries.')
+            info=legacy_recovery.get(key,{})
+            now=time.time()
+            if instant_conflict() or training_status['status'] in ('queued','running') or restart_required or update_lock.locked():
+                legacy_recovery[key]=dict(status='waiting',message='Waiting for other broker controls, training or restart to finish.',retry_at=0)
+            elif info.get('retry_at',0)<=now:
+                try:
+                    n=instant_demo.reconcile_legacy_history(broker,account,state,write_state,log,now=now)
+                    legacy_recovery[key]=dict(status='complete',message=f'{n} legacy group(s) reconciled from verified closed MT5 history. Arm Demo to resume.')
+                except Exception as exc:
+                    message=str(exc)[:180]
+                    if info.get('message')!=message:log('instant_demo_legacy_recovery_wait',message)
+                    legacy_recovery[key]=dict(status='waiting',message=message,retry_at=now+15)
         active={instant_demo.group_symbol(g) for g in groups if g.get('outstanding') or g.get('status')!='complete'}
         legacy=instant_fill_events() if any('receipts' not in g and g.get('status')!='complete' for g in groups) else None
         instant_demo_status['open']=sum(instant_demo.manage(broker.for_symbol(symbol),account,state,write_state,log,legacy_events=legacy) for symbol in sorted(active))
+        if had_legacy and not any('receipts' not in g and g.get('status')!='complete' for g in groups):
+            msg='Legacy Instant history reconciled from verified closed MT5 records. Arm Demo to resume.'
+            legacy_recovery[key]=dict(status='complete',message=msg)
+            instant_demo_status.update(message=msg,stop_reason=None,stopped_at=None)
         if not instant_demo_arm:
             # Preserve the exact stop reason; management must not overwrite it.
             return
@@ -159,7 +183,11 @@ def process_instant(account):
             log('instant_demo_entry_wait',message)
         instant_demo_status.update(message=message,last_entry_wait=message,last_entry_wait_at=time.time())
     except Exception as exc:
-        stop_instant(str(exc)[:200])
+        info=legacy_recovery.get(instant_demo.identity(account),{})
+        if str(exc).startswith('Legacy Instant group') and info.get('status')=='waiting':
+            stop_instant(('Legacy history reconciliation: '+info['message'])[:200])
+        else:
+            stop_instant(str(exc)[:200])
 
 def process_demo(account):
     gold=broker.for_symbol('XAUUSDm')
@@ -766,6 +794,10 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError('Wait for training or restart.')
                         conflict=instant_conflict()
                         if conflict:raise ValueError(conflict)
+                        old_groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
+                        if any('receipts' not in g and g.get('status')!='complete' for g in old_groups):
+                            info=legacy_recovery.get(instant_demo.identity(account),{})
+                            raise ValueError('Legacy history reconciliation pending. '+info.get('message','Waiting for the broker history check.'))
                         research=instant_observer.read()
                         if research.get('enabled') or research.get('batch'):raise ValueError('Pause paper groups and wait for exit.')
                         # Actual native account validation occurs in the serial worker, not this HTTP thread.

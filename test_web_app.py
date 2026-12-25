@@ -77,6 +77,21 @@ class WebAppTests(unittest.TestCase):
             observer.control.assert_not_called()
             post({'enabled':False,'count':3})
             observer.control.assert_called_once_with(False,3)
+    def test_legacy_worker_recovers_without_arming(self):
+        account=(42,'Demo')
+        group=dict(symbol='BTCUSDm',time=1,stamp=1,count=3,sent=1,status='reserved',outstanding=True,tickets=[])
+        state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':dict(groups=[group],exits={},last_flat=0)})
+        def recover(*args,**kwargs):
+            group.update(status='complete',outstanding=False)
+            return 1
+        with patch.multiple(server,state=state,instant_demo_arm={},instant_demo_status={},legacy_recovery={},
+                            broker=Mock(),demo_arm={},member_lease={},training_status={'status':'completed'},restart_required=False), patch.object(server,'write_state'), patch.object(server,'log'), patch.object(server.instant_demo,'reconcile_legacy_history',side_effect=recover):
+            server.process_instant(account)
+            self.assertEqual(group['status'],'complete')
+            self.assertFalse(server.instant_demo_arm)
+            self.assertIn('Arm Demo to resume',server.instant_demo_status['message'])
+            self.assertEqual(server.legacy_recovery['Demo:42']['status'],'complete')
+
     def test_instant_arm_allows_main_paper_not_broker_controls(self):
         account=dict(server='Demo',account=42,connected=True,trade_allowed=True)
         state=dict(server.DEFAULT,armed=True,live=False)
