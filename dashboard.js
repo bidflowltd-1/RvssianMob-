@@ -2007,7 +2007,7 @@ trendPanel.innerHTML='<h2>Trendline <small>Research only · No orders</small></h
   '<p>Closed M1 candles · M5 direction · Gold and Bitcoin. Main, Scalp and Instant keep their existing rules.</p>'+
   '<div id="trendGold"></div><hr><div id="trendBTC"></div>'+
   '<details><summary>How to read this study</summary><p>Two confirmed swing points define the gold line. A close away from the line can confirm a bounce or a sweep reclaim. A close through it needs a later retest from the opposite side. The last completed M5 close must agree with the direction relative to three M5 bars earlier.</p>'+
-  '<p>Levels are estimates at signal close. Replay enters at the following open and uses the recorded spread, a 12-bar time limit and stop first if both levels are hit. One simulated position per market. Results exclude fees, swap and slippage. R is the initial price risk. Only setups with the full follow-up window are counted.</p></details>';
+  '<p>Levels are estimates at signal close. Replay enters at the following open and uses the recorded spread, a 12-bar time limit and stop first if both levels are hit. One simulated position per market. Results exclude fees, swap and slippage. R is the initial price risk. Only setups with the full follow-up window are counted.</p><p>Aurum Intelligence reviews up to 60 days of local examples on the first fresh M1 close each UTC day. It compares four exit plans with an extra 0.03R cost allowance. Filtered setups are logged separately. A candidate must pass three chronological tests, then a prospective simulation over at least three days. A deteriorating research model reverts to the original rules. Chart levels and recent replay always use the original plan. No changes are made to trading engines.</p></details>';
 function trendChart(r,symbol){
   const canvas=document.createElement('canvas');
   canvas.width=1440;canvas.height=480;
@@ -2065,6 +2065,22 @@ function renderTrendline(){
     if(r.candles)el.append(trendChart(r,symbol));
     const stats=r.stats;
     add('p','Replay · '+r.history+' bars · '+stats.count+' completed · '+stats.wins+' wins · '+stats.net_r.toFixed(2)+'R');
+    const ai=r.intelligence;
+    if(ai){
+      add('h4','Aurum Intelligence · '+(ai.active?'Validated research model':'Baseline rules'));
+      add('p',ai.decision+(ai.day?' · Reviewed '+new Date(ai.day*1000).toISOString().slice(0,10)+' UTC':''));
+      if(ai.validation){
+        add('p',ai.resolved+' resolved observations (90 days) · '+ai.samples+' independent setups at review · '+ai.filtered+' filtered examples');
+        const v=ai.validation,f=ai.forward;
+        add('p',v.cases?'Walk-forward · '+v.selected+' selected from '+v.cases+' · '+v.net.toFixed(2)+'R · Change vs baseline '+v.gain.toFixed(2)+'R':'Learning requires 120 independent setups over at least three UTC days.');
+        if(f)add('p','Forward simulation · '+f.cases+' observed / 30 minimum · '+f.selected+' selected · '+f.net.toFixed(2)+'R');
+        if(ai.prediction){
+          const p=ai.prediction;
+          add('p','Research estimate · '+(p.probability*100).toFixed(0)+'% positive · '+p.expected.toFixed(2)+'R expected · '+(p.take?'Study SL '+priceText(symbol,p.stop)+' · TP '+priceText(symbol,p.target):'Skip in simulation'));
+        }
+      }
+    }
+    add('h4','Recent replay by setup');
     for(const [name,item] of Object.entries(stats.by_setup))add('p',name+' · '+item.count+' setups · '+item.net_r.toFixed(2)+'R');
     el._lastStudy=signature;
   }

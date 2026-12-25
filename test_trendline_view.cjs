@@ -8,7 +8,7 @@ function node(tag){
     append(n){this.children.push(n)},replaceChildren(){this.children=[]}};
 }
 const hosts={trendGold:node('div'),trendBTC:node('div')};
-const trendline={as_of:1000,status:'Bounce',direction:1,line:'Rising support',start:8,pivot:47,
+const trendline={as_of:1000,intelligence:{decision:'Collecting evidence',active:false,validation:{cases:0},samples:0,resolved:0,filtered:0},status:'Bounce',direction:1,line:'Rising support',start:8,pivot:47,
  first:98,last:99,entry:100,stop:98,target:103,history:400,
  candles:Array.from({length:80},()=>[99,102,98,100]),stats:{count:0,wins:0,net_r:0,by_setup:{}}};
 let now=1001;
@@ -18,6 +18,7 @@ const env={document:{createElement:node},location:{hash:'#trendline'},$:id=>host
 vm.runInNewContext(code.slice(code.indexOf('const trendPanel='),code.indexOf('const appViews=')),env);
 env.renderTrendline();
 assert.ok(strokes>=160);
+assert.ok(hosts.trendBTC.children.some(n=>n.textContent?.includes('Aurum Intelligence')));
 assert.ok(hosts.trendBTC.children.some(n=>n.tag==='canvas'));
 assert.ok(hosts.trendGold.children.some(n=>n.textContent?.includes('fresh XAUUSDm')));
 now=1060;
