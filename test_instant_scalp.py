@@ -108,6 +108,50 @@ class InstantTests(unittest.TestCase):
         t+=1
         self.engine.advance(report(t,2006.24,2006.25),t,True,3)
         self.assertIn("Unresolved",self.engine.status)
+    def test_paired_exits_compare_same_quote_path_both_sides(self):
+        from instant_scalp import observe_exits
+        for side in (-1,1):
+            p=dict(start=0,side=side,entry=100,distance=1)
+            def step(t,r):
+                price=100+side*r
+                return observe_exits(p,t,price if side==1 else price-.01,price+.01 if side==1 else price)
+            self.assertFalse(step(10,.30))
+            self.assertFalse(step(30,.45))
+            self.assertAlmostEqual(p['standard'],.35)
+            self.assertFalse(step(91,.65))
+            self.assertTrue(step(180,.9))
+            self.assertGreater(p['extended'],p['standard'])
+
+    def test_continuation_requires_evidence_and_rejects_regime_reversal(self):
+        from instant_scalp import fit_continuation
+        rows=[(i*1000,[1.,1. if i%2 else -1.],.4 if i%2 else -.15) for i in range(320)]
+        self.assertIsNone(fit_continuation(rows[:200])[0])
+        self.assertIsNotNone(fit_continuation(rows)[0])
+        self.assertIsNone(fit_continuation(rows[:240]+[(t,x,-y) for t,x,y in rows[240:]])[0])
+        self.assertIsNone(fit_continuation([(i*190,x,y) for i,(_,x,y) in enumerate(rows)])[0])
+
+    def test_runner_reversal_records_smaller_exit_than_baseline(self):
+        from instant_scalp import observe_exits
+        p=dict(start=0,side=1,entry=100,distance=1)
+        self.assertFalse(observe_exits(p,20,100.4,100.41))
+        self.assertTrue(observe_exits(p,25,100.19,100.2))
+        self.assertLess(p['extended'],p['standard'])
+
+    def test_paired_results_never_cross_accounts(self):
+        self.warm()
+        self.assertIsNotNone(self.engine.path)
+        self.engine.advance(report(BASE+311,account=2),BASE+311,False,3)
+        self.assertIsNone(self.engine.path)
+        self.assertEqual(self.engine.runner_count,0)
+        self.assertIsNone(self.engine.runner_model)
+
+    def test_gap_discards_pending_exit_pair(self):
+        self.warm()
+        self.assertIsNotNone(self.engine.path)
+        self.engine.advance(report(BASE+345),BASE+345,False,3)
+        self.assertIsNone(self.engine.path)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM continuation_v1').fetchone()[0],0)
+
     def test_demo_candidate_is_fresh_and_matches_account(self):
         self.warm(False)
         report=self.engine.snapshot(False,3)
