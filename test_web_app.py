@@ -26,6 +26,23 @@ class WebAppTests(unittest.TestCase):
         cls.thread.join()
         server.TOKEN=cls.token
 
+    def test_size_preview_worker_read_only_and_expiry(self):
+        from test_instant_demo import Adapter,ACCOUNT,NOW
+        adapter=Adapter()
+        adapter.for_symbol=lambda s:adapter
+        observer=Mock()
+        observer.read.return_value={'markets':{'XAUUSDm':{'size_sample':dict(account=server.instant_demo.identity(ACCOUNT),direction=1,distance=1,stamp=NOW)}}}
+        options=dict(count=5,max_lot=.05,group_lots=.25,sizing='fixed')
+        with patch.multiple(server,broker=adapter,instant_observer=observer,state=dict(server.DEFAULT),size_interest={},size_cache={}),patch('time.time',return_value=NOW) as clock:
+            self.assertIsNone(server.size_preview(ACCOUNT,options)['XAUUSDm']['volume'])
+            server.update_size_cache(ACCOUNT)
+            self.assertEqual(server.size_preview(ACCOUNT,options)['XAUUSDm']['volume'],.05)
+            self.assertIsNone(server.size_preview(ACCOUNT,options)['BTCUSDm']['volume'])
+            self.assertIsNone(server.size_preview((124,'Other'),options)['XAUUSDm']['volume'])
+            clock.return_value=NOW+5
+            self.assertIsNone(server.size_preview(ACCOUNT,options)['XAUUSDm']['volume'])
+            self.assertFalse(adapter.mt5.sent)
+
     def test_hub_three_demo_arms_and_independent_stops(self):
         pair=(42,'Demo')
         a=dict(account=42,server='Demo',is_demo=True,connected=True,trade_allowed=True)
@@ -233,6 +250,11 @@ class WebAppTests(unittest.TestCase):
             self.assertTrue(post('instant-demo',body)['armed'])
             self.assertEqual(server.instant_demo_arm['max_lot'],.02)
             self.assertEqual(server.instant_status()['max_lot'],.02)
+            self.assertEqual(server.instant_status()['group_lots'],.1)
+            post('instant-demo',{'armed':False})
+            post('instant-demo',dict(body,group_lots=.25,sizing='fixed'))
+            self.assertEqual(server.instant_status()['group_lots'],.25)
+            self.assertEqual(server.instant_demo_arm['sizing'],'fixed')
             self.assertTrue(post('settings',{'armed':True})['settings']['armed'])
             with self.assertRaises(HTTPError):post('settings',{'live':True})
             post('instant-demo',{'armed':False})
