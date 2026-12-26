@@ -1,5 +1,6 @@
 """Opt-in, read-only Aurum prospective scorecard export. Never imports MT5."""
 import argparse
+from contextlib import closing
 import base64
 from datetime import datetime, timezone
 import json
@@ -45,7 +46,7 @@ def export(db_path, account=None, server=None, now=None):
     now = time.time() if now is None else now
     # No open_db(): it would initialize or mutate the original research ledger.
     path = Path(db_path).resolve(strict=True)
-    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5) as db:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
