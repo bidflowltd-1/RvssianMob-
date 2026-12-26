@@ -2671,6 +2671,40 @@ async function pollHigher(){
   }
   finally{higherBusy=false;drawHigher()}
 }
+const flowPanel=document.createElement('article');
+flowPanel.innerHTML='<h2>Flow Intelligence <small>Research only</small></h2><p id="flowStatus" role="status">Waiting for research status.</p><div class="quote-grid"><div><strong>Bitcoin · Coinbase BTC-USD</strong><p id="flowTime">No fresh exchange snapshot</p><p id="flowDirection">Direction —</p><label>Near-price resting liquidity <progress id="flowDepth" max="100" value="50"></progress></label><p id="flowDepthText">Unavailable</p><label>Executed volume · last 30 seconds <progress id="flowVolume" max="100" value="50"></progress></label><p id="flowVolumeText">Unavailable</p></div><div><strong>Gold · XAUUSDm</strong><p id="flowGold">No verified Gold data source configured.</p></div><div><strong>Forward research · 90 seconds</strong><p id="flowSamples">No completed observations</p><p id="flowResult">Awaiting evidence.</p></div></div><p>Independent exchange data. No institutional identity, MT5 order access or automatic changes to Main, Scalp or Instant Scalp. Research continues while enabled until the host restarts.</p><button type="button" id="flowToggle" disabled>Enable research</button>';
+let flowBusy=false,flowEnabled=false;
+function drawFlow(data){
+  const b=data.bitcoin;
+  flowEnabled=data.enabled===true;
+  setText('flowStatus',data.status||'Research unavailable');
+  setText('flowTime',b?'Coinbase snapshot · '+stamp(b.at):'No fresh exchange snapshot');
+  setText('flowDirection',b?(b.side===1?'Aligned buying pressure':b.side===-1?'Aligned selling pressure':'No aligned flow signal'):'Direction —');
+  const meter=(id,text,value,description)=>{
+    $(id).value=Number.isFinite(value)?(value+1)*50:50;
+    $(id).hidden=!Number.isFinite(value);
+    setText(text,Number.isFinite(value)?((value+1)*50).toFixed(1)+'% '+description:'Unavailable');
+  };
+  meter('flowDepth','flowDepthText',b?.depth,'bid liquidity near price');
+  meter('flowVolume','flowVolumeText',b?.delta,'aggressive buying volume');
+  if(b&&b.delta==null)setText('flowVolumeText','Incomplete or insufficient trade history');
+  setText('flowGold',data.gold?.status||'Gold order-flow source unavailable.');
+  const s=data.study;
+  setText('flowSamples',s?s.samples+' completed independent quote observations':'No current study data');
+  setText('flowResult',s?.samples?s.positive+'/'+s.samples+' positive after quoted spread · mean '+s.mean_bps.toFixed(2)+' bps · before other costs':'Awaiting forward evidence. No validated trading model.');
+  const button=$('flowToggle');
+  button.textContent=flowEnabled?'Pause research':'Enable research';
+  button.disabled=flowBusy||!token||!['127.0.0.1','localhost'].includes(location.hostname);
+}
+async function pollFlow(control){
+  if(flowBusy||!token||location.hash!=='#flow'||document.hidden)return;
+  flowBusy=true;$('flowToggle').disabled=true;
+  try{
+    const data=await api('flow',control);
+    if(location.hash==='#flow')drawFlow(data);
+  }catch(e){if(location.hash==='#flow')drawFlow({enabled:flowEnabled,status:'Flow research unavailable.'});}
+  finally{flowBusy=false;if(location.hash==='#flow')$('flowToggle').disabled=!token||!['127.0.0.1','localhost'].includes(location.hostname);}
+}
 const appViews=[
   {key:'trading',title:'Overview',description:'Account, markets and bot controls',
     elements:[$('trading'),$('tradeControlCard'),$('companion'),$('portfolio'),$('paperMonitor'),$('decisions')]},
@@ -2680,6 +2714,7 @@ const appViews=[
   {key:'accountTrades',title:'Trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
   {key:'analyzer',title:'Signals',description:'Market direction, setups and entry conditions',elements:[$('analyzer')]},
   {key:'trendline',title:'Trendline',description:'Support, resistance and simulated setups · Gold and Bitcoin',elements:[higherPanel,trendPanel]},
+  {key:'flow',title:'Flow Intelligence',description:'Public order-flow research and forward evidence',elements:[flowPanel]},
   {key:'sandbox',title:'Sandbox',description:'Gold paper trials and daily results',elements:[compressionPanel,forwardPanel]},
   {key:'learning',title:'Learning',description:'Historical tests, pattern matching and training reports',elements:[$('learning')]},
   {key:'settings',title:'Settings',description:'Appearance, risk limits, strategy versions and code updates',elements:[$('strategies'),$('riskPanel'),appearancePanel,$('updates')]},
@@ -2746,6 +2781,7 @@ function selectView(){
   if(key==='trendline'){renderTrendline();drawHigher();pollHigher()}
   if(key==='scalp' && token)renderScalpResearch();
   if(key==='instant' && token)pollInstant(true);
+  if(key==='flow' && token)pollFlow();
   const active=appViews.find(view=>view.key===key)||appViews[0];
   for(const view of appViews)view.section.hidden=view!==active;
   for(const link of document.querySelectorAll('nav a')){
@@ -2757,6 +2793,8 @@ function selectView(){
   document.title=active.title+' · Aurum';setText('viewTitle',active.title);setText('viewDescription',active.description);
   window.scrollTo(0,0);
 }
+$('flowToggle').onclick=()=>pollFlow({enabled:!flowEnabled});
+setInterval(()=>pollFlow(),5000);
 $('guide').onclick=()=>$('help').showModal();
 const descriptions={
   daily:'Checks the previous 20 days for a qualifying strategy. If none qualify, Scalp waits.',
