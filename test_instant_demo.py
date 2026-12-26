@@ -77,6 +77,117 @@ class Tests(unittest.TestCase):
         self.run_group(3)
         self.assertEqual(len(self.m.sent),3)
 
+    def manual_pending(self, symbol='BTCUSDm'):
+        return R(symbol=symbol,ticket=987654,magic=0,type=2,reason=0,
+                 state=1,position_id=0,position_by_id=0)
+
+    def test_verified_manual_pending_does_not_block_groups_or_closure(self):
+        for symbol in ('XAUUSDm','BTCUSDm'):
+            with self.subTest(symbol=symbol):
+                self.setUp_for_independent_market()
+                manual=self.manual_pending(symbol)
+                self.m.orders=[manual]
+                self.assertIn('Submitted 3',self.run_group())
+                self.assertEqual(len(self.m.sent),3)
+                book=self.state['instant_demo_ledger'][identity(ACCOUNT)]
+                self.m.tick.time=NOW+91
+                manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+91)
+                self.assertEqual(self.m.positions,[])
+                self.assertEqual(self.m.orders,[manual])
+                manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+92)
+                self.assertFalse(book['groups'][0]['outstanding'])
+                self.assertEqual(book['last_flat'],NOW+92)
+                with patch('time.time',return_value=NOW+100):
+                    self.m.tick.time=NOW+100
+                    self.c['stamp']=NOW+100
+                    self.assertIn('Submitted 1',self.run_group(1))
+                self.assertEqual(self.m.orders,[manual])
+                self.assertEqual(len(self.m.sent),7)
+
+    def setUp_for_independent_market(self):
+        self.a=Adapter();self.m=self.a.mt5;self.state={}
+        self.c=dict(symbol='XAUUSDm',account=identity(ACCOUNT),stamp=NOW,direction=1,price=2000.01,distance=1.)
+
+    def test_manual_pending_does_not_strand_immediately_closed_receipt(self):
+        self.m.orders=[self.manual_pending('XAUUSDm')]
+        original=self.m.order_send
+        def closed(request):
+            result=original(request)
+            pos=self.m.positions.pop()
+            self.m.deals.append(R(ticket=201,order=201,position_id=pos.identifier,symbol=pos.symbol,
+                magic=0,entry=1,volume=pos.volume,type=1,price=pos.tp))
+            return result
+        self.m.order_send=closed
+        self.assertIn('closed before confirmation',self.run_group())
+        group=self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0]
+        self.assertFalse(group['outstanding'])
+        self.assertTrue(group['receipts'][0]['confirmed'])
+        self.assertEqual(len(self.m.sent),1)
+        self.assertEqual(len(self.m.orders),1)
+
+    def test_unverified_pending_orders_still_block(self):
+        for key,value in [('reason',3),('magic',526041),('position_id',19),
+                          ('position_by_id',19),('state',0),('type',0),('ticket',0),('reason',None)]:
+            with self.subTest(key=key,value=value):
+                order=self.manual_pending()
+                setattr(order,key,value)
+                self.m.orders=[order]
+                self.assertIn('1 pending',self.run_group())
+                self.assertFalse(self.m.sent)
+
+    def test_regular_broker_only_exempts_verified_hedging_demo_pending(self):
+        from broker import MT5Broker
+        adapter=object.__new__(MT5Broker);adapter.mt5=self.m;adapter.symbol='XAUUSDm'
+        self.m.orders=[self.manual_pending('XAUUSDm')]
+        self.assertFalse(adapter.occupied())
+        self.m.a.margin_mode=0
+        self.assertTrue(adapter.occupied())
+        self.m.a.margin_mode=2
+        self.m.a.trade_mode=2
+        self.assertTrue(adapter.occupied())
+        self.m.a.trade_mode=0
+        self.m.orders[0].reason=3
+        self.assertTrue(adapter.occupied())
+
+    def test_manual_pending_fill_mid_batch_skips_remaining_but_manages_own(self):
+        self.m.orders=[self.manual_pending('XAUUSDm')]
+        send=self.m.order_send
+        manual=R(symbol='XAUUSDm',ticket=987654,magic=0,reason=0,type=0,
+                 comment='manual',time=NOW-100,volume=.5,sl=0.,tp=0.)
+        def fill(request):
+            result=send(request)
+            if len(self.m.sent)==1:
+                self.m.orders.clear()
+                self.m.positions.append(manual)
+            return result
+        self.m.order_send=fill
+        self.assertIn('remaining entries skipped',self.run_group(3))
+        self.assertEqual(len(self.m.sent),1)
+        self.assertIn('2 open',self.run_group())
+        self.m.tick.time=NOW+91
+        manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+91)
+        self.assertEqual(self.m.positions,[manual])
+        self.assertEqual(self.m.sent[-1]['position'],101)
+        self.assertEqual(manual.sl,0.)
+        self.assertEqual(manual.tp,0.)
+
+    def test_trailing_and_timeout_do_not_modify_other_engines_or_manual(self):
+        self.run_group(2)
+        outsiders=[R(symbol='XAUUSDm',ticket=i,magic=magic,comment=tag,
+                     time=NOW-100,volume=.1,sl=1998.,tp=2004.,type=0,price_open=2000.)
+                   for i,magic,tag in [(501,0,'manual'),(502,526041,'Aurum Main'),(503,526042,'Aurum Scalp')]]
+        self.m.positions.extend(outsiders)
+        self.m.orders=[self.manual_pending('XAUUSDm')]
+        self.m.tick.bid=2000.30;self.m.tick.ask=2000.31
+        manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW)
+        self.assertEqual({r['position'] for r in self.m.sent[2:]},{101,102})
+        self.m.tick.time=NOW+91
+        manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+91)
+        self.assertEqual(self.m.positions,outsiders)
+        self.assertEqual({r['position'] for r in self.m.sent[2:]},{101,102})
+        self.assertTrue(all(p.sl==1998. and p.tp==2004. for p in outsiders))
+        self.assertEqual(self.m.orders[0].ticket,987654)
+
     def test_second_fill_price_stop_then_verified_flat_does_not_loop(self):
         original=self.m.order_send
         def slipped(request):

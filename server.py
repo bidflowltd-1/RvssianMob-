@@ -53,8 +53,9 @@ def hub_wait(adapter,account):
     groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
     if any(g.get('outstanding') or g.get('status')!='complete' for g in groups):
         return 'Waiting for Instant positions or order confirmation.'
-    positions,orders=instant_demo.portfolio(adapter)
     pending=state.get('hub_receipts',{}).get(key)
+    protected=(pending.get('order'),) if pending else ()
+    positions,orders=instant_demo.entry_portfolio(adapter,account,protected)
     if pending:
         order=pending.get('order')
         if not order:return 'Uncertain broker submission. Inspect MT5 before further entries.'
@@ -73,7 +74,7 @@ def hub_wait(adapter,account):
                         or abs(sum(d.volume for d in ins)-sum(d.volume for d in outs))>1e-8):
                     return 'Waiting for full broker closure confirmation.'
             adapter.check_demo(account)
-            positions,orders=instant_demo.portfolio(adapter)
+            positions,orders=instant_demo.entry_portfolio(adapter,account,protected)
             if not positions and not orders:
                 del state['hub_receipts'][key]
                 try:write_state()
@@ -229,7 +230,8 @@ def instant_status():
                     and isinstance(trades.get('orders'),list)):
                 report['exposure']=dict(checked_at=trades['updated_at'],
                     positions=len(trades['positions']),orders=len(trades['orders']),
-                    pending=[{k:o.get(k) for k in ('ticket','symbol','source','side')} for o in trades['orders'][:10]])
+                    blocking_orders=sum(o.get('blocks_aurum') is not False for o in trades['orders']),
+                    pending=[{k:o.get(k) for k in ('ticket','symbol','source','side','blocks_aurum')} for o in trades['orders'][:10]])
             report['open']=sum(p.get('source')=='Aurum Instant Scalp' for p in trades['positions'])
             report['open_by_symbol']={symbol:sum(p.get('source')=='Aurum Instant Scalp' and p.get('symbol')==symbol for p in trades['positions']) for symbol in instant_demo.CONTRACTS}
             if isinstance(trades.get('instant_performance'),dict):

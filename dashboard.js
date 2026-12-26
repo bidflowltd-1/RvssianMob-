@@ -2171,14 +2171,15 @@ function drawInstant(data){
   const inventory=matching?demo.exposure:null;
   setText('instantBrokerInventory',inventory?
     'MT5 Gold / Bitcoin inventory · '+inventory.positions+' open · '+inventory.orders+' pending · checked '+intelTime(inventory.checked_at)+
-    (inventory.pending?.length?' · '+inventory.pending.map(o=>o.symbol+' #'+o.ticket+' ('+(o.source||'Unknown')+')').join(', '):''):
+    (inventory.pending?.length?' · '+inventory.pending.map(o=>o.symbol+' #'+o.ticket+' ('+(o.source||'Unknown')+(o.blocks_aurum===false?' · independent of demo entries':'')+')').join(', '):''):
     'MT5 Gold / Bitcoin inventory unavailable or stale.');
   setText('instantBrokerReconcile',!matching?'':demo.hub_receipt?'Another engine has an unresolved broker receipt. It may have no visible pending order.':
     demo.timing?.outstanding?'Instant group awaiting closure or reconciliation.':
+    inventory&&inventory.positions===0&&inventory.orders>0&&inventory.blocking_orders===0?'Verified manual pending orders do not block demo entries. All broker safeguards still apply.':
     inventory&&inventory.positions===0&&inventory.orders===0?'No open or pending Gold / Bitcoin orders at last broker check. Previous 6/6 outcomes are historical.':'');
   const timing=demo.timing;
   const gates=[];
-  if(inventory&&(inventory.positions||inventory.orders))gates.push('Broker inventory still has exposure');
+  if(inventory&&(inventory.positions||(inventory.blocking_orders??inventory.orders)))gates.push('Broker inventory still has exposure');
   if(matching&&demo.hub_receipt)gates.push('Another engine’s broker receipt must be verified');
   if(timing?.outstanding)gates.push('Previous group must clear or be reconciled');
   if(timing?.cooldown_seconds>0)gates.push('Re-entry cooldown: '+instantDuration(timing.cooldown_seconds));
@@ -2370,9 +2371,9 @@ function drawHub(h,research){
   const d=h.instant,local=['127.0.0.1','localhost'].includes(location.hostname);
   const on=[h.main||h.broker,!!h.scalp,d.armed];
   const busy=h.pending||d.receipt_blocked||d.legacy_pending||d.timing?.outstanding;
-  const exposed=h.positions?.length||h.orders?.length;
+  const exposed=h.positions?.length||h.orders?.some(o=>o.blocks_aurum!==false);
   setText('hubAccount',!h.connected?'MT5 disconnected':(h.demo?'MT5 Demo':'MT5 broker')+' · '+h.account+' · '+on.filter(Boolean).length+' active');
-  setText('hubGate',!h.updated?'Waiting for current broker inventory':busy?'Entry hold · '+(h.pending||'Instant')+' awaiting broker reconciliation':exposed?'Gold / Bitcoin · '+h.positions.length+' positions · '+h.orders.length+' pending · new demo entries held':'Gold and Bitcoin clear · one demo group at a time');
+  setText('hubGate',!h.updated?'Waiting for current broker inventory':busy?'Entry hold · '+(h.pending||'Instant')+' awaiting broker reconciliation':exposed?'Gold / Bitcoin · '+h.positions.length+' positions · '+h.orders.length+' pending · new demo entries held':h.orders?.length?'Manual pending orders are independent · one demo group at a time':'Gold and Bitcoin clear · one demo group at a time');
   setText('hubLimits','Main & Scalp · '+h.risk+'% risk per entry. Account · '+h.daily+'% daily limit. Instant · '+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—')+' daily attempts.');
   const reasons=[h.main_reason||'Waiting for strategy data.',h.scalp?h.scalp_reason||'Waiting for the next M1 signal.':h.access?.enabled?'Ready for the selected M1 strategy.':'Enable Scalp in Controls first.',d.conflict||d.message||'Waiting for broker data.'];
   const labels=[(h.symbols||[]).join(' · ')||'Active strategy','XAUUSDm · BTCUSDm · '+(h.scalp||scalpVariant.value),(d.profile==='superficial'?'Superficial Mode · ':'')+'XAUUSDm · BTCUSDm · '+d.count+' per group'];

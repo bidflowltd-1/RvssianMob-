@@ -32,6 +32,24 @@ class TradeTests(unittest.TestCase):
         self.assertEqual(report['orders'][0]['side'],'Sell limit')
         self.assertEqual(report['positions'][0]['source'],'Aurum Main')
 
+    def test_pending_inventory_marks_only_verified_manual_demo_entries_independent(self):
+        mt=self.terminal()
+        account=mt.account_info()
+        account.trade_mode=0
+        account.margin_mode=2
+        order=mt.orders_get()[0]
+        order.reason=0
+        order.state=1
+        order.position_id=0
+        order.position_by_id=0
+        mt.orders_get=lambda:[order]
+        self.assertFalse(trade_snapshot(mt,526041)['orders'][0]['blocks_aurum'])
+        order.reason=3
+        self.assertTrue(trade_snapshot(mt,526041)['orders'][0]['blocks_aurum'])
+        order.reason=0
+        account.trade_mode=2
+        self.assertTrue(trade_snapshot(mt,526041)['orders'][0]['blocks_aurum'])
+
     def test_snapshot_and_live_labels_match(self):
         for magic, label in [(SCALP_MAGIC, 'Aurum Scalp'), (INSTANT_MAGIC, 'Aurum Instant Scalp'), (777, 'Aurum Main'),
                              (0, 'Manual'), (888, 'Other'), (None, 'Other')]:
