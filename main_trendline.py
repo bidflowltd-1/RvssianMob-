@@ -3,13 +3,14 @@ from bisect import bisect_right
 from math import isfinite
 from threading import Lock, Thread
 from trendline import WINDOW, inspect_line
+from trend_channels import dual
 
 M15,H1=900,3600
 MODES=('M15 alone','M15 + H1 momentum','M15 + H1 line','M15 + H1 momentum and line','H1 alone')
 COST=.03
 
 
-def confirm(hourly,times,decision):
+def confirm(hourly,times,decision,detect=inspect_line):
     # Times are bar opens. The latest valid H1 close is at or before decision.
     end=bisect_right(times,decision-H1)
     if end<4 or times[end-1]+H1!=decision//H1*H1 or times[end-1]-times[end-4]!=3*H1:
@@ -19,7 +20,7 @@ def confirm(hourly,times,decision):
         return 0,0,None
     delta=bars[-1].close-bars[-4].close
     direction=int(delta>0)-int(delta<0)
-    result=inspect_line(bars,H1)
+    result=detect(bars,H1)
     return direction,result.get('bias',0),times[end-1]+H1
 
 
@@ -59,7 +60,7 @@ def stats(values):
                 average=round(total/len(values),3) if values else None,drawdown=round(dd,2))
 
 
-def compare(candles,hourly):
+def compare(candles,hourly,detect=inspect_line):
     times=[b.time for b in hourly]
     results=[[] for _ in MODES]
     if len(candles)<WINDOW:
@@ -76,13 +77,13 @@ def compare(candles,hourly):
             decision=bars[i].time+period
             if decision<start or bars[i+hold].time+period>end:
                 continue
-            plan=inspect_line(bars[i-WINDOW+1:i+1],period)
+            plan=detect(bars[i-WINDOW+1:i+1],period)
             side=plan.get('direction')
             if not side:
                 continue
             allowed=[4] if period==H1 else [0]
             if period==M15:
-                momentum,bias,_=confirm(hourly,times,decision)
+                momentum,bias,_=confirm(hourly,times,decision,detect)
                 if momentum==side:
                     allowed.append(1)
                 if bias==side:
@@ -103,22 +104,22 @@ def compare(candles,hourly):
         for name,pairs in zip(MODES,results)])
 
 
-def chart(bars,period):
-    line=inspect_line(bars,period)
-    if 'start' in line:
+def chart(bars,period,detect=inspect_line):
+    line=detect(bars,period)
+    if 'start' in line or 'edges' in line:
         line['candles']=[[b.open,b.high,b.low,b.close] for b in bars[-WINDOW:]]
     return line
 
 
-def study(candles,hourly):
+def study(candles,hourly,detect=inspect_line):
     decision=candles[-1].time+M15
     hourly=[b for b in hourly if b.time+H1<=decision]
-    momentum,bias,close=confirm(hourly,[b.time for b in hourly],decision)
-    setup=chart(candles,M15)
+    momentum,bias,close=confirm(hourly,[b.time for b in hourly],decision,detect)
+    setup=chart(candles,M15,detect)
     side=setup.get('direction')
     return dict(as_of=decision,hour_close=close,momentum=momentum,bias=bias,
                 aligned=bool(side and momentum==side),strict=bool(side and momentum==bias==side),
-                m15=setup,h1=chart(hourly,H1) if close else None,comparison=compare(candles,hourly))
+                m15=setup,h1=chart(hourly,H1,detect) if close else None,comparison=compare(candles,hourly,detect))
 
 
 # Only copy bounded, immutable candle tuples from Main. Run replay on demand
@@ -140,7 +141,8 @@ def supply(symbol,account,candles,hourly):
 
 def _build(symbol,data):
     try:
-        result=study(data[1],data[2])
+        result=study(data[1],data[2],dual)
+        result['baseline']=compare(data[1],data[2])
     except Exception:
         result=dict(error='Unable to evaluate closed candles.')
     with _lock:
@@ -164,5 +166,6 @@ def dashboard(account):
                 except RuntimeError:
                     _running.discard(symbol)
     return output
+
 
 

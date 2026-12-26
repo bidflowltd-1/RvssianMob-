@@ -139,7 +139,10 @@ def snapshot(bars):
     bars=bars[-400:]
     report=inspect_line(bars)
     report.update(as_of=bars[-1].time+60,history=len(bars),stats=replay(bars))
-    if 'start' in report:
+    from trend_channels import dual
+    report['channel']=dual(bars,60)
+    if 'start' in report or 'edges' in report['channel']:
         report['candles']=[[b.open,b.high,b.low,b.close] for b in bars[-WINDOW:]]
     return report
+
 
