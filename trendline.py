@@ -5,13 +5,21 @@ WINDOW = 80
 HOLD = 12
 
 
-def inspect_line(bars):
+def inspect_line(bars, period=60):
     """Use only closed candles. Pivots require two later candles before the decision."""
+    if period not in (60,900,3600):
+        raise ValueError('Unsupported study timeframe')
+    frame={60:'M1',900:'M15',3600:'H1'}[period]
     if len(bars)<WINDOW:
-        return dict(status='Collecting 80 closed M1 candles.')
+        return dict(status=f'Collecting 80 closed {frame} candles.')
     bars=bars[-WINDOW:]
-    if any(b.time-a.time!=60 for a,b in zip(bars,bars[1:])):
+    if period==60 and any(b.time-a.time!=60 for a,b in zip(bars,bars[1:])):
         return dict(status='Waiting for 80 consecutive M1 candles after a gap.')
+    # Higher frames use trading-bar indices across session closures.
+    if period!=60 and (any(b.time%period for b in bars) or
+            any(b.time<=a.time or b.time-a.time>4*86400 for a,b in zip(bars,bars[1:])) or
+            bars[-1].time-bars[-4].time!=3*period):
+        return dict(status='Waiting for consistent closed candles.')
     if any(not all(map(isfinite,(b.open,b.high,b.low,b.close,b.spread))) or
            b.spread<0 or not 0<b.low<=min(b.open,b.close)<=max(b.open,b.close)<=b.high for b in bars):
         return dict(status='Invalid candle data.')
@@ -22,7 +30,7 @@ def inspect_line(bars):
         return dict(status='Waiting for price movement.')
     # Last fully closed five-minute bar vs three M5 closes earlier.
     end=WINDOW-1-((now.time+60)//60)%5
-    momentum=bars[end].close-bars[end-15].close
+    momentum=bars[end].close-bars[end-15].close if period==60 else 0
     tolerance=.18*atr
     candidates=[]
     for side in (1,-1):
@@ -60,6 +68,8 @@ def inspect_line(bars):
             status='Break confirmed. Waiting for a retest from the other side.'
         result=dict(start=i,pivot=j,first=side*edge[i],last=side*level,
                     line='Rising support' if side==1 else 'Falling resistance',status=status)
+        if period!=60:
+            result['bias']=side if broken is None and dist[-1]>=0 else 0
         if kind:
             entry=now.close+(now.spread if direction>0 else 0)
             stop=(min(now.low,side*level)-.25*atr if direction>0 else
@@ -70,13 +80,15 @@ def inspect_line(bars):
                                  slope=slope/atr,span=j-i,
                                  touches=sum(abs(edge[k]-line(k))<=tolerance
                                              for k in pivots if k>=i))
-            if direction*momentum<=0:
+            if period==60 and direction*momentum<=0:
                 result['status']=kind+' held back by M5 direction.'
             elif risk<=0 or now.spread>.1*risk:
                 result['status']=kind+' held back by spread.'
             else:
                 result.update(kind=kind,direction=direction,entry=entry,stop=stop,
-                              target=entry+direction*1.5*risk,status=kind+' confirmed on M1 and M5.')
+                              target=entry+direction*1.5*risk,status=kind+(' confirmed on M1 and M5.' if period==60 else f' on {frame}.'))
+                if period!=60:
+                    result['bias']=direction
         candidates.append(result)
     if len({r['direction'] for r in candidates if 'direction' in r})>1:
         return dict(status='Conflicting trendlines. Waiting.')
@@ -130,3 +142,4 @@ def snapshot(bars):
     if 'start' in report:
         report['candles']=[[b.open,b.high,b.low,b.close] for b in bars[-WINDOW:]]
     return report
+

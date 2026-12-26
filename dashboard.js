@@ -95,6 +95,7 @@ function updateLiveViews(){
   setText('feedState',fresh?'Live prices':liveData?'Feed delayed':'Waiting for feed');
   renderScalpSignal();
   renderTrendline();
+  drawHigher();
   renderRegimes();
   pollInstant();
   for(const panel of quoteContainers){
@@ -1540,7 +1541,7 @@ function renderEvents(events){
 function clearSession(){
   clearTimeout(liveTimer);liveTimer=null;
   if(liveRequest)liveRequest.abort();
-  liveData=null;lastTrades=null;
+  liveData=null;lastTrades=null;higherData=null;
   renderAutopsy({error:true});
   expectedAccount=null;
   updateLiveViews();
@@ -2100,12 +2101,12 @@ trendPanel.innerHTML='<h2>Trendline <small>Research only · No orders</small></h
   '<div id="trendGold"></div><hr><div id="trendBTC"></div>'+
   '<details><summary>How to read this study</summary><p>Two confirmed swing points define the gold line. A close away from the line can confirm a bounce or a sweep reclaim. A close through it needs a later retest from the opposite side. The last completed M5 close must agree with the direction relative to three M5 bars earlier.</p>'+
   '<p>Levels are estimates at signal close. Replay enters at the following open and uses the recorded spread, a 12-bar time limit and stop first if both levels are hit. One simulated position per market. Results exclude fees, swap and slippage. R is the initial price risk. Only setups with the full follow-up window are counted.</p><p>Aurum Intelligence reviews up to 60 days of local examples on the first fresh M1 close each UTC day. It compares four exit plans with an extra 0.03R cost allowance. Filtered setups are logged separately. A candidate must pass three chronological tests, then a prospective simulation over at least three days. A deteriorating research model reverts to the original rules. Chart levels and recent replay always use the original plan. No changes are made to trading engines.</p></details>';
-function trendChart(r,symbol){
+function trendChart(r,symbol,frame='M1'){
   const canvas=document.createElement('canvas');
   canvas.width=1440;canvas.height=480;
   canvas.style.cssText='width:100%;height:auto;border-radius:12px;background:#101822';
   canvas.setAttribute('role','img');
-  canvas.setAttribute('aria-label',symbol+' M1 · '+r.line+' · '+r.status);
+  canvas.setAttribute('aria-label',symbol+' '+frame+' · '+r.line+' · '+r.status);
   const ctx=canvas.getContext('2d');
   ctx.scale(2,2);
   const levels=r.direction?[[r.entry,'Entry','#92bfff'],[r.stop,'SL','#ff9292'],[r.target,'TP','#64e4bc']]:[];
@@ -2136,7 +2137,7 @@ function trendChart(r,symbol){
     line(x(51),y(price),607,y(price),color,1.5);
     ctx.fillStyle=color;ctx.fillText(label,x(46),y(price)+3);
   }
-  ctx.fillStyle='#b9c7d6';ctx.fillText('80 closed candles   /   M1',10,233);
+  ctx.fillStyle='#b9c7d6';ctx.fillText('80 closed candles   /   '+frame,10,233);
   return canvas;
 }
 function renderTrendline(){
@@ -2177,6 +2178,71 @@ function renderTrendline(){
     el._lastStudy=signature;
   }
 }
+const higherPanel=document.createElement('article');
+higherPanel.innerHTML='<h2>Main timeframes <small>Study only · No orders</small></h2>'+
+  '<div class="section-toolbar"><label>Market<select id="lineMarket"><option value="XAUUSDm">Gold · XAUUSDm</option><option value="BTCUSDm">Bitcoin · BTCUSDm</option></select></label>'+
+  '<label>Entry and confirmation<select id="lineMode"><option value="solo">M15 alone</option><option value="momentum">M15 + H1 momentum</option><option value="line">M15 + H1 trendline</option><option value="strict">M15 + both H1 checks</option><option value="hour">H1 alone</option></select></label></div>'+
+  '<div id="lineStudy"></div><details><summary>How the comparison works</summary>'+
+  '<p>M15 alone uses a closed 15-minute bounce, sweep reclaim or break and retest. H1 momentum compares the latest completed hour with three hours earlier. H1 line checks the direction of the selected hourly support, resistance or confirmed retest. The forming hour is ignored. Main’s existing execution rules stay unchanged.</p>'+
+  '<p>Each replay uses its own non-overlapping positions, next-bar open, recorded spread, 0.03R extra assumed cost and a 1.5R signal target. Stop is checked first if both levels are touched. Maximum hold is 24 M15 or 6 H1 candles. R is initial modeled risk. The final 30% refers to elapsed time. The chart uses trading bars across session breaks.</p></details>';
+let higherData=null,higherBusy=false;
+function drawHigher(){
+  const host=$('lineStudy');
+  if(!host||location.hash!=='#trendline')return;
+  const symbol=$('lineMarket').value,mode=$('lineMode').value;
+  const same=higherData&&liveData&&higherData.account===liveData.account&&higherData.server===liveData.server;
+  const r=same?higherData.markets[symbol]:null;
+  const fresh=Boolean(r&&quoteFresh(symbol)&&liveClock()>=r.as_of&&liveClock()-r.as_of<900);
+  const signature=JSON.stringify([symbol,mode,fresh,r?.as_of,r?.error,higherData?.account,higherData?.server]);
+  if(host.signature===signature&&host.report===r)return;
+  host.replaceChildren();
+  const add=(tag,t)=>{const node=document.createElement(tag);node.textContent=t;host.append(node);return node};
+  if(!r||r.error){
+    add('p',r?.error||'Waiting for matching closed candles and replay results.');
+  }else{
+    const hourly=mode==='hour',plan=hourly?r.h1:r.m15;
+    const side=plan?.direction;
+    const direction=v=>v>0?'Bullish':v<0?'Bearish':'Neutral or unavailable';
+    const passes=hourly||mode==='solo'||(mode==='strict'?r.strict:mode==='momentum'?r.aligned:r.bias===side);
+    add('p','M15 close · '+stamp(r.as_of)+'  /  H1 close · '+stamp(r.hour_close));
+    add('p','H1 momentum · '+direction(r.momentum)+'  /  H1 line · '+direction(r.bias));
+    if(!fresh)add('h3','Historical snapshot · Waiting for fresh quotes and candles');
+    else if(!plan)add('p','Waiting for a complete H1 candle.');
+    else if(!side)add('h3',plan.status);
+    else if(!passes)add('h3','M15 '+plan.kind+' · H1 confirmation missing');
+    else{
+      add('h3',(side>0?'BUY':'SELL')+' study · '+plan.kind);
+      add('p','Entry '+priceText(symbol,plan.entry)+' · SL '+priceText(symbol,plan.stop)+' · TP '+priceText(symbol,plan.target));
+    }
+    if(plan?.candles){
+      add('p',(hourly?'H1':'M15')+' · '+plan.line);
+      host.append(trendChart(fresh&&passes?plan:{...plan,direction:0},symbol,hourly?'H1':'M15'));
+    }
+    if(!hourly&&mode!=='solo'&&r.h1?.candles){
+      add('p','H1 · '+r.h1.line);
+      host.append(trendChart({...r.h1,direction:0},symbol,'H1'));
+    }
+    const c=r.comparison;
+    if(c?.rows){
+      add('p','Historical replay · '+stamp(c.start)+' – '+stamp(c.end));
+      const net=x=>x.count?x.net.toFixed(2)+'R':'—';
+      tradeTable(host,'Independent simulations',['Setup','Trades','Wins','Net','R / trade','Drawdown','Final 30%'],
+        c.rows.map(x=>[x.name,x.count,x.wins,net(x),x.average??'—',x.count?x.drawdown.toFixed(2)+'R':'—',net(x.recent)]));
+    }else add('p','Collecting history for the replay.');
+  }
+  host.signature=signature;host.report=r;
+}
+async function pollHigher(){
+  if(!token||higherBusy||location.hash!=='#trendline'||document.hidden)return;
+  higherBusy=true;
+  try{
+    const result=await api('trendline-main');
+    higherData=token?result:null;
+  }catch{higherData=null}
+  finally{higherBusy=false;drawHigher()}
+}
+
+
 const appViews=[
   {key:'trading',title:'Overview',description:'Account, markets and bot controls',
     elements:[$('trading'),$('tradeControlCard'),$('companion'),$('portfolio'),$('paperMonitor'),$('decisions')]},
@@ -2185,7 +2251,7 @@ const appViews=[
   {key:'instant',title:'Instant Scalp',description:'Gold and Bitcoin analysis with MT5 demo execution',elements:[instantPanel]},
   {key:'accountTrades',title:'Trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
   {key:'analyzer',title:'Signals',description:'Market direction, setups and entry conditions',elements:[$('analyzer')]},
-  {key:'trendline',title:'Trendline',description:'M1 price action and simulated outcomes',elements:[trendPanel]},
+  {key:'trendline',title:'Trendline',description:'M15 entries, H1 context and M1 research',elements:[higherPanel,trendPanel]},
   {key:'sandbox',title:'Sandbox',description:'Gold paper trials and daily results',elements:[compressionPanel,forwardPanel]},
   {key:'learning',title:'Learning',description:'Historical tests, pattern matching and training reports',elements:[$('learning')]},
   {key:'settings',title:'Settings',description:'Appearance, risk limits, strategy versions and code updates',elements:[$('strategies'),$('riskPanel'),appearancePanel,$('updates')]},
@@ -2222,7 +2288,7 @@ function selectView(){
   const requested=location.hash.slice(1);
   const key=['strategies','updates','riskPanel'].includes(requested)?'settings':requested;
   if(key==='engines' && token)pollHub();
-  if(key==='trendline')renderTrendline();
+  if(key==='trendline'){renderTrendline();drawHigher();pollHigher()}
   if(key==='scalp' && token)renderScalpResearch();
   if(key==='instant' && token)pollInstant(true);
   const active=appViews.find(view=>view.key===key)||appViews[0];
@@ -2324,6 +2390,8 @@ window.addEventListener('hashchange',syncPanel);
 syncPanel();
 
 window.addEventListener('hashchange',selectView);
+$('lineMarket').onchange=$('lineMode').onchange=drawHigher;
+setInterval(pollHigher,8000);
 selectView();
 const phoneHelp=document.createElement('details');
 phoneHelp.innerHTML=`<summary>Use Aurum on Android</summary>

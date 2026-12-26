@@ -557,6 +557,12 @@ def refresh_market_reports(mt5, force=False):
                 temporary=saved.with_suffix('.tmp')
                 temporary.write_text(json.dumps(report,indent=2),encoding='utf8')
                 os.replace(temporary,saved)
+            if rebuilt:
+                try:
+                    from main_trendline import supply
+                    supply(symbol,(int(after.login),after.server),candles,hourly)
+                except Exception:
+                    pass  # Research must never block an execution decision.
             tick = mt5.symbol_info_tick(symbol)
             report['quote'] = dict(time=int(tick.time), bid=float(tick.bid), ask=float(tick.ask)) if tick else None
         except Exception as exc:
@@ -847,6 +853,17 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/updates':
             try:self.reply(200,run_update())
             except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
+            return
+        if path=='/api/trendline-main':
+            from main_trendline import dashboard
+            with lock:
+                a=snapshot.get('account') or {}
+                pair=(a.get('account'),a.get('server'))
+                markets=dashboard(pair) if all(pair) else {}
+                valid={s:r for s,r in markets.items() if
+                       (market_reports.get(s,{}).get('account'),market_reports.get(s,{}).get('server'))==pair and
+                       (r.get('error') or market_reports[s].get('last')==r.get('as_of',0)-900)}
+            self.reply(200,dict(account=pair[0],server=pair[1],markets=valid))
             return
         if path=='/api/trades':
             with lock:
