@@ -458,6 +458,7 @@ def paired_controls(account):
 live_feed=None
 prospective_observer=None
 instant_observer=None
+flow_observer=None
 prospective_sent={}
 prospective_coverage_sent={}
 uno_process=None
@@ -987,6 +988,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
             self.end_headers();self.wfile.write(body);return
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
+        if path=='/api/flow':
+            self.reply(200,flow_observer.read() if flow_observer else dict(enabled=False,status='Flow research unavailable.'))
+            return
         if path=='/api/scalp-research':
             report=ROOT/'research'/'scalp-gold.json'
             self.reply(200,json.loads(report.read_text(encoding='utf8')) if report.exists() else {})
@@ -1101,6 +1105,17 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         try:
             body=self.json_body()
+            if self.path=='/api/flow':
+                port=self.server.server_address[1]
+                local_hosts=(f'127.0.0.1:{port}',f'localhost:{port}')
+                if (self.client_address[0] not in ('127.0.0.1','::1')
+                        or self.headers.get('Host') not in local_hosts
+                        or self.headers.get('Origin') not in tuple('http://'+h for h in local_hosts)
+                        or any(self.headers.get(h) for h in ('X-Forwarded-For','Forwarded','X-Forwarded-Host'))):
+                    self.reply(403,{'error':'Enable research from the local Aurum host.'});return
+                if not flow_observer:raise ValueError('Flow research unavailable.')
+                if set(body)!={'enabled'}:raise ValueError('Expected only enabled.')
+                self.reply(200,flow_observer.control(body['enabled']));return
             if self.path in ('/api/instant-size','/api/instant-scalp','/api/instant-settings','/api/instant-history') and not premium():
                 self.reply(403,{'error':'Instant Scalp requires active Premium.'})
                 return
@@ -1449,7 +1464,7 @@ class AurumHTTPServer(ThreadingHTTPServer):
 
 
 def main():
-    global live_feed,uno_process,prospective_observer,instant_observer
+    global live_feed,uno_process,prospective_observer,instant_observer,flow_observer
     import multiprocessing
     multiprocessing.freeze_support()
     parser=argparse.ArgumentParser()
@@ -1477,6 +1492,12 @@ def main():
         except Exception:
             instant_observer=None
         try:
+            from flow_intelligence import Observer as FlowObserver
+            flow_observer=FlowObserver(DATA/'flow-intelligence.sqlite')
+            flow_observer.start()
+        except Exception:
+            flow_observer=None
+        try:
             uno_process=NativeWorker('uno')
             threading.Thread(target=worker,args=(args.symbol,),daemon=True).start()
             print(f'Aurum {VERSION} dashboard for {args.symbol} listening on http://{args.host}:{args.port}')
@@ -1489,6 +1510,7 @@ def main():
                     uno_process.terminate()
                     uno_process.join(timeout=2)
                 if not uno_process.is_alive():uno_process.close()
+            if flow_observer is not None:flow_observer.close()
             if instant_observer is not None:instant_observer.close()
             if prospective_observer is not None:prospective_observer.close()
             live_feed.close()

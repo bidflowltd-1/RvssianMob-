@@ -375,6 +375,28 @@ class WebAppTests(unittest.TestCase):
             server.snapshot['connection']='disconnected'
             self.assertIsNone(server.instant_status()['exposure'])
 
+    def test_flow_control_isolated_and_requires_local_admin(self):
+        with self.assertRaises(HTTPError) as err:
+            urlopen(self.url+'/api/flow')
+        self.assertEqual(err.exception.code,401)
+        err.exception.close()
+        observer=Mock()
+        observer.read.return_value=dict(enabled=False,status='Off')
+        observer.control.return_value=dict(enabled=True)
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
+        state=dict(server.DEFAULT)
+        with patch.multiple(server,flow_observer=observer,state=state,broker=Mock()):
+            with urlopen(Request(self.url+'/api/flow',headers=headers)) as r:
+                self.assertFalse(json.load(r)['enabled'])
+            with urlopen(Request(self.url+'/api/flow',b'{"enabled":true}',headers)) as r:
+                self.assertTrue(json.load(r)['enabled'])
+            observer.control.assert_called_once_with(True)
+            self.assertEqual(state,server.DEFAULT)
+            self.assertFalse(server.broker.mock_calls)
+            with self.assertRaises(HTTPError) as err:
+                urlopen(Request(self.url+'/api/flow',b'{"enabled":true}',dict(headers,Origin='https://other.invalid')))
+            self.assertEqual(err.exception.code,403);err.exception.close()
+
     def test_instant_performance_fresh_matching_account_only(self):
         now=__import__('time').time()
         account=dict(account=42,server='Demo',connected=True)
