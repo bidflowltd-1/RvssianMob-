@@ -66,3 +66,20 @@ class MainLineTests(unittest.TestCase):
         bars[-1]=replace(bars[-1],time=79*900,high=float('nan'))
         self.assertNotIn('direction',lab.inspect_line(bars,900))
 
+
+    def test_unchanged_gold_replay_does_not_restart_when_bitcoin_updates(self):
+        with patch.multiple(lab,_inputs={},_results={},_running=set()):
+            gold,btc=sample(900),sample(900)
+            key=(1,'A')
+            lab.supply('XAUUSDm',key,gold,[])
+            lab.supply('BTCUSDm',key,btc,[])
+            prior=lab._inputs['XAUUSDm']
+            lab._build('XAUUSDm',prior)
+            result=lab._results['XAUUSDm']
+            lab.supply('XAUUSDm',key,list(gold),[])
+            lab.supply('BTCUSDm',key,btc+[replace(btc[-1],time=btc[-1].time+900)],[])
+            self.assertIs(lab._inputs['XAUUSDm'],prior)
+            self.assertIs(lab._results['XAUUSDm'],result)
+            self.assertNotIn('BTCUSDm',lab._results)
+            lab.supply('XAUUSDm',key,gold[:-1]+[replace(gold[-1],close=gold[-1].close+.1)],[])
+            self.assertNotIn('XAUUSDm',lab._results)

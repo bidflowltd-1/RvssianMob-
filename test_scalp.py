@@ -44,3 +44,19 @@ class ScalpTests(unittest.TestCase):
         totals=session_totals([asia,asia,overlap],[(asia,-1),(overlap,2)])
         self.assertEqual(totals[session(asia)]['setups'],2)
         self.assertEqual(totals[session(overlap)]['net_r'],2)
+
+    def test_stale_market_keeps_only_historical_study_and_resets_on_account_switch(self):
+        from scalp_feed import MarketFeed
+        market=MarketFeed()
+        market.account=('ExnessDemo',42)
+        market.trendline={'as_of':60,'stats':{}}
+        market.latest={'fib-balanced':{'direction':1}}
+        feed={'account':42,'server':'ExnessDemo','sampled_at':120,'quotes':{'XAUUSDm':{'time_msc':60000}}}
+        report=market.update(None,feed,'XAUUSDm')
+        self.assertEqual(report['trendline'],market.trendline)
+        self.assertFalse(report['trendline_current'])
+        self.assertEqual(report['signals'],{})
+        feed['account']=43
+        report=market.update(None,feed,'XAUUSDm')
+        self.assertIsNone(report['trendline'])
+        self.assertEqual(report['signals'],{})
