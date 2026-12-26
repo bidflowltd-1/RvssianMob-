@@ -387,8 +387,16 @@ def premium(account=None):
 
 
 def member_feed(data):
-    allowed=premium((data.get('account'),data.get('server')))
-    result=dict(data,premium_tools=allowed)
+    # Quote-reader health is not membership status. Report the broker's
+    # independently verified pairing even when the quote worker is recovering.
+    current=snapshot.get('account') or {}
+    pair=(current.get('account'),current.get('server'))
+    verified=bool(snapshot.get('connection')=='connected' and current.get('connected') and all(pair))
+    entitled=verified and premium(pair)
+    allowed=bool(entitled and (data.get('account'),data.get('server'))==pair)
+    access=dict(state='granted' if entitled else 'denied' if verified else 'unavailable',
+                account=pair[0],server=pair[1])
+    result=dict(data,premium_tools=allowed,premium_access=access)
     if not allowed and data.get('scalp'):
         scalp=data['scalp']
         result['scalp']=dict(scalp,markets={symbol:{k:v for k,v in item.items() if k!='trendline'}

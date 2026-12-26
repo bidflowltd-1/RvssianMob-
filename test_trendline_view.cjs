@@ -15,6 +15,8 @@ let now=1001;
 const env={document:{createElement:node},location:{hash:'#trendline'},$:id=>hosts[id],
  expectedAccount:null,marketState:s=>s==='BTCUSDm'?'live':'delayed',liveData:{account:1,server:'test',premium_tools:true,scalp:{markets:{BTCUSDm:{trendline}}}},liveClock:()=>now,
  stamp:String,priceText:(s,v)=>String(v),quoteFresh:s=>s==='BTCUSDm'};
+vm.runInNewContext(code.slice(code.indexOf('let premiumViewAccount='),code.indexOf('let signalNodes=')),env);
+env.observePremiumAccess(env.liveData);
 vm.runInNewContext(code.slice(code.indexOf('const trendPanel='),code.indexOf('const appViews=')),env);
 env.renderTrendline();
 assert.ok(strokes>=160);

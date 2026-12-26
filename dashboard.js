@@ -10,9 +10,31 @@ async function api(path,body,signal){
 }
 const stamp=t=>t?new Date(t*1000).toLocaleString():'—';
 function notice(text){$('notice').textContent=text}
-function setText(id,text){$(id).textContent=text}
+function setText(id,text){const node=$(id);if(node.textContent!==String(text))node.textContent=text}
 let liveData=null,liveReceived=0,liveTimer=null,liveRequest=null;
 let expectedAccount=null;
+// A view belongs to the last verified pairing, not to the latest price tick.
+// A lost connection can show a historical snapshot, never authorize new actions.
+let premiumViewAccount=null,premiumRenderedKey=null;
+function accountKey(a){return a?.account!=null&&a.server?JSON.stringify([a.account,a.server]):null;}
+function premiumGrant(data=liveData){
+  const access=data?.premium_access;
+  return access?access.state==='granted'?access:null:data?.premium_tools===true?data:null;
+}
+function observePremiumAccess(data){
+  const access=data?.premium_access,grant=premiumGrant(data);
+  if(grant&&accountKey(grant))premiumViewAccount=grant;
+  else if(access?.state==='denied'||(!access&&data?.premium_tools===false)||
+    (accountKey(access)&&accountKey(access)!==accountKey(premiumViewAccount)))premiumViewAccount=null;
+}
+function premiumDisplayKey(){
+  const key=accountKey(premiumViewAccount);
+  return key&&(!expectedAccount||accountKey(expectedAccount)===key)?key:null;
+}
+function premiumControlReady(){
+  const key=accountKey(premiumGrant());
+  return Boolean(key&&key===premiumDisplayKey()&&performance.now()-liveReceived<3500);
+}
 let signalNodes=[];
 let activeRules=null;
 const quoteContainers=[];
@@ -205,13 +227,13 @@ async function pollLive(){
   try{
     const data=await api('live',undefined,controller.signal);
     if(token!==requestedToken)return;
-    liveData=data;liveReceived=performance.now();
+    liveData=data;liveReceived=performance.now();observePremiumAccess(data);
     updateLiveViews();
     if(lastTrades&&!lastTrades.error)renderTrades(lastTrades);
   }catch(err){
     if(token!==requestedToken)return;
     if(err.status===401)clearSession();
-    else{liveData={error:'Live feed unreachable. Reconnecting…'};updateLiveViews();}
+    else{liveData={error:'Live feed unreachable. Reconnecting…',stale:true};updateLiveViews();}
   }finally{
     clearTimeout(timeout);liveRequest=null;
     if(token&&!document.hidden)liveTimer=setTimeout(pollLive,500);
@@ -1391,6 +1413,8 @@ async function refresh(){
   const r=data.runtime,s=data.settings,m=r.model||{};
   if(!appearancePending&&!$('appearanceChoice').disabled)applyAppearance(s.appearance);
   expectedAccount=r.account?{account:r.account.account,server:r.account.server}:null;
+  if(expectedAccount&&premiumViewAccount&&accountKey(expectedAccount)!==accountKey(premiumViewAccount))premiumViewAccount=null;
+  renderPremiumAccess();
   setText('connection',r.connection);
   $('connection').dataset.connected=String(r.connection==='connected');
   setText('account',r.account?r.account.server+' · '+r.account.account:r.last_error||'Waiting for terminal');
@@ -1577,7 +1601,7 @@ function renderEvents(events){
 function clearSession(){
   clearTimeout(liveTimer);liveTimer=null;
   if(liveRequest)liveRequest.abort();
-  liveData=null;lastTrades=null;resetTrendlineCache();
+  liveData=null;lastTrades=null;premiumViewAccount=null;resetTrendlineCache();
   renderAutopsy({error:true});
   expectedAccount=null;
   updateLiveViews();
@@ -1782,8 +1806,8 @@ async function renderScalpResearch(){
 }
 const instantPanel=document.createElement('article');
 instantPanel.innerHTML='<h2>Instant Scalp <small>MT5 execution</small></h2><div class="quote-grid"><div><strong>Gold · XAUUSDm</strong><p id="instantGoldDecision">Wait</p><div class="instant-readiness"><div class="instant-readiness-head"><small>Entry readiness</small><span class="instant-readiness-score" id="instantGoldScore" data-state="offline">— / 6</span></div><div class="instant-meter" id="instantGoldMeter" aria-label="Six live entry checks"></div><div class="instant-factor-grid" id="instantGoldFactorGrid"></div><div id="instantGoldWarmupArea" hidden><small id="instantGoldWarmupText"></small><progress class="instant-warmup" id="instantGoldWarmup" max="299" value="0" aria-label="Fresh quote history"></progress></div><div class="instant-timing" id="instantGoldPhase"></div><small id="instantGoldPeak">Waiting for evaluated quotes</small><div class="instant-trace" id="instantGoldTrace" role="img" aria-label="Factor count history"></div><div class="instant-trace-axis"><span>60s ago</span><span>Now</span></div></div><p id="instantGoldFeed"></p><p id="instantGoldLearn"></p><details><summary>Entry checks explained</summary><div id="instantGoldChecks"></div></details></div><div><strong>Bitcoin · BTCUSDm</strong><p id="instantBtcDecision">Wait</p><div class="instant-readiness"><div class="instant-readiness-head"><small>Entry readiness</small><span class="instant-readiness-score" id="instantBtcScore" data-state="offline">— / 6</span></div><div class="instant-meter" id="instantBtcMeter" aria-label="Six live entry checks"></div><div class="instant-factor-grid" id="instantBtcFactorGrid"></div><div id="instantBtcWarmupArea" hidden><small id="instantBtcWarmupText"></small><progress class="instant-warmup" id="instantBtcWarmup" max="299" value="0" aria-label="Fresh quote history"></progress></div><div class="instant-timing" id="instantBtcPhase"></div><small id="instantBtcPeak">Waiting for evaluated quotes</small><div class="instant-trace" id="instantBtcTrace" role="img" aria-label="Factor count history"></div><div class="instant-trace-axis"><span>60s ago</span><span>Now</span></div></div><p id="instantBtcFeed"></p><p id="instantBtcLearn"></p><details><summary>Entry checks explained</summary><div id="instantBtcChecks"></div></details></div><div><strong>Open Instant positions</strong><p id="instantGroup">—</p></div></div><p id="instantState" role="status">Waiting for research status.</p><p id="instantFeedStatus" role="status"></p><label>Trading mode <select id="instantMode"><option value="demo">MT5 Demo</option><option value="live">MT5 Live · Real money (locked)</option></select></label><div class="quote-grid"><label>Positions per group<select id="instantCount"><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label><label>Sizing method<select id="instantSizing"><option value="auto">Automatic · risk sized</option><option value="fixed">Fixed lot request</option></select></label><label><span id="instantLotLabel">Optional cap per position</span><input type="number" id="instantLot" min="0.001" max="1" step="0.001" placeholder="Automatic"></label><label>Total group cap (lots)<input type="number" id="instantGroupLots" min="0.001" max="1" step="0.001" value="0.10"></label><label>Daily position attempts (UTC)<input type="number" id="instantDailyLimit" min="1" max="1200" step="1" value="120"></label></div><button type="button" id="instantMatchGroup" hidden>Match group cap to requested lots</button><p class="instant-timing">The group cap is divided among all positions. Equity risk, daily loss, broker limits and lot increments can reduce a request or block entry. The daily attempt cap is shared across both markets; editing it never resets attempts already used. Disarm Demo to edit and save.</p><button type="button" id="instantSave" disabled>Save demo settings</button><div class="quote-grid"><div><strong>Gold · estimated lots</strong><p id="sizeGold">Waiting for MT5</p></div><div><strong>Bitcoin · estimated lots</strong><p id="sizeBTC">Waiting for MT5</p></div></div><p id="sizeNote" class="instant-timing" role="status"></p><button type="button" id="instantDemo" disabled>Arm MT5 Demo</button><p id="instantDemoStatus" role="status">Demo entries off.</p><p id="instantStopReason" role="status"></p><p id="instantRecovery" role="status"></p><p id="instantLastWait"></p><p id="instantNextGate" class="instant-timing">No fixed trade time; entry checks can change with every tick.</p><h3>MT5 broker performance <small>Last 90 days</small></h3><p id="instantPerfStatus" role="status">Waiting for matching account history.</p><div class="quote-grid"><div><strong>Gold · XAUUSDm</strong><div id="instantGoldPerf"></div></div><div><strong>Bitcoin · BTCUSDm</strong><div id="instantBtcPerf"></div></div></div><div class="quote-grid"><div><strong>Shared demo attempts · last 60s</strong><p id="instantRate">—</p></div><div><strong>Shared daily demo attempts</strong><p id="instantBudget">—</p></div></div><details><summary>Learning and entry attempts</summary><p id="instantEvidence"></p><p id="instantStats"></p><div id="instantHistory"></div></details>';
-let instantPending=false, instantData=null, instantLast=0;
-let sizingRevision=0,sizingTimer;
+let instantPending=false,instantLoading=false,instantCurrent=false,instantData=null,instantLast=0,instantGeneration=0;
+let sizingRevision=0,sizingTimer,instantDraftDirty=false;
 function sizingForm(){
   const raw=$('instantLot').value.trim();
   return {account:instantData?.demo?.account,count:Number($('instantCount').value),
@@ -1805,17 +1829,17 @@ function previewLots(changed=false){
   clearTimeout(sizingTimer);
   const revision=++sizingRevision,o=sizingForm(),error=sizingError(o);
   $('instantLotLabel').textContent=o.sizing==='fixed'?'Requested lots per position':'Optional cap per position';
-  if(changed||error)for(const id of ['sizeGold','sizeBTC'])setText(id,error?'—':'Calculating…');
+  if(changed||error)for(const id of ['sizeGold','sizeBTC'])setText(id,error?'—':instantControlReady()?'Calculating…':'Waiting for broker status');
   const groupLimited=o.max_lot!==null&&o.max_lot>o.group_lots/o.count+1e-9;
   setText('sizeNote',error||(groupLimited?'Group cap allows at most '+Number((o.group_lots/o.count).toFixed(6))+' lots each. Increase the group cap or reduce the number of positions. ':'')+'Estimates use current stop distances. Actual volume is recalculated at entry.');
   const match=$('instantMatchGroup');
   match.hidden=o.sizing!=='fixed'||o.max_lot===null;
   match.disabled=instantPending||$('instantMode').value==='live'||Boolean(instantData?.demo?.armed)||!(o.max_lot>0&&o.count*o.max_lot<=(instantData?.demo?.max_group_lots??1)+1e-9);
-  if(error||location.hash!=='#instant')return;
+  if(error||location.hash!=='#instant'||!instantControlReady())return;
   sizingTimer=setTimeout(async()=>{
     try{
       const result=await api('instant-size',o);
-      if(revision!==sizingRevision)return;
+      if(revision!==sizingRevision||!instantControlReady())return;
       for(const [id,symbol] of [['sizeGold','XAUUSDm'],['sizeBTC','BTCUSDm']]){
         const r=result[symbol];
         const prefix=r.volume==null?'Ceiling only: '+Number(r.ceiling.toFixed(6))+' each · waiting for fresh quote history':
@@ -1823,24 +1847,26 @@ function previewLots(changed=false){
         setText(id,prefix+' · '+r.reason);
       }
     }catch(err){
-      if(revision!==sizingRevision)return;
+      if(revision!==sizingRevision||!instantControlReady())return;
       for(const id of ['sizeGold','sizeBTC'])setText(id,'Unavailable');
       setText('sizeNote',err.message);
     }
   },changed?220:0);
 }
 for(const id of ['instantCount','instantSizing','instantLot','instantGroupLots','instantDailyLimit']){
-  instantPanel.querySelector('#'+id).addEventListener('input',()=>previewLots(true));
+  instantPanel.querySelector('#'+id).addEventListener('input',()=>{instantDraftDirty=true;previewLots(true)});
 }
 instantPanel.querySelector('#instantMatchGroup').onclick=()=>{
   const o=sizingForm(),total=Number((o.count*o.max_lot).toFixed(8));
   if(o.sizing!=='fixed'||!o.max_lot||total>(instantData?.demo?.max_group_lots??1)+1e-9)return;
-  $('instantGroupLots').value=String(total);previewLots(true);
+  $('instantGroupLots').value=String(total);instantDraftDirty=true;previewLots(true);
 };
 function drawInstantMode(){
   const data=instantData||{};
   const demo=data.demo||{};
   const local=['127.0.0.1','localhost'].includes(location.hostname);
+  const current=instantControlReady();
+  const ready=current&&instantCurrent&&Boolean(expectedAccount)&&demo.account===expectedAccount.server+':'+expectedAccount.account;
   const mode=$('instantMode');
   if(demo.armed)mode.value='demo';
   mode.disabled=instantPending||Boolean(demo.armed);
@@ -1848,9 +1874,9 @@ function drawInstantMode(){
   $('instantCount').disabled=instantPending||live||Boolean(demo.armed);
   $('instantGroupLots').disabled=$('instantSizing').disabled=$('instantLot').disabled=$('instantDailyLimit').disabled=instantPending||live||Boolean(demo.armed);
   $('instantMatchGroup').disabled=instantPending||live||Boolean(demo.armed)||!sizingForm().max_lot||sizingForm().count*sizingForm().max_lot>(demo.max_group_lots??1)+1e-9;
-  $('instantSave').disabled=instantPending||live||Boolean(demo.armed)||!local||!expectedAccount||demo.account!==expectedAccount.server+':'+expectedAccount.account;
+  $('instantSave').disabled=instantPending||live||Boolean(demo.armed)||!local||!ready;
   const btn=$('instantDemo');
-  btn.disabled=instantPending||live||(!demo.armed&&(!local||!expectedAccount||Boolean(data.batch)||Boolean(data.enabled)||Boolean(demo.conflict)||Boolean(demo.legacy_pending)||Boolean(demo.receipt_blocked)||!data.model));
+  btn.disabled=instantPending||live||(!demo.armed&&(!local||!ready||Boolean(data.batch)||Boolean(data.enabled)||Boolean(demo.conflict)||Boolean(demo.legacy_pending)||Boolean(demo.receipt_blocked)||!data.model));
   btn.textContent=live?'MT5 Live · Locked':demo.armed?'Disarm MT5 Demo':'Arm MT5 Demo';
   setText('instantDemoStatus',live?(data.live?.reason||'Live execution is locked pending broker validation.'):
     (demo.conflict&&!demo.armed?demo.conflict:demo.message||'Demo entries off.')+(!local?' · Arm on the host PC only.':''));
@@ -1904,7 +1930,7 @@ function drawInstantReadiness(prefix,market,fresh,checksHelp){
     r.candidate_fresh?'Signal qualified; broker safeguards still apply.':
     r.passed===6?'All checks pass; waiting for a fresh eligible signal.':'Waiting for all six checks to align.';
   setText(prefix+'Phase',phase);
-  const trace=available&&Array.isArray(r.trace)?r.trace:[];
+  const trace=Array.isArray(r.trace)?r.trace:[];
   const end=Number.isFinite(r.as_of)?Math.floor(r.as_of):0;
   const points=new Map(trace.map(x=>[x.time,x.passed]));
   const bars=[];
@@ -1920,8 +1946,8 @@ function drawInstantReadiness(prefix,market,fresh,checksHelp){
   }
   const chart=$(prefix+'Trace');
   chart.replaceChildren(...bars);
-  const peak=available&&Number.isInteger(r.peak_60s)?r.peak_60s:null;
-  const historyText=peak===null?'No evaluated quotes in the last 60 seconds':'Last 60s peak: '+peak+'/6';
+  const peak=Number.isInteger(r.peak_60s)?r.peak_60s:null;
+  const historyText=peak===null?'No evaluated quotes in the last 60 seconds':(available?'Last 60s peak: ':'Historical trace · prior 60s peak: ')+peak+'/6';
   setText(prefix+'Peak',historyText);
   chart.setAttribute('aria-label',historyText+'. Blank intervals have no recorded evaluation.');
   return evaluated;
@@ -1939,8 +1965,11 @@ function drawInstant(data){
     'Range position':'Price is positioned on the appropriate side of its recent range.',
     'Spread and cost':'Spread is within the engine’s cost limits.'
   };
-  const perf=expectedAccount?demo.performance:null;
-  setText('instantPerfStatus',perf?'Completed Instant positions from matching MT5 account history. Net includes linked commissions, swap and fees. Drawdown uses closed positions only.':'Waiting for fresh matching MT5 account history.');
+  const matching=expectedAccount&&demo.account===expectedAccount.server+':'+expectedAccount.account;
+  const currentPerf=matching?demo.performance:null;
+  const perf=currentPerf||(matching&&prior?.demo?.account===demo.account?prior.demo.performance:null);
+  if(perf&&!currentPerf)instantData={...data,demo:{...demo,performance:perf}};
+  setText('instantPerfStatus',currentPerf?'Completed Instant positions from matching MT5 account history. Net includes linked commissions, swap and fees. Drawdown uses closed positions only.':perf?'Historical snapshot · waiting for current matching MT5 history.':'Waiting for fresh matching MT5 account history.');
   for(const [symbol,prefix] of [['XAUUSDm','instantGold'],['BTCUSDm','instantBtc']]){
     const market=data.markets?.[symbol]||{};
     const fresh=Boolean(quoteFresh(symbol)&&feedFresh());
@@ -1992,7 +2021,9 @@ function drawInstant(data){
   setText('instantEvidence',Object.entries(data.markets||{}).map(([symbol,m])=>symbol+': '+(m.evidence||'Waiting for observations.')+' '+(m.continuation?.evidence||'')).join(' · '));
   setText('instantStats','One group at a time across Gold and Bitcoin. Shared account limits.');
   const settingsKeys=['count','max_lot','group_lots','sizing','day_limit'];
-  const resetSizing=!prior||prior.demo?.account!==demo.account||settingsKeys.some(key=>prior.demo?.[key]!==demo[key]);
+  const changedAccount=!prior||prior.demo?.account!==demo.account;
+  const resetSizing=changedAccount||(!instantDraftDirty&&settingsKeys.some(key=>prior.demo?.[key]!==demo[key]));
+  if(changedAccount||demo.armed)instantDraftDirty=false;
   if(resetSizing||demo.armed){
     $('instantCount').value=String(demo.count||3);
     $('instantLot').value=demo.max_lot==null?'':String(demo.max_lot);
@@ -2015,23 +2046,65 @@ function drawInstant(data){
   $('instantHistory').replaceChildren(...lines);
   drawInstantMode();
 }
+function markInstantDelayed(message='MT5 status delayed · reconnecting.'){
+  instantCurrent=false;
+  clearTimeout(sizingTimer);sizingRevision++;
+  const p=$('instantState');
+  if(p.textContent===message){drawInstantMode();return;}
+  setText('instantState',message);
+  setText('instantFeedStatus','Last displayed information is historical. Waiting for current broker status.');
+  setText('instantPerfStatus','Last displayed account history · waiting for a current matching response.');
+  for(const prefix of ['instantGold','instantBtc']){
+    const score=$(prefix+'Score');score.textContent='— / 6';score.dataset.state='offline';
+    for(const node of $(prefix+'Meter').children)node.dataset.state='unknown';
+    for(const node of $(prefix+'FactorGrid').children){node.dataset.state='unknown';node.querySelector('b').textContent='–';node.setAttribute('aria-label','Not evaluated');}
+    setText(prefix+'Decision','Wait · status delayed');
+    setText(prefix+'Feed','Waiting for fresh broker quotes');
+    setText(prefix+'Phase','Waiting for fresh research status.');
+    setText(prefix+'Peak','Historical trace · waiting for current evaluations');
+  }
+  setText('instantNextGate','Execution status unavailable. No estimated trade time.');
+  drawInstantMode();
+}
+function resetInstantView(){
+  instantGeneration++;instantCurrent=false;instantData=null;instantLast=0;instantDraftDirty=false;
+  clearTimeout(sizingTimer);sizingRevision++;
+  drawInstant({status:'Waiting for matching account status.'});
+  instantData=null;
+}
 async function pollInstant(force=false){
-  if(!liveData?.premium_tools||!token||location.hash!=='#instant'||instantPending||(!force&&Date.now()-instantLast<1500))return;
-  instantPending=true;instantLast=Date.now();
-  try{const data=await api('instant-scalp');instantPending=false;drawInstant(data);}
-  catch(error){setText('instantState',error.message);$('instantDemo').disabled=true;$('instantSave').disabled=true;for(const prefix of ['instantGold','instantBtc']){const score=$(prefix+'Score');score.textContent='— / 6';score.dataset.state='offline';for(const node of $(prefix+'Meter').children)node.dataset.state='unknown';for(const node of $(prefix+'FactorGrid').children){node.dataset.state='unknown';node.querySelector('b').textContent='–';node.setAttribute('aria-label','Not evaluated');}$(prefix+'WarmupArea').hidden=true;$(prefix+'Trace').replaceChildren();setText(prefix+'Peak','Research status unavailable');setText(prefix+'Phase','Waiting for fresh research status.');}setText('instantNextGate','Execution status unavailable. No estimated trade time.');}
-  finally{instantPending=false;}
+  const key=premiumDisplayKey();
+  if(!key||!premiumControlReady()||!token||document.hidden||location.hash!=='#instant'||instantPending||instantLoading||(!force&&Date.now()-instantLast<1500))return;
+  const requestedToken=token,generation=instantGeneration;
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
+  instantLoading=true;instantLast=Date.now();
+  const stillCurrent=()=>token===requestedToken&&generation===instantGeneration&&premiumDisplayKey()===key;
+  try{
+    const data=await api('instant-scalp',undefined,controller.signal);
+    if(!stillCurrent())return;
+    const [account,server]=JSON.parse(key);
+    if(data.demo?.account!==server+':'+account||!premiumControlReady()){
+      markInstantDelayed();return;
+    }
+    instantCurrent=true;drawInstant(data);
+  }catch(error){
+    if(!stillCurrent())return;
+    if(error.status===401)clearSession();
+    else markInstantDelayed(error.message+' · reconnecting.');
+  }finally{clearTimeout(timeout);instantLoading=false;}
 }
 instantPanel.querySelector('#instantMode').onchange=drawInstantMode;
 instantPanel.querySelector('#instantSave').onclick=async()=>{
-  if(instantPending||!instantData||instantData.demo?.armed||$('instantMode').value!=='demo')return;
+  if(instantPending||!instantCurrent||!instantControlReady()||!instantData||instantData.demo?.armed||$('instantMode').value!=='demo')return;
   const options=sizingForm(),error=sizingError(options);
   if(error){notice(error);return;}
   if(!expectedAccount||options.account!==expectedAccount.server+':'+expectedAccount.account){notice('Refresh the connected account.');return;}
+  const generation=++instantGeneration,auth=token;
   instantPending=true;drawInstantMode();
   try{
     const demo=await api('instant-settings',options);
-    instantPending=false;drawInstant({...instantData,demo});
+    if(generation!==instantGeneration||auth!==token||!instantData)return;
+    instantPending=false;instantDraftDirty=false;drawInstant({...instantData,demo});
     notice('Demo settings saved. Existing attempts kept; no orders armed.');
   }catch(error){notice(error.message);}
   finally{instantPending=false;drawInstantMode();await pollInstant(true);}
@@ -2039,11 +2112,12 @@ instantPanel.querySelector('#instantSave').onclick=async()=>{
 instantPanel.querySelector('#instantDemo').onclick=async()=>{
   if(instantPending||!instantData||$('instantMode').value!=='demo')return;
   const arm=!instantData.demo?.armed;
+  if(arm&&(!instantCurrent||!instantControlReady()))return;
   const options=sizingForm();
   if(arm&&sizingError(options)){notice(sizingError(options));return;}
   if(arm&&(!expectedAccount||options.account!==expectedAccount.server+':'+expectedAccount.account)){notice('Refresh the connected account.');return;}
   if(arm&&!confirm('Arm MT5 DEMO for Gold and Bitcoin? '+options.count+' positions, '+options.sizing+' sizing, '+(options.max_lot??'automatic')+' per position, '+options.group_lots+' lots maximum per group, '+options.day_limit+' daily position attempts. Broker orders may be submitted automatically.'))return;
-  instantPending=true;drawInstantMode();
+  instantGeneration++;instantPending=true;drawInstantMode();
   try{
     await api('instant-demo',arm?{...options,armed:true,confirm:'DEMO'}:{armed:false});
     notice(arm?'Instant MT5 demo armed; waiting for eligible signals.':'Instant MT5 demo disarmed.');
@@ -2256,11 +2330,7 @@ function showChannel(host,r,symbol,frame){
 // Charts may outlive the quote that made them current, but never the paired
 // account or authorization. Keep each symbol separate.
 let minuteCache=new Map();
-function trendlineAccountKey(){
-  return liveData?.premium_tools===true&&liveData.account!=null&&liveData.server&&
-    (!expectedAccount||(liveData.account===expectedAccount.account&&liveData.server===expectedAccount.server))?
-    JSON.stringify([liveData.account,liveData.server]):null;
-}
+function trendlineAccountKey(){return premiumDisplayKey();}
 function resetTrendlineCache(){
   minuteCache.clear();higherData=null;higherCurrent.clear();higherGeneration++;
 }
@@ -2269,7 +2339,7 @@ function renderTrendline(){
   if(!key){minuteCache.clear();return}
   // Capture complete results even when another tab is selected.
   for(const symbol of ['XAUUSDm','BTCUSDm']){
-    const r=liveData?.scalp?.markets?.[symbol]?.trendline;
+    const r=liveData?.premium_tools===true&&accountKey(liveData)===key?liveData?.scalp?.markets?.[symbol]?.trendline:null;
     const prior=minuteCache.get(symbol);
     if(prior&&prior.key!==key)minuteCache.delete(symbol);
     if(r?.stats&&Number.isFinite(r.as_of)&&(!prior||prior.key!==key||
@@ -2334,7 +2404,7 @@ function drawHigher(){
   const host=$('lineStudy');
   if(!host||location.hash!=='#trendline')return;
   const symbol=$('lineMarket').value,mode=$('lineMode').value;
-  const same=trendlineAccountKey()&&higherData&&higherData.account===liveData.account&&higherData.server===liveData.server;
+  const same=higherData&&trendlineAccountKey()===accountKey(higherData);
   const r=same?higherData.markets[symbol]:null;
   const fresh=Boolean(r&&higherCurrent.has(symbol)&&quoteFresh(symbol)&&liveClock()>=r.as_of&&liveClock()-r.as_of<900);
   const closed=marketState(symbol)==='closed';
@@ -2384,7 +2454,7 @@ function drawHigher(){
   host.signature=signature;
 }
 async function pollHigher(){
-  if(!liveData?.premium_tools||!token||higherBusy||location.hash!=='#trendline'||document.hidden)return;
+  if(!premiumControlReady()||!token||higherBusy||location.hash!=='#trendline'||document.hidden)return;
   const generation=higherGeneration,requestedToken=token,key=trendlineAccountKey();
   if(!key)return;
   const stillCurrent=()=>generation===higherGeneration&&token===requestedToken&&trendlineAccountKey()===key;
@@ -2392,7 +2462,7 @@ async function pollHigher(){
   try{
     const result=await api('trendline-main');
     if(!stillCurrent())return;
-    if(result.account!==liveData.account||result.server!==liveData.server){higherCurrent.clear();return}
+    if(accountKey(result)!==key){higherCurrent.clear();return}
     const prior=higherData?.account===result.account&&higherData?.server===result.server?higherData.markets:{};
     const markets={...prior};
     higherCurrent.clear();
@@ -2410,7 +2480,7 @@ async function pollHigher(){
     if(stillCurrent()){
       higherCurrent.clear();
       if(err.status===401)clearSession();
-      else if(err.status===403){liveData.premium_tools=false;resetTrendlineCache();renderPremiumAccess();}
+      else if(err.status===403){renderPremiumAccess();}
     }
   }
   finally{higherBusy=false;drawHigher()}
@@ -2457,7 +2527,17 @@ for(const grid of $('workspace').querySelectorAll(':scope > .grid')){
   if(!grid.children.length)grid.remove();
 }
 function renderPremiumAccess(){
-  const eligible=feedFresh()&&liveData?.premium_tools===true;
+  const key=premiumDisplayKey(),eligible=Boolean(key);
+  if(key!==premiumRenderedKey){
+    premiumRenderedKey=key;
+    resetTrendlineCache();
+    resetInstantView();
+    // Clear any previously rendered account before showing the new one.
+    for(const id of ['trendGold','trendBTC','lineStudy']){
+      const el=$(id);el.replaceChildren();el._lastStudy=null;el.signature=null;
+    }
+  }
+  if(eligible&&!premiumControlReady()&&instantData)markInstantDelayed();
   for(const view of appViews){
     if(!['trendline','instant'].includes(view.key))continue;
     const link=document.querySelector('nav a[href="#'+view.key+'"]');
@@ -2470,7 +2550,7 @@ function renderPremiumAccess(){
     }
     view.gate.hidden=eligible;
   }
-  if(!trendlineAccountKey()||(!eligible&&expectedAccount&&(liveData?.account!==expectedAccount.account||liveData?.server!==expectedAccount.server)))resetTrendlineCache();
+
 }
 function selectView(){
   renderPremiumAccess();

@@ -383,6 +383,23 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(server.member_feed(feed)['scalp']['markets']['BTCUSDm'],dict(quote=1))
         self.assertIn('trendline',feed['scalp']['markets']['BTCUSDm'])
 
+    def test_premium_pairing_is_independent_of_quote_reader(self):
+        account=dict(account=42,server='Demo',connected=True)
+        runtime=dict(connection='connected',account=account)
+        with patch.object(server,'snapshot',runtime), patch.object(server,'premium',return_value=True) as entitled:
+            result=server.member_feed(dict(error='Reader recovering',stale=True))
+            self.assertFalse(result['premium_tools'])
+            self.assertEqual(result['premium_access'],dict(state='granted',account=42,server='Demo'))
+            entitled.assert_called_with((42,'Demo'))
+            result=server.member_feed(dict(account=43,server='Demo',scalp=dict(markets={'BTCUSDm':dict(trendline='restricted')})))
+            self.assertFalse(result['premium_tools'])
+            self.assertNotIn('trendline',result['scalp']['markets']['BTCUSDm'])
+            self.assertTrue(server.member_feed(dict(account=42,server='Demo'))['premium_tools'])
+            entitled.return_value=False
+            self.assertEqual(server.member_feed({})['premium_access']['state'],'denied')
+            runtime.update(connection='error',account=None)
+            self.assertEqual(server.member_feed({})['premium_access']['state'],'unavailable')
+
     def test_premium_expiry_keeps_management(self):
         account=(42,'Demo')
         state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':dict(groups=[dict(symbol='BTCUSDm',outstanding=True,receipts=[],status='open')],exits={},last_flat=0)})

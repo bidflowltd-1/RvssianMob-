@@ -6,7 +6,7 @@ const env={document:{createElement:node,hidden:false},$:id=>nodes[id],location:{
   stamp:String,priceText:(s,n)=>String(n),tradeTable(){},token:'session'};
 vm.runInNewContext(code.slice(code.indexOf('let liveData='),code.indexOf('// Keep a short, per-account')),env);
 vm.runInNewContext(code.slice(code.indexOf('const trendPanel='),code.indexOf('const appViews=')),env);
-const setFeed=feed=>{env.feed=feed;vm.runInNewContext('liveData=feed',env)};
+const setFeed=feed=>{env.feed=feed;vm.runInNewContext('liveData=feed;observePremiumAccess(feed)',env)};
 const read=expr=>vm.runInNewContext(expr,env);
 const date=s=>Date.parse(s)/1000;
 const friday=date('2026-12-24T18:44:00Z'),sat=date('2026-12-26T01:15:00Z'),reopen=date('2026-12-27T23:06:00Z');
