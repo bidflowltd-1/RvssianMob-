@@ -322,6 +322,9 @@ class Engine:
         db.commit()
         self.account=None
         self.superficial=SuperficialStudy(db,symbol)
+        self.study_day=None
+        self.study_error=None
+        self.study_retry_at=0
         self.path=None
         self.next_path=0
         self.runner_model=None
@@ -377,7 +380,6 @@ class Engine:
         day=int(now//86400)
         if self.model_day==day:
             return
-        self.superficial.review(day)
         pairs=self.db.execute("SELECT moment,features,extended-standard FROM continuation_v1 "
             "WHERE account=? AND symbol=? AND moment>=? AND moment<? ORDER BY moment DESC LIMIT 3000",
             (self.account,self.symbol,(day-30)*86400,day*86400-RUNNER_HOLD-MAX_GAP)).fetchall()
@@ -404,6 +406,38 @@ class Engine:
         self.db.execute("DELETE FROM model_history WHERE day<?",(day-90,))
         self.db.execute("DELETE FROM observations WHERE moment<?",((day-31)*86400,))
         self.db.commit()
+
+    def study_step(self,method,*args):
+        """Optional research errors must never invalidate a Standard candidate."""
+        if self.last_now<self.study_retry_at:
+            return False
+        try:
+            method(*args)
+            return True
+        except Exception as exc:
+            # Calls occur outside Standard's write transactions. Discard only
+            # incomplete optional research and never reuse its stale signals.
+            if self.db.in_transaction:
+                self.db.rollback()
+            self.superficial.path=None
+            self.superficial.clear_signal()
+            self.superficial.models={}
+            self.study_day=None
+            self.study_error=f"Superficial research paused ({type(exc).__name__}); Standard continues."
+            self.study_retry_at=self.last_now+30
+            return False
+
+    def review_superficial(self,now):
+        day=int(now//86400)
+        if self.study_day!=day and self.study_step(self.superficial.review,day):
+            self.study_day=day
+            self.study_error=None
+
+    def study_snapshot(self):
+        result=self.superficial.snapshot()
+        if self.study_error:
+            result.update(candidate=None,reason=self.study_error,evidence=self.study_error)
+        return result
 
     def budget(self, now):
         day=int(now//86400)*86400
@@ -435,6 +469,9 @@ class Engine:
             self.reset_stream(now,"Account changed; simulated exit unknown.")
             self.account=account
             self.superficial.switch(account)
+            self.study_day=None
+            self.study_error=None
+            self.study_retry_at=0
             self.next_path=0
             self.runner_model=None
             self.runner_count=0
@@ -449,7 +486,7 @@ class Engine:
             return
         self.last_tick=stamp
         self.superficial.clear_signal()
-        self.superficial.observe(stamp,bid,ask)
+        self.study_step(self.superficial.observe,stamp,bid,ask)
         self.runner_score=None
         if self.path and observe_exits(self.path,stamp,bid,ask):
             p=self.path
@@ -464,6 +501,7 @@ class Engine:
             self.history.popleft()
         if not self.batch:
             self.learn(now)
+            self.review_superficial(now)
         # Every observation produces a label independent of whether paper mode is armed.
         for item in tuple(self.pending):
             t,f,entry_buy,entry_sell=item
@@ -498,7 +536,8 @@ class Engine:
             self.status="Collecting five minutes of fresh quote history."
             self.decision="Wait"
             return
-        self.superficial.trends=rolling_trends(self.history)
+        if not self.study_error:
+            self.study_step(lambda:setattr(self.superficial,"trends",rolling_trends(self.history)))
         self.flow=f["pressure"]
         direction,self.factors=entry_factors(f)
         self.size_sample=dict(account=self.account,stamp=stamp,direction=direction,distance=f['distance'])
@@ -529,7 +568,8 @@ class Engine:
         self.candidate=dict(account=self.account,symbol=self.symbol,stamp=stamp,direction=direction,
                             runner=extend,runner_score=self.runner_score,
                             price=ask if direction==1 else bid,distance=f['distance'])
-        self.superficial.evaluate(self.candidate,f)
+        if not self.study_error:
+            self.study_step(self.superficial.evaluate,dict(self.candidate),f)
         if not enabled:
             self.status="Research running. Waiting for MT5 execution."
             return
@@ -583,7 +623,7 @@ class Engine:
         return dict(symbol=self.symbol,enabled=enabled,count=count,decision=self.decision,status=self.status,
                     pressure=self.flow,probability=self.probability,evidence=self.evidence,
                     factors=dict(self.factors),readiness=self.readiness(),budget=self.budget(self.last_now),
-                    superficial=self.superficial.snapshot(),
+                    superficial=self.study_snapshot(),
                     continuation=dict(pairs=self.runner_count,evidence=self.runner_evidence,validated=bool(self.runner_model),
                                       score=self.runner_score if self.candidate else None,extended=bool(self.candidate and self.candidate.get('runner'))),
                     size_sample=getattr(self,'size_sample',None) if self.factors else None,
@@ -635,7 +675,9 @@ class SymbolObserver:
                     self.review_requested.clear()
                     if engine.account:
                         engine.superficial.clear_signal()
-                        engine.superficial.review(int(time.time()//86400))
+                        engine.study_day=None
+                        engine.study_retry_at=0
+                        engine.review_superficial(time.time())
                 engine.advance(self.feed.read(),time.time(),enabled,count)
                 report=engine.snapshot(enabled,count)
                 with self.lock:

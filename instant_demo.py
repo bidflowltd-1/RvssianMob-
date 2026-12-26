@@ -57,6 +57,18 @@ def portfolio(adapter):
     return ([p for p in positions if p.symbol in CONTRACTS],
             [o for o in orders if o.symbol in CONTRACTS])
 
+def exposure_message(positions,orders,main_magic=526041):
+    """Explain verified broker exposure without closing, cancelling or bypassing it."""
+    symbols=", ".join(sorted({p.symbol for p in positions+orders}))
+    message=f"Waiting for existing Gold or Bitcoin exposure to clear. {symbols} · {len(positions)} open, {len(orders)} pending."
+    if orders:
+        order=orders[0]
+        ticket=getattr(order,'ticket',None)
+        magic=getattr(order,'magic',None)
+        owner={MAGIC:'Instant',526042:'Scalp',main_magic:'Main',0:'manual or unlabelled'}.get(magic,'other or unknown')
+        message+=f" Pending {order.symbol} #{ticket if ticket else '?'} ({owner})."
+    return message
+
 def group_symbol(group):
     return group.get("symbol", SYMBOL)
 
@@ -514,8 +526,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     book=ledger(state,account)
     positions,orders=portfolio(adapter)
     if positions or orders:
-        symbols=", ".join(sorted({p.symbol for p in positions+orders}))
-        return f"Waiting for existing Gold or Bitcoin exposure to clear. {symbols} · {len(positions)} open, {len(orders)} pending."
+        return exposure_message(positions,orders,state.get("magic",526041))
     if any(g["status"]!="complete" or g.get("outstanding") for g in book["groups"]):
         raise RuntimeError("Unresolved or outstanding Instant group; wait for reconciliation before further entries.")
     if not candidate or not -1<=now-candidate.get("stamp",0)<=MAX_AGE:

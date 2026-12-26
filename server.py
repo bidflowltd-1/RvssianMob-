@@ -80,7 +80,7 @@ def hub_wait(adapter,account):
                 except Exception:
                     state['hub_receipts'][key]=pending
                     raise
-    if positions or orders:return 'Waiting for Gold and Bitcoin exposure to clear.'
+    if positions or orders:return instant_demo.exposure_message(positions,orders,state.get("magic",526041))
     return None
 
 def hub_gate(adapter,account,magic,stage,result=None):
