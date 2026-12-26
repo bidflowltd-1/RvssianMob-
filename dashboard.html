@@ -219,6 +219,35 @@ html{scroll-padding-top:18px}
   
 /* Instant readiness: live checks, not trade probability. */
 .instant-market{min-width:0}
+.si-open,.si-head,.si-count{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.si-open{margin:12px 0 18px;border-bottom:1px solid var(--line);padding:0 2px 12px}
+.si-open span,.si-count b{color:var(--gold);font-weight:650}
+.si-head h3{margin:0;font-size:18px}
+#intelProfile{border:1px solid var(--line);border-radius:20px;padding:4px 10px;font-size:12px;color:var(--gold)}
+#intelReview,#instantIntel small,.si-market p,.six-result p{font-size:12px;line-height:1.5}
+#instantIntel>small{display:block;margin:10px 0 18px}
+.si-market,.six-result{min-width:0;overflow-wrap:anywhere}
+.si-count{font-size:12px;margin-top:12px}
+.si-market progress{width:100%;display:block;height:6px;accent-color:var(--gold);margin-top:5px}
+.si-windows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.si-windows>div,.six-result{background:var(--surface-inset);border:1px solid var(--line);padding:10px;border-radius:9px}
+.si-windows b,.si-windows span,.si-windows small{display:block}
+.si-windows b,.si-market>b{font-size:12px}
+.si-windows span{font-weight:600;margin:3px 0}
+.si-market ol{padding:0;list-style:none;max-height:265px;overflow:auto;margin:6px 0;overscroll-behavior:contain}
+.si-market li{border-top:1px solid var(--line);padding:9px 0;font-size:12px}
+.si-market summary{font-size:13px;cursor:pointer;color:var(--gold)}
+.six-result{margin:10px 0;font-size:12px;border-left:3px solid var(--gold)}
+.six-result p{white-space:pre-line}
+.six-result button{margin-top:6px;font-size:12px;padding:5px 10px;min-height:32px}
+.instant-trace [data-inspect=true]{cursor:pointer}
+.instant-trace [data-inspect=true]:hover{outline:2px solid var(--ink)}
+.six-result b,.si-market li b{color:var(--gold)}
+.six-result p,.si-market li p{margin:4px 0 0}
+.six-result[data-state=executed]{border-left-color:var(--green)}
+.six-result[data-state=executed] b,.si-market li[data-state=executed] b,.si-windows small[data-valid=true]{color:var(--green)}
+.six-result[data-state=uncertain] b,.si-market li[data-state=uncertain] b{color:var(--red)}
+
 .instant-readiness{padding:13px 0 4px}
 .instant-readiness-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .instant-readiness-score{color:var(--gold);font-size:29px;font-weight:700;letter-spacing:-1px;line-height:1.15}

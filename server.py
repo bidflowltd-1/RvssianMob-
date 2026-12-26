@@ -30,7 +30,9 @@ from outcome_model import MIN_TARGET_PROBABILITY
 
 import demo_execution as demo
 import instant_demo
+from instant_intelligence import SignalJournal
 from instant_scalp import choose_candidate, PROFILES
+signal_journal=SignalJournal()
 instant_demo_arm={}
 instant_demo_status={'armed':False,'message':'Demo entries off.','open':0,'stop_reason':None,'stopped_at':None,'last_entry_wait':None,'last_entry_wait_at':None}
 demo_arm={}
@@ -109,6 +111,7 @@ def hub_gate(adapter,account,magic,stage,result=None):
 
 def stop_instant(reason, blocked=True):
     was_armed=bool(instant_demo_arm)
+    signal_journal.disarm(reason)
     instant_demo_arm.clear()
     previous=instant_demo_status.get('message')
     instant_demo_status.update(message=reason,stop_reason=reason if blocked else None,
@@ -249,7 +252,24 @@ def instant_modes(research):
         history=dict(history_status) if history_status.get('account')==demo.get('account') else {}
         history.pop('pair',None)
         history['busy']=training_status['status'] in ('queued','running')
-    return dict(research,demo=demo,history_training=history,
+        key=demo.get('account')
+        groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
+        decisions=signal_journal.read(key,groups,time.time())
+        # Show elapsed time only from a fresh broker inventory matched to a confirmed ticket.
+        holds={}
+        if demo.get('open'):
+            by_ticket={r['ticket']:g for g in groups for r in g.get('receipts',())
+                       if r.get('confirmed') and r.get('ticket')}
+            for pos in account_trades.get('positions',[]):
+                g=by_ticket.get(pos.get('ticket'))
+                if (g and pos.get('source')=='Aurum Instant Scalp' and pos.get('opened')
+                        and instant_demo.group_symbol(g)==pos.get('symbol')):
+                    age=max(0,int(account_trades['updated_at']-pos['opened']))
+                    hold=holds.setdefault(pos['symbol'],dict(profile=g.get('profile','standard'),
+                        limit=g.get('hold_seconds'),elapsed=age,oldest=age))
+                    hold['elapsed']=min(hold['elapsed'],age)
+                    hold['oldest']=max(hold['oldest'],age)
+    return dict(research,demo=demo,history_training=history,decisions=decisions,holds=holds,
                 live={'available':False,'reason':'MT5 Live is locked until demo execution is validated and live safeguards are implemented.'})
 
 def instant_fill_events():
@@ -270,6 +290,7 @@ def instant_fill_events():
 
 def process_instant(account):
     # Called exclusively by the MT5 worker under lock. Disarm on account changes.
+    candidate=None
     if instant_demo_arm and instant_demo_arm['account']!=account:
         stop_instant('Account changed; Instant demo disarmed.')
         instant_demo_status['open']=0
@@ -311,7 +332,9 @@ def process_instant(account):
             return
         if any(g.get('status')=='awaiting_confirmation' for g in groups):
             instant_demo_status['message']='Broker accepted an Instant order. Armed, waiting for verified receipt; new entries temporarily held.'
+            signal_journal.receipt(key,instant_demo_status['message'])
             return
+        signal_journal.receipt(key)
         conflict=instant_conflict()
         if conflict:raise RuntimeError(conflict)
         if training_status['status'] in ('queued','running') or restart_required or update_lock.locked():
@@ -322,7 +345,9 @@ def process_instant(account):
             raise RuntimeError('Paper batch active; Instant demo disarmed.')
         last_symbol=instant_demo.group_symbol(groups[-1]) if groups else None
         profile=instant_demo_arm.get('profile','standard')
-        candidate=choose_candidate(research,account,instant_demo_arm['at'],time.time(),last_symbol,profile)
+        selected_at=time.time()
+        candidate=choose_candidate(research,account,instant_demo_arm['at'],selected_at,last_symbol,profile)
+        signal_journal.select(key,research,profile,candidate,selected_at)
         if not candidate:
             instant_demo_status['message']=('Waiting for a fresh signal with 2m and 3m confirmation.'
                 if profile=='superficial' else 'Waiting for a fresh Gold or Bitcoin signal.')
@@ -348,6 +373,9 @@ def process_instant(account):
             stop_instant(('Legacy history reconciliation: '+info['message'])[:200])
         else:
             stop_instant(str(exc)[:200])
+    finally:
+        if candidate:
+            signal_journal.finish(key,candidate,instant_demo_status.get('message','Order check ended.'))
 
 def process_demo(account):
     a=broker.mt5.account_info()
@@ -671,7 +699,7 @@ def run_history(mt5,pair):
         partial=any(not r['ticks'] or r['failed_hours'] for r in reports.values())
         finish_history('partial' if partial else 'completed',
             'History review finished with missing data. Check each market.' if partial
-            else 'Superficial history review complete. Trading remains disarmed.')
+            else 'Superficial history review complete. See validation for each market.')
     except Exception as exc:
         finish_history('failed','History review stopped. '+str(exc)[:180])
 
@@ -1173,6 +1201,7 @@ class Handler(BaseHTTPRequestHandler):
                         # The UI can request arming only for the currently connected account; no order is sent here.
                         save_instant_settings(account,options)
                         instant_demo_arm.update(account=account,at=time.time(),**options)
+                        signal_journal.arm(instant_demo.identity(account),options['profile'],instant_demo_arm['at'])
                         instant_demo_status.update(message='Demo requested; checking matching hedging account and new signals.',stop_reason=None,stopped_at=None,last_entry_wait=None,last_entry_wait_at=None)
                     self.reply(200,instant_status())
                 return
@@ -1437,7 +1466,7 @@ def main():
             prospective_observer=None
         try:
             from instant_scalp import Observer as InstantObserver
-            instant_observer=InstantObserver(DATA/'instant-scalp.sqlite',live_feed)
+            instant_observer=InstantObserver(DATA/'instant-scalp.sqlite',live_feed,signal_journal)
             instant_observer.start()
         except Exception:
             instant_observer=None
