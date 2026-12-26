@@ -244,7 +244,12 @@ def instant_status():
     return report
 
 def instant_modes(research):
-    return dict(research,demo=instant_status(),
+    with lock:
+        demo=instant_status()
+        history=dict(history_status) if history_status.get('account')==demo.get('account') else {}
+        history.pop('pair',None)
+        history['busy']=training_status['status'] in ('queued','running')
+    return dict(research,demo=demo,history_training=history,
                 live={'available':False,'reason':'MT5 Live is locked until demo execution is validated and live safeguards are implemented.'})
 
 def instant_fill_events():
@@ -426,6 +431,7 @@ market_reports={}
 account_trades={'error':'Waiting for MT5 account trades.'}
 update_lock=threading.Lock()
 restart_required=False
+history_status={}
 training_status={'status':'queued','message':'Expanded training will start when MT5 connects.','results':{}}
 pattern_logs={}
 TOKEN=os.environ.get('AURUM_ADMIN_TOKEN','')
@@ -625,11 +631,62 @@ def refresh_market_reports(mt5, force=False):
         with lock:
             market_reports[symbol] = report
 
+def history_ready(pair):
+    account=snapshot.get('account') or {}
+    if (not instant_observer or not broker or not account.get('is_demo') or not premium(pair)
+            or (account.get('account'),account.get('server'))!=pair):
+        raise ValueError('Keep Premium connected to the matching MT5 demo account.')
+    if state.get('armed') or state.get('live') or demo_arm or instant_demo_arm:
+        raise ValueError('Disarm all engines before training from MT5 history.')
+    key=instant_demo.identity(pair)
+    groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
+    if (instant_demo_status.get('open') or state.get('hub_receipts',{}).get(key)
+            or any(g.get('outstanding') or g.get('status')!='complete' for g in groups)):
+        raise ValueError('Wait for existing positions and broker confirmations to finish.')
+    if restart_required:raise ValueError('Restart Aurum before training.')
+
+
+def finish_history(status,message):
+    with lock:
+        history_status.update(status=status,message=message)
+        training_status.update(status=status,message=message,finished_at=time.time())
+
+
+def run_history(mt5,pair):
+    from instant_history import train_market,verify_terminal
+    def guard():
+        with lock:history_ready(pair)
+        verify_terminal(mt5,pair)
+    def progress(message):
+        with lock:
+            history_status['message']=training_status['message']=message
+    try:
+        guard()
+        day=int(time.time()//86400)
+        reports={}
+        for symbol,worker in instant_observer.markets.items():
+            guard()
+            reports[symbol]=train_market(mt5,pair,worker,day,guard,progress)
+            with lock:history_status['results']=dict(reports)
+        partial=any(not r['ticks'] or r['failed_hours'] for r in reports.values())
+        finish_history('partial' if partial else 'completed',
+            'History review finished with missing data. Check each market.' if partial
+            else 'Superficial history review complete. Trading remains disarmed.')
+    except Exception as exc:
+        finish_history('failed','History review stopped. '+str(exc)[:180])
+
+
 def run_training(mt5):
     with lock:
         if training_status['status']!='queued':
             return
-        training_status.update(status='running',message='Loading Exness history.',results={})
+        pair=history_status.get('pair') if history_status.get('status')=='queued' else None
+        if pair:
+            history_status['status']=training_status['status']='running'
+        else:
+            training_status.update(status='running',message='Loading Exness history.',results={})
+    if pair:
+        return run_history(mt5,pair)
     failures=[]
     for symbol in SUPPORTED_SYMBOLS:
         with lock:
@@ -812,7 +869,9 @@ def worker(symbol):
                     write_state()
                 snapshot.update(connection='error',last_error=str(exc),account=None,decision=None,reading=None)
                 snapshot.pop('feedback',None)
-                if training_status['status']=='running':
+                if history_status.get('status') in ('queued','running'):
+                    finish_history('failed','MT5 disconnected. Reconnect before retrying history training.')
+                elif training_status['status']=='running':
                     training_status.update(status='failed',message=str(exc))
                 market_reports.clear()
                 cached_key=None
@@ -1008,7 +1067,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         try:
             body=self.json_body()
-            if self.path in ('/api/instant-size','/api/instant-scalp','/api/instant-settings') and not premium():
+            if self.path in ('/api/instant-size','/api/instant-scalp','/api/instant-settings','/api/instant-history') and not premium():
                 self.reply(403,{'error':'Instant Scalp requires active Premium.'})
                 return
             if self.path=='/api/instant-size':
@@ -1028,23 +1087,33 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get('enabled') is not False:raise ValueError('Instant Scalp supports MT5 Demo and locked MT5 Live only. Internal research runs automatically.')
                     self.reply(200,instant_modes(instant_observer.control(False,body.get('count'))))
                 return
-            if self.path in ('/api/instant-demo','/api/hub-main','/api/instant-settings'):
+            if self.path in ('/api/instant-demo','/api/hub-main','/api/instant-settings','/api/instant-history'):
                 # Only local admin can arm; authenticated remote clients may disarm.
                 port=self.server.server_address[1]
                 local_hosts=(f'127.0.0.1:{port}',f'localhost:{port}')
-                if (self.path=='/api/instant-settings' or body.get('armed') is True) and (self.client_address[0] not in ('127.0.0.1','::1')
+                if (self.path in ('/api/instant-settings','/api/instant-history') or body.get('armed') is True) and (self.client_address[0] not in ('127.0.0.1','::1')
                         or self.headers.get('Host') not in local_hosts
                         or self.headers.get('Origin') not in tuple('http://'+h for h in local_hosts)
                         or any(self.headers.get(h) for h in ('X-Forwarded-For','Forwarded','X-Forwarded-Host'))):
                     self.reply(403,{'error':'Use the local trading dashboard on the MT5 PC.'});return
                 with lock:
-                    if self.path=='/api/instant-settings':
+                    if self.path in ('/api/instant-settings','/api/instant-history'):
                         a=snapshot.get('account') or {}
                         account=(a.get('account'),a.get('server'))
                         if not all(account) or not a.get('is_demo') or not a.get('connected') or snapshot.get('connection')!='connected' or body.get('account')!=instant_demo.identity(account):
                             raise ValueError('Connect the matching MT5 demo account first.')
                         if not premium(account):
                             self.reply(403,{'error':'Instant Scalp requires active Premium.'});return
+                        if self.path=='/api/instant-history':
+                            if set(body)!={'account'}:raise ValueError('Expected only the demo account for history training.')
+                            if training_status['status'] in ('queued','running') or update_lock.locked():
+                                raise ValueError('Wait for training or updates to finish.')
+                            history_ready(account)
+                            message='Superficial history review queued. Keep MT5 connected.'
+                            history_status.update(pair=account,account=body['account'],status='queued',message=message,results={})
+                            training_status.update(status='queued',message=message)
+                            self.reply(202,dict(status='queued',message=message,busy=True))
+                            return
                         if instant_demo_arm:raise ValueError('Disarm Instant Demo before saving settings.')
                         if restart_required or update_lock.locked():raise ValueError('Wait for the update to complete.')
                         options=instant_settings(body,account)

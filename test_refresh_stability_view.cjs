@@ -84,6 +84,7 @@ vm.runInNewContext("liveData.stale=true",guardEnv);
 assert.equal(guardEnv.instantControlReady(),false);
 vm.runInNewContext("liveData.stale=false;expectedAccount={account:43,server:'Demo'}",guardEnv);
 assert.equal(guardEnv.instantControlReady(),false);
+run('instantCurrent=true');
 const study={account:'Demo:42',comparisons:250,trend_120:.5,trend_180:.2,reason:'2m and 3m confirmed · 120s maximum hold.',
   validated:{medium:true,long:false},evidence:'Test comparisons',candidate:{account:'Demo:42',stamp:1000,symbol:'BTCUSDm',direction:1}};
 const active={...current,demo:{...current.demo,profile:'superficial'},markets:{BTCUSDm:{decision:'Buy',
@@ -94,6 +95,17 @@ assert.equal(formGet('instantProfileNote').hidden,false);
 assert.match(formGet('instantBtcLearn').textContent,/2m up · 3m up · 120s eligible/);
 assert.match(formGet('instantBtcDecision').textContent,/Buy · .*120s/);
 assert.match(formGet('instantEvidence').textContent,/Test comparisons/);
+assert.equal(formGet('instantHistoryPanel').hidden,false);
+formEnv.drawInstant({...active,history_training:{status:'running',busy:true,message:'Reading ticks'}});
+assert.equal(formGet('instantTrainHistory').disabled,true);
+assert.equal(formGet('instantDemo').disabled,true);
+assert.equal(formGet('instantHistoryStatus').textContent,'Reading ticks');
+formEnv.drawInstant({...active,history_training:{status:'partial',busy:false,results:{
+  XAUUSDm:{ticks:0,failed_hours:5},BTCUSDm:{ticks:50000,eligible:280,added:200,days:4,validated:{medium:true,long:false}}
+}}});
+assert.equal(formGet('instantTrainHistory').disabled,false);
+assert.match(formGet('instantHistoryBtc').textContent,/200 new · 280 eligible across 4 UTC days.*120s maximum/);
+assert.match(formGet('instantHistoryGold').textContent,/No usable MT5 ticks/);
 study.candidate.stamp=990;
 formEnv.drawInstant(active);
 assert.match(formGet('instantBtcDecision').textContent,/Wait · Waiting for a new signal/);
