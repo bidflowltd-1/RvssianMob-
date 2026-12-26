@@ -3,7 +3,7 @@ Called only by the existing serial MT5 owner; no independent MT5 connection.
 """
 from math import ceil, floor, isfinite
 import time
-from broker import select_filling
+from broker import select_filling, pending_blockers
 from instant_scalp import HORIZON, MID_HOLD, RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD
 
 MAGIC = 526043
@@ -23,7 +23,7 @@ HOLD = HORIZON
 RECEIPT_WAIT_LIMIT = 120
 
 class EntryWait(RuntimeError):
-    """Expected market-side entry invalidation; no order submission occurred."""
+    """Expected entry invalidation; no unconfirmed order may be retried."""
 
 class QuoteUnavailable(RuntimeError):
     pass
@@ -56,6 +56,15 @@ def portfolio(adapter):
         raise RuntimeError("Cannot verify Instant portfolio exposure.")
     return ([p for p in positions if p.symbol in CONTRACTS],
             [o for o in orders if o.symbol in CONTRACTS])
+
+def entry_portfolio(adapter,account,protected=()):
+    positions,orders=portfolio(adapter)
+    return positions,pending_blockers(adapter.mt5,orders,account,protected)
+
+def manual_position(p):
+    return (type(getattr(p,'ticket',None)) is int and p.ticket>0
+            and getattr(p,'magic',None)==0 and getattr(p,'reason',None) in (0,1,2)
+            and getattr(p,'type',None) in (0,1))
 
 def exposure_message(positions,orders,main_magic=526041):
     """Explain verified broker exposure without closing, cancelling or bypassing it."""
@@ -203,6 +212,7 @@ def confirm_receipt(adapter,account,receipt,positions,orders):
     guard(adapter,account)
     m=adapter.mt5
     pid=int(receipt["order"])
+    orders=pending_blockers(m,orders,account,(pid,))
     matched=[p for p in positions if position_id(p)==pid]
     deal=None
     ranged=None
@@ -240,6 +250,7 @@ def confirm_receipt(adapter,account,receipt,positions,orders):
                 breach=direction*(float(deal.price)-receipt["worst"])>receipt["tick_size"]/2
                 # Confirm fresh inventory too: a stale flat snapshot cannot prove closure.
                 current,pending=inventory(adapter)
+                pending=pending_blockers(m,pending,account,(int(receipt['order']),))
                 guard(adapter,account)
                 if any(position_id(p)==pid for p in current) or pending:
                     receipt["waiting_for"]="Fresh flat position and order inventory"
@@ -305,7 +316,7 @@ def reconcile_group(adapter,account,group,positions,orders,save,log):
         record_confirmation(group,receipt,found,save)
     previous=dict(group)
     group["status"]="complete"
-    group["outstanding"]=bool(positions or orders)
+    group["outstanding"]=bool(positions or pending_blockers(adapter.mt5,orders,account,tuple(r["order"] for r in group["receipts"])))
     try:save()
     except Exception:
         group.clear();group.update(previous)
@@ -363,7 +374,7 @@ def reconcile_legacy_history(adapter,account,state,save,log,now=None):
     if any(g["status"]!="complete" and "receipts" in g for g in groups):
         raise RuntimeError("Modern receipt reconciliation is still pending; legacy recovery deferred.")
     guard(adapter,account)
-    positions,orders=portfolio(adapter)
+    positions,orders=entry_portfolio(adapter,account)
     if positions or orders:
         raise RuntimeError("Gold or Bitcoin still has broker positions or pending orders.")
     for _,g in pending:
@@ -440,7 +451,7 @@ def reconcile_legacy_history(adapter,account,state,save,log,now=None):
         claimed.update(matches)
         plan.append((g,matches))
     guard(adapter,account)
-    positions,orders=portfolio(adapter)
+    positions,orders=entry_portfolio(adapter,account)
     guard(adapter,account)
     if positions or orders:
         raise RuntimeError("Broker exposure changed during legacy reconciliation.")
@@ -524,7 +535,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     try:sizing_options(count,max_lot,group_lots,sizing)
     except ValueError as exc:raise RuntimeError(str(exc)) from exc
     book=ledger(state,account)
-    positions,orders=portfolio(adapter)
+    positions,orders=entry_portfolio(adapter,account)
     if positions or orders:
         return exposure_message(positions,orders,state.get("magic",526041))
     if any(g["status"]!="complete" or g.get("outstanding") for g in book["groups"]):
@@ -600,9 +611,12 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
                          sl=stop,tp=target,deviation=deviation,magic=MAGIC,comment=TAG,type_filling=filling(m,info))
             def verify():
                 entry_tick(adapter,candidate,time.time())
-                existing,pending=portfolio(adapter)
+                existing,pending=entry_portfolio(adapter,account)
                 actual={int(p.ticket) for p in existing}
-                if pending or any(p.symbol!=adapter.symbol or not owned(p) for p in existing) or not actual.issubset(known):
+                unexpected=[p for p in existing if p.symbol!=adapter.symbol or not owned(p) or int(p.ticket) not in known]
+                if unexpected and not pending and all(manual_position(p) for p in unexpected):
+                    raise EntryWait("A manual position opened; remaining entries skipped until exposure clears.")
+                if pending or unexpected:
                     raise RuntimeError("Portfolio exposure changed during the batch.")
                 if actual!=known:
                     raise EntryWait("A confirmed position closed before the next child; remaining entries skipped.")
@@ -629,7 +643,11 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             if found is None:
                 return f"Broker accepted {group['sent']}/{count} positions; awaiting receipt confirmation. Remaining entries skipped."
             record_confirmation(group,receipt,found,save)
-            if pending or any(not owned(p) or (int(p.ticket) not in known and int(p.ticket)!=found["ticket"]) for p in existing):
+            pending=pending_blockers(m,pending,account,tuple(r["order"] for r in group["receipts"]))
+            unexpected=[p for p in existing if not owned(p) or (int(p.ticket) not in known and int(p.ticket)!=found["ticket"])]
+            if unexpected and not pending and all(manual_position(p) for p in unexpected) and not price_stop(group):
+                raise EntryWait("A manual position opened; remaining entries skipped until exposure clears.")
+            if pending or unexpected:
                 raise RuntimeError("Portfolio changed after Instant fill; inspect MT5.")
             if found["closed"]:
                 group["status"]="complete"
@@ -642,7 +660,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             group["status"]="reserved"
             save()
     except EntryWait as exc:
-        # Only expected pre-send waits reach here. Confirmed children retain their
+        # Only expected pre-send or fully confirmed post-fill waits reach here. Confirmed children retain their
         # protection and full group attempt reservation; no ambiguous send is retried.
         if group in book["groups"]:
             if group.get("pending_send") or group["sent"]!=sum(1 for receipt in group["receipts"] if receipt.get("confirmed")):
@@ -667,13 +685,15 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
     book=ledger(state,account)
     positions,orders=inventory(adapter)
     groups=[g for g in book["groups"] if group_symbol(g)==adapter.symbol]
+    protected={r["order"] for g in groups for r in g.get("receipts",[])}
+    blockers=pending_blockers(adapter.mt5,orders,account,protected)
     for group in groups:
         if group["status"]=="complete":continue
         was_outstanding=group.get("outstanding")
         if "receipts" in group:
             if not reconcile_group(adapter,account,group,positions,orders,save,log):
                 return len([p for p in positions if owned(p)])
-        elif not reconcile_legacy_closed(adapter,account,group,legacy_events,positions,orders,save,log):
+        elif not reconcile_legacy_closed(adapter,account,group,legacy_events,positions,blockers,save,log):
             raise RuntimeError("Legacy Instant group cannot be verified yet. Inspect MT5; blocked until confirmed flat.")
         if was_outstanding and not group.get("outstanding"):
             book["last_flat"]=now
@@ -686,7 +706,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         raise RuntimeError("Unrecognized Instant position; inspect MT5. No new entries or automatic management.")
     if not own:
         # Persist closure once, so restarts cannot bypass a group cooldown.
-        if groups and groups[-1].get("outstanding") and not orders:
+        if groups and groups[-1].get("outstanding") and not blockers:
             groups[-1]["outstanding"]=False
             book["last_flat"]=now
             save()
@@ -723,7 +743,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                 book["exits"][ticket]="reserved";save()
             def verify():
                 actual,pending=inventory(adapter)
-                match=[q for q in actual if int(q.ticket)==int(ticket) and owned(q)]
+                match=[q for q in actual if int(q.ticket)==int(ticket) and owned(q) and position_id(q)==position_id(p)]
                 if len(match)!=1 or abs(match[0].volume-p.volume)>1e-8 or any(getattr(o,"position_id",0)==p.ticket for o in pending):
                     raise RuntimeError("Instant exit inventory changed.")
             result=checked_send(adapter,account,request,reserve,verify)
@@ -739,7 +759,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                     request=dict(action=m.TRADE_ACTION_SLTP,position=int(ticket),symbol=adapter.symbol,sl=proposed,tp=float(p.tp),magic=MAGIC)
                     def verify_trail():
                         actual,_=inventory(adapter)
-                        match=[q for q in actual if int(q.ticket)==int(ticket) and owned(q)]
+                        match=[q for q in actual if int(q.ticket)==int(ticket) and owned(q) and position_id(q)==position_id(p)]
                         if len(match)!=1 or direction*(proposed-match[0].sl)<=0:
                             raise RuntimeError("Position changed before trailing update.")
                     checked_send(adapter,account,request,lambda:None,verify_trail)

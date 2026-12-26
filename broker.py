@@ -23,6 +23,30 @@ def select_filling(m, info, allow_return=False):
         return m.ORDER_FILLING_RETURN
     raise RuntimeError('No supported broker order fill policy.')
 
+def manual_entry_pending(order):
+    """Only explicitly human, placed entry orders are independent of demo engines.
+    MT5 order reasons CLIENT/MOBILE/WEB=0/1/2, types LIMIT/STOP/STOP_LIMIT=2..7,
+    state PLACED=1. Missing or contradictory metadata remains a blocker.
+    """
+    return (type(getattr(order,'ticket',None)) is int and order.ticket>0
+            and type(getattr(order,'magic',None)) is int and order.magic==0
+            and type(getattr(order,'reason',None)) is int and order.reason in (0,1,2)
+            and type(getattr(order,'type',None)) is int and order.type in (2,3,4,5,6,7)
+            and getattr(order,'state',None)==1
+            and getattr(order,'position_id',None)==0
+            and getattr(order,'position_by_id',None)==0)
+
+def hedging_demo(m,account,expected=None):
+    return bool(account and (expected is None or (account.login,account.server)==expected)
+                and getattr(account,'trade_mode',None)==getattr(m,'ACCOUNT_TRADE_MODE_DEMO',0)
+                and getattr(account,'margin_mode',None)==getattr(m,'ACCOUNT_MARGIN_MODE_RETAIL_HEDGING',2))
+
+def pending_blockers(m,orders,expected=None,protected=()):
+    rows=list(orders)
+    if not any(manual_entry_pending(o) for o in rows):return rows
+    if not hedging_demo(m,m.account_info(),expected):return rows
+    return [o for o in rows if not manual_entry_pending(o) or o.ticket in protected]
+
 class MT5Broker:
     def __init__(self,symbol='XAUUSDm'):
         if symbol not in SUPPORTED_SYMBOLS:
@@ -80,7 +104,7 @@ class MT5Broker:
         m=self.mt5
         positions=m.positions_get(symbol=self.symbol);orders=m.orders_get(symbol=self.symbol)
         if positions is None or orders is None:raise RuntimeError(f'Cannot read {self.symbol} exposure.')
-        return bool(positions or orders)
+        return bool(positions or pending_blockers(m,orders))
     def execute(self,direction,atr,risk_percent,daily_limit,max_lots,magic,dry_run=True,rules=None,
                 plan=None,expected_account=None,before_submit=None,scalp_demo=False):
         from strategies import DEFAULT_RULES

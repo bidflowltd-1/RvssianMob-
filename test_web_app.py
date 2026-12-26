@@ -102,6 +102,32 @@ class WebAppTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'appear in history'):submit()
             self.assertEqual(len(mt.sent),1)
 
+    def test_hub_allows_manual_pending_but_keeps_unresolved_receipt(self):
+        from types import SimpleNamespace as Row
+        pair=(42,'Demo')
+        adapter=Mock()
+        adapter.symbol='BTCUSDm'
+        adapter.mt5.ACCOUNT_TRADE_MODE_DEMO=0
+        adapter.mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING=2
+        adapter.mt5.account_info.return_value=Row(login=42,server='Demo',trade_mode=0,margin_mode=2)
+        order=Row(symbol='BTCUSDm',ticket=987654,magic=0,type=2,reason=0,state=1,position_id=0,position_by_id=0)
+        adapter.mt5.positions_get.return_value=[]
+        adapter.mt5.orders_get.return_value=[order]
+        with patch.multiple(server,state=dict(server.DEFAULT,hub_demo='Demo:42'),instant_demo_arm={'account':pair}),patch.object(server,'write_state'):
+            self.assertIsNone(server.hub_wait(adapter,pair))
+            order.reason=3
+            self.assertIn('1 pending',server.hub_wait(adapter,pair))
+            order.reason=0
+            server.hub_gate(adapter,pair,526041,'reserve')
+            self.assertIn('Uncertain',server.hub_wait(adapter,pair))
+            server.hub_gate(adapter,pair,526041,'received',Row(order=123))
+            entry=Row(order=123,entry=0,magic=526041,symbol='BTCUSDm',position_id=44,ticket=1,type=0,volume=.01)
+            exit_row=Row(entry=1,symbol='BTCUSDm',position_id=44,ticket=2,type=1,volume=.01)
+            adapter.mt5.history_deals_get.side_effect=lambda **kw:[entry] if 'ticket' in kw else [entry,exit_row]
+            self.assertIsNone(server.hub_wait(adapter,pair))
+            self.assertFalse(server.state['hub_receipts'])
+            adapter.mt5.order_send.assert_not_called()
+
     def test_hub_blocks_other_market_and_uncertain_receipt(self):
         from types import SimpleNamespace as Row
         adapter=Mock()

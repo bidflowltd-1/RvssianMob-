@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from time import time
 from demo_execution import MAGIC as SCALP_MAGIC
 from instant_demo import MAGIC as INSTANT_MAGIC
+from broker import hedging_demo,manual_entry_pending
 
 SYMBOLS = ('XAUUSDm','BTCUSDm')
 ORDER_TYPES = {0:'Buy',1:'Sell',2:'Buy limit',3:'Sell limit',4:'Buy stop',
@@ -109,7 +110,8 @@ def trade_snapshot(mt5, magic):
     pending_orders = [
         dict(ticket=int(o.ticket),symbol=o.symbol,side=ORDER_TYPES.get(o.type,str(o.type)),
              volume=float(o.volume_current),created=int(o.time_setup),entry=float(o.price_open),
-             stop=float(o.sl),target=float(o.tp),source=origin(o))
+             stop=float(o.sl),target=float(o.tp),source=origin(o),
+             blocks_aurum=not (hedging_demo(mt5,after) and manual_entry_pending(o)))
         for o in orders if o.symbol in SYMBOLS
     ]
     executions = sorted([d for d in deals if d.symbol in SYMBOLS and d.type in (0,1)],
