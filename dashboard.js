@@ -37,6 +37,28 @@ function premiumControlReady(){
 }
 let signalNodes=[];
 let activeRules=null;
+let marketReportCacheKey=null,marketReportCache={},marketReportSignature='',delayedMarketReports=new Set();
+function resetMarketReports(){
+  marketReportCacheKey=null;marketReportCache={};marketReportSignature='';delayedMarketReports.clear();signalNodes=[];
+  const host=$('marketReports');if(host)host.replaceChildren();
+  for(const id of ['compressionTrialBody','goldTrialBody']){const node=$(id);if(node)node.textContent='Waiting for the matching market report.';}
+}
+function retainMarketReports(reports,key){
+  if(key!==marketReportCacheKey){marketReportCacheKey=key;marketReportCache={};marketReportSignature='';}
+  delayedMarketReports.clear();
+  const result={};
+  for(const symbol of ['XAUUSDm','BTCUSDm']){
+    const report=reports?.[symbol];
+    const valid=report&&!report.error&&report.context&&report.model&&Array.isArray(report.strategies);
+    const matches=key&&accountKey(report)===key;
+    if(valid&&matches)marketReportCache[symbol]=report;
+    else delayedMarketReports.add(symbol);
+    // Never reuse an unverified or other-account report as an active signal.
+    const retained=marketReportCache[symbol]||(matches?report:null);
+    if(retained)result[symbol]=retained;
+  }
+  return result;
+}
 const quoteContainers=[];
 function priceText(symbol,value){
   if(value==null||!Number.isFinite(value))return '—';
@@ -191,7 +213,7 @@ function updateLiveViews(){
     }
     const quote=currentQuote(symbol);
     const signal=strategy.signal;
-    const fresh=quoteFresh(symbol)&&report.timing?.ready&&report.account===liveData.account&&report.server===liveData.server&&
+    const fresh=!delayedMarketReports.has(symbol)&&quoteFresh(symbol)&&report.timing?.ready&&report.account===liveData.account&&report.server===liveData.server&&
       liveClock()-report.last>=900&&liveClock()-report.last<1800;
     const price=signal.side==='BUY'?quote?.ask:quote?.bid;
     const inside=fresh&&signal.zone&&price>=signal.zone[0]&&price<=signal.zone[1];
@@ -207,7 +229,8 @@ function updateLiveViews(){
     if(selected || !report.selection?.setup){
       node.entryTile.textContent=entryReady?signal.side:'WAIT';
       node.entryTile.dataset.side=node.entryTile.textContent;
-      if(!quoteFresh(symbol))node.entryReason.textContent=marketState(symbol)==='closed'?'Market closed · waiting for the next live MT5 price.':'Waiting for a fresh MT5 price. The last quote may be out of date.';
+      if(delayedMarketReports.has(symbol))node.entryReason.textContent='Historical market analysis · waiting for current report.';
+      else if(!quoteFresh(symbol))node.entryReason.textContent=marketState(symbol)==='closed'?'Market closed · waiting for the next live MT5 price.':'Waiting for a fresh MT5 price. The last quote may be out of date.';
       else if(!fresh)node.entryReason.textContent=report.timing?.ready===false?report.timing.reason:'Waiting for this account’s latest completed 15-minute candle.';
       else if(selected)node.entryReason.textContent=strategy.name+' · '+(entryReady?
         'Price is inside the entry zone. Orders also depend on bot mode and broker checks.':reason.textContent);
@@ -261,7 +284,15 @@ tradePanel.innerHTML=`
   <p class="training-note">Account records come from MT5. History lists executions, including partial fills and exits. Source follows each MT5 record. Manual means the identifier is zero. Other means the identifier is missing or unrecognized.</p>`;
 $('learning').parentElement.before(tradePanel);
 let lastTrades=null;
-let historySignature='',ordersSignature='';
+let historySignature='',ordersSignature='',tradeHistoryDelayed=false;
+function clearTradeViews(){
+  lastTrades=null;historySignature=ordersSignature='';tradeHistoryDelayed=false;
+  setText('botPositionSummary','Waiting for matching MT5 positions.');
+  setText('tradeHistoryCoverage','');
+  for(const id of ['runningTrades','pendingTrades','executedTrades','tradeReview']){
+    const el=$(id);if(el){el.replaceChildren();el._cards=null;el._review=null;}
+  }
+}
 $('tradeMarket').onchange=$('tradeSource').onchange=()=>{if(lastTrades)renderTrades(lastTrades);};
 function sourceBadge(source){
   const badge=document.createElement('span');
@@ -374,23 +405,28 @@ function renderAutopsy(data){
 }
 
 function renderTrades(data){
-  if(!data.error&&liveData?.account===data.account&&liveData?.server===data.server&&feedFresh()&&Array.isArray(liveData.positions)){
+  if(data?.error||!Array.isArray(data?.positions)||!Array.isArray(data?.orders)||!Array.isArray(data?.deals)){
+    tradeHistoryDelayed=true;
+    if(lastTrades&&accountKey(lastTrades)===accountKey(expectedAccount))data=lastTrades;
+    else{
+      clearTradeViews();tradeHistoryDelayed=true;
+      setText('tradeAccountStatus','Account trades unavailable. Waiting to reconnect.');
+      setText('tradeHistoryCoverage','');setText('botPositionSummary','Account positions unavailable.');
+      return;
+    }
+  }
+  if(!data||!accountKey(data)||(expectedAccount&&accountKey(data)!==accountKey(expectedAccount))){
+    clearTradeViews();setText('tradeAccountStatus','Waiting for the matching account.');return;
+  }
+  if(liveData?.account===data.account&&liveData?.server===data.server&&feedFresh()&&Array.isArray(liveData.positions)){
     data={...data,positions:liveData.positions,
       positions_updated_at:liveData.sampled_at};
   }
   lastTrades=data;
   renderRegimes();
   renderAutopsy(data);
-  $('runningTrades').replaceChildren();
-  if(data.error){
-    $('pendingTrades').replaceChildren();$('executedTrades').replaceChildren();
-    historySignature=ordersSignature='';
-    setText('tradeAccountStatus',data.error);setText('tradeHistoryCoverage','');
-    setText('botPositionSummary','Account positions unavailable.');
-    return;
-  }
   const stale=(liveClock()||Date.now()/1000)-(data.positions_updated_at||data.updated_at)>5;
-  setText('tradeAccountStatus',`${data.server} · account ${data.account} · positions ${stamp(data.positions_updated_at||data.updated_at)} · history ${stamp(data.updated_at)}${stale?' · positions delayed':''}`);
+  setText('tradeAccountStatus',`${data.server} · account ${data.account} · positions ${stamp(data.positions_updated_at||data.updated_at)} · history ${stamp(data.updated_at)}${stale?' · positions delayed':''}${tradeHistoryDelayed?' · history update delayed; showing last verified records':''}`);
   const market=$('tradeMarket').value,source=$('tradeSource').value;
   const include=row=>(!market||row.symbol===market)&&(!source||row.source===source);
   const number=value=>new Intl.NumberFormat(undefined,{maximumFractionDigits:8}).format(value);
@@ -399,20 +435,34 @@ function renderTrades(data){
   const positions=data.positions.filter(include),orders=data.orders.filter(include),deals=data.deals.filter(include);
   setText('botPositionSummary',`${data.positions.length} open positions · ${data.orders.length} pending · floating ${money(data.positions.reduce((total,p)=>total+p.profit+p.swap,0))}${stale?' · stale':''}`);
   const add=(parent,tag,text)=>{const item=document.createElement(tag);item.textContent=text;parent.append(item);return item;};
-  add($('runningTrades'),'h3',`Open positions · ${positions.length}`);
-  if(!positions.length)add($('runningTrades'),'p','No open positions for this selection.');
-  else{
-    add($('runningTrades'),'p','Floating P/L including swap · '+money(positions.reduce((total,p)=>total+p.profit+p.swap,0)));
-    for(const p of positions){
-      const card=add($('runningTrades'),'div','');card.className='trade-card';
-      card.append(sourceBadge(p.source));
-      add(card,'h4',`${p.symbol} · ${p.side} · ${number(p.volume)} lots`);
-      const profit=add(card,'strong',money(p.profit+p.swap));
-      profit.className=p.profit+p.swap>=0?'positive':'negative';
-      add(card,'p',`Entry ${price(p.symbol,p.entry)} · current ${price(p.symbol,p.current)} · stop ${price(p.symbol,p.stop)} · target ${price(p.symbol,p.target)}`);
-      add(card,'p',`Ticket ${p.ticket} · opened ${stamp(p.opened)} · swap ${money(p.swap)}`);
-    }
+  // Keep the same nodes for an open broker ticket while its price or P/L changes.
+  const host=$('runningTrades'),identity=accountKey(data);
+  if(!host._cards||host._account!==identity){
+    host._cards=new Map();host._account=identity;
+    host._heading=document.createElement('h3');host._summary=document.createElement('p');
   }
+  const put=(node,value)=>{if(node.textContent!==String(value))node.textContent=value;};
+  put(host._heading,'Open positions · '+positions.length);
+  put(host._summary,positions.length?'Floating P/L including swap · '+money(positions.reduce((total,p)=>total+p.profit+p.swap,0)):'No open positions for this selection.');
+  const ordered=[host._heading,host._summary],cards=new Map();
+  for(const p of positions){
+    const key=String(p.ticket);
+    let card=host._cards.get(key);
+    if(!card){
+      card=document.createElement('div');card.className='trade-card';
+      card._source=sourceBadge(p.source);card.append(card._source);
+      card._title=add(card,'h4','');card._profit=add(card,'strong','');
+      card._prices=add(card,'p','');card._details=add(card,'p','');
+    }
+    card._source.dataset.source=p.source||'Other';put(card._source,p.source||'Other');
+    put(card._title,`${p.symbol} · ${p.side} · ${number(p.volume)} lots`);
+    put(card._profit,money(p.profit+p.swap));card._profit.className=p.profit+p.swap>=0?'positive':'negative';
+    put(card._prices,`Entry ${price(p.symbol,p.entry)} · current ${price(p.symbol,p.current)} · stop ${price(p.symbol,p.stop)} · target ${price(p.symbol,p.target)}`);
+    put(card._details,`Ticket ${p.ticket} · opened ${stamp(p.opened)} · swap ${money(p.swap)}`);
+    cards.set(key,card);ordered.push(card);
+  }
+  host._cards=cards;
+  if(host.children.length!==ordered.length||ordered.some((node,i)=>host.children[i]!==node))host.replaceChildren(...ordered);
   const nextOrders=JSON.stringify([market,source,orders,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
   if(nextOrders!==ordersSignature){
     ordersSignature=nextOrders;$('pendingTrades').replaceChildren();
@@ -691,6 +741,10 @@ function sessionTable(parent,title,rows){
 }
 const sessionHours='Fixed UTC buckets · Asia 00–07 · London 07–13 · overlap 13–17 · New York 17–22 · rollover 22–00.';
 function renderMarketReports(reports) {
+  reports=retainMarketReports(reports,accountKey(expectedAccount));
+  const signature=JSON.stringify(reports);
+  if(signature===marketReportSignature)return;
+  marketReportSignature=signature;
   const report=reports?.XAUUSDm;
   const sandbox=$('compressionTrialBody');
   sandbox.replaceChildren();
@@ -1399,20 +1453,40 @@ $('strategyForm').onsubmit = event => {
   for (const [key,,,,scale] of strategyFields) rules[key] = Number(fields.get(key))/scale;
   changeStrategy('strategies', {name: fields.get('name'), rules});
 };
-async function refresh(){
- const requestedToken=token;
+let statusRefreshGeneration=0,statusRefreshBusy=false,riskDraftRevision=0,riskDraftDirty=false,riskSavePending=false;
+function refreshNotice(message){
+  const el=$('refreshStatus');if(!el)return;
+  if(el.textContent!==message)el.textContent=message;
+  el.hidden=!message;
+}
+async function refreshRead(path){
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);
+  try{return await api(path,undefined,controller.signal);}
+  finally{clearTimeout(timeout);}
+}
+async function refresh(background=false){
+ if(background&&statusRefreshBusy)return;
+ const requestedToken=token,generation=++statusRefreshGeneration;
+ const stillCurrent=()=>token===requestedToken&&generation===statusRefreshGeneration;
+ statusRefreshBusy=true;
  let statusReceived=false;
  try{
-  const data=await api('status');
+  const data=await refreshRead('status');
   statusReceived=true;
-  if(token!==requestedToken)return;
+  if(!stillCurrent())return;
   $('login').hidden=true;$('workspace').hidden=false;
   signOut.hidden=false;
   if(!liveRequest&&!liveTimer)pollLive();
   try { sessionStorage.setItem(sessionKey,token); } catch {}
   const r=data.runtime,s=data.settings,m=r.model||{};
   if(!appearancePending&&!$('appearanceChoice').disabled)applyAppearance(s.appearance);
-  expectedAccount=r.account?{account:r.account.account,server:r.account.server}:null;
+  const observed=r.account?{account:r.account.account,server:r.account.server}:null;
+  if(accountKey(observed)){
+    if(accountKey(expectedAccount)!==accountKey(observed)){
+      resetMarketReports();clearTradeViews();renderedStrategy='';riskDraftDirty=false;riskDraftRevision++;
+    }
+    expectedAccount=observed;
+  }
   if(expectedAccount&&premiumViewAccount&&accountKey(expectedAccount)!==accountKey(premiumViewAccount))premiumViewAccount=null;
   renderPremiumAccess();
   setText('connection',r.connection);
@@ -1472,9 +1546,11 @@ async function refresh(){
     :s.live?'Orders go to the connected account. Verify demo or real in MT5.':liveReady?'Paper mode simulates orders locally.'
     :!r.account.account_trade_allowed?'MT5 account does not permit orders. Paper mode is available.'
     :'Enable Algo Trading in MT5 to make live controls available. Paper mode is available.');
-  if(document.activeElement!==$('risk'))$('risk').value=s.risk_percent;
-  if(document.activeElement!==$('daily'))$('daily').value=s.daily_limit;
-  if(document.activeElement!==$('lots'))$('lots').value=s.max_lots;
+  if(!riskDraftDirty&&!riskSavePending){
+    if(document.activeElement!==$('risk'))$('risk').value=s.risk_percent;
+    if(document.activeElement!==$('daily'))$('daily').value=s.daily_limit;
+    if(document.activeElement!==$('lots'))$('lots').value=s.max_lots;
+  }
   setText('learningScores',(patterns?'H1 directional benchmark · ':'')+(m.resolved||0)+' labels learned · '+(m.scored||0)+' walk-forward forecasts scored · model Brier '+(m.brier?.toFixed(3)||'—')+' · baseline '+(m.baseline_brier?.toFixed(3)||'—'));
   const comparison=m.research;
   const feedback=r.feedback;
@@ -1486,31 +1562,41 @@ async function refresh(){
   }
   setText('version','Running version '+r.version);
   setText('backgroundStatus',r.background?'Windows background mode is running.':'Running from the foreground launcher.');
+  const pair=accountKey(expectedAccount);
+  const currentPanel=()=>stillCurrent()&&accountKey(expectedAccount)===pair;
+  const loadPanel=(name,draw)=>refreshRead(name).then(value=>{if(currentPanel())draw(value);});
   const panels=await Promise.allSettled([
-    api('strategies').then(renderStrategies),
-    api('analyzer').then(renderMarketReports),
-    api('events').then(renderEvents),
-    api('training').then(renderTraining),
-    api('trades').then(renderTrades),
-    api('comparison').then(renderStrategyComparison).catch(()=>{comparisonSignature='';strategyComparison.textContent='Strategy comparison is temporarily unavailable. Retrying on the next refresh.';}),
+    loadPanel('strategies',renderStrategies),
+    loadPanel('analyzer',renderMarketReports),
+    loadPanel('events',renderEvents),
+    loadPanel('training',renderTraining),
+    loadPanel('trades',value=>{if(!value?.error)tradeHistoryDelayed=false;renderTrades(value);}),
+    loadPanel('comparison',renderStrategyComparison),
   ]);
-  if(panels[0].status==='rejected')setText('strategyNotice','Strategy history is temporarily unavailable.');
-  if(panels[1].status==='rejected'){setText('marketReports','Market analysis is temporarily unavailable.');setText('goldTrialBody','Gold trial status unavailable. Reconnecting to Aurum.');setText('compressionTrialBody','Reconnecting to Aurum.');}
-  if(panels[2].status==='rejected')setText('events','The decision log is temporarily unavailable.');
-  if(panels[3].status==='rejected')setText('trainingStatus','Training status is unavailable. Restart Aurum after updating.');
-  if(panels[4].status==='rejected')setText('tradeAccountStatus','Account trades are unavailable. Restart Aurum after updating.');
+  if(!currentPanel())return;
+  const delayed=[];
+  ['Strategies','Market analysis','Activity log','Training','Account trades','Comparison'].forEach((name,i)=>{
+    if(panels[i].status==='rejected')delayed.push(name);
+  });
+  if(panels[1].status==='rejected'){
+    delayedMarketReports=new Set(['XAUUSDm','BTCUSDm']);updateLiveViews();
+  }else if(delayedMarketReports.size&&!delayed.includes('Market analysis'))delayed.push('Market analysis');
+  if(panels[4].status==='rejected'){tradeHistoryDelayed=true;if(lastTrades)renderTrades(lastTrades);}
+  refreshNotice(delayed.length?'Update delayed: '+delayed.join(', ')+'. Last verified content is retained.':'');
  }catch(err){
-   if(token!==requestedToken)return;
-   if(err.status===401)clearSession();
+   if(!stillCurrent())return;
+   if(err.status===401){clearSession();notice('The running Aurum server rejected this token. Use private/admin_token.txt from the folder you launched.');}
    else{
-     setText('mode','Unknown');setText('account','Awaiting connection');setText('bar','Status unavailable');setText('connection',statusReceived?'Dashboard error':'Unreachable');setText('equity','—');setText('balance','Unavailable');setText('demoSummary','Status unavailable');
+     setText('connection',statusReceived?'Dashboard update delayed':'Unreachable');
      $('connection').dataset.connected='false';
      $('arm').disabled=true;$('live').disabled=true;
+     refreshNotice('Account status delayed · last verified values are historical. Reconnecting…');
    }
-   notice(err.status===401?'The running Aurum server rejected this token. Use private/admin_token.txt from the folder you launched.':err.message);
- }
+ }finally{if(generation===statusRefreshGeneration)statusRefreshBusy=false;}
 }
+let eventsSignature='';
 function renderEvents(events){
+  const signature=JSON.stringify(events);if(signature===eventsSignature)return;eventsSignature=signature;
   const expanded = new Set(Array.from($('events').querySelectorAll('details[open]'), el => el.dataset.key));
   $('events').replaceChildren(...events.map(e=>{
     const div=document.createElement('div');div.className='event';
@@ -1599,6 +1685,10 @@ function renderEvents(events){
   filterActivity();
 }
 function clearSession(){
+  statusRefreshGeneration++;statusRefreshBusy=false;refreshNotice('');
+  riskDraftDirty=false;riskDraftRevision++;riskSavePending=false;
+  resetMarketReports();clearTradeViews();renderedStrategy='';eventsSignature='';
+  scalpReviewHistory={};scalpReviewSignature='';scalpReviewKey=null;
   clearTimeout(liveTimer);liveTimer=null;
   if(liveRequest)liveRequest.abort();
   liveData=null;lastTrades=null;premiumViewAccount=null;resetTrendlineCache();
@@ -1627,7 +1717,19 @@ $('token').onkeydown=event=>{if(event.key==='Enter')$('connect').click();};
 $('arm').onclick=async()=>{try{await api('settings',{armed:true});notice('Bot armed.');await refresh()}catch(err){notice(err.message)}};
 $('stop').onclick=async()=>{try{await api('settings',{armed:false});notice('Bot disarmed. Live orders disabled.');await refresh()}catch(err){notice(err.message)}};
 $('live').onchange=async e=>{try{await api('settings',{live:e.target.checked});notice(e.target.checked?'Live orders enabled.':'Paper mode enabled.');await refresh()}catch(err){notice(err.message);await refresh()}};
-$('save').onclick=async()=>{try{await api('settings',{risk_percent:+$('risk').value,daily_limit:+$('daily').value,max_lots:+$('lots').value});notice('Limits saved.');await refresh()}catch(err){notice(err.message)}};
+for(const id of ['risk','daily','lots'])$(id).addEventListener('input',()=>{riskDraftDirty=true;riskDraftRevision++;});
+$('save').onclick=async()=>{
+  if(riskSavePending)return;
+  const revision=riskDraftRevision,auth=token;
+  riskSavePending=true;$('save').disabled=true;
+  try{
+    await api('settings',{risk_percent:+$('risk').value,daily_limit:+$('daily').value,max_lots:+$('lots').value});
+    if(auth!==token)return;
+    if(revision===riskDraftRevision)riskDraftDirty=false;
+    notice('Limits saved.');
+  }catch(err){if(auth===token)notice(err.message);}
+  finally{riskSavePending=false;$('save').disabled=false;if(auth===token)await refresh();}
+};
 const updateNotice=document.createElement('p');
 updateNotice.setAttribute('role','status');
 $('update').parentElement.after(updateNotice);
@@ -1719,7 +1821,7 @@ scalpPanel.insertAdjacentHTML('beforeend',`
   <p id="demoState" role="status"></p>
   <p id="scalpQuota"></p>
   <p id="scalpRisk" role="status"></p>
-  <div id="scalpReview"></div>
+  <p id="scalpReviewStatus" class="training-note" role="status"></p><div id="scalpReview"></div>
   <section id="scalpResearch"><h3>Exness gold backtest</h3></section>`);
 const scalpVariant=scalpPanel.querySelector('#scalpVariant');
 try {scalpVariant.value=localStorage.getItem('aurum-scalp-variant')||'daily';} catch {}
@@ -1728,7 +1830,7 @@ scalpVariant.onchange=()=>{
   try {localStorage.setItem('aurum-scalp-variant',scalpVariant.value);} catch {}
   renderScalpSignal();
 };
-let scalpReviewSignature='';
+let scalpReviewSignature='',scalpReviewKey=null,scalpReviewHistory={};
 let scalpResearchLoaded=false;
 let scalpResearchPending=false;
 function renderScalpSignal(){
@@ -1760,12 +1862,20 @@ function renderScalpSignal(){
   if($('scalpQuota').textContent!==quota)setText('scalpQuota',quota);
   const riskMessage=risks.length?'Risky · '+risks.join(' / '):'';
   if($('scalpRisk').textContent!==riskMessage)setText('scalpRisk',riskMessage);
-  const signature=JSON.stringify(reviews);
+  const key=accountKey(expectedAccount);
+  if(scalpReviewKey!==key){scalpReviewKey=key;scalpReviewHistory={};scalpReviewSignature='';}
+  const freshMarkets=new Set();
+  if(key&&scalpEnabled){
+    for(const [symbol,review] of reviews){scalpReviewHistory[symbol]=review;freshMarkets.add(symbol);}
+  }else scalpReviewHistory={};
+  const displayed=Object.entries(scalpReviewHistory);
+  setText('scalpReviewStatus',displayed.some(([symbol])=>!freshMarkets.has(symbol))?'Historical review · waiting for a fresh market report.':'');
+  const signature=JSON.stringify(displayed);
   if(signature===scalpReviewSignature)return;
   scalpReviewSignature=signature;
   const host=$('scalpReview');
   host.replaceChildren();
-  for(const [symbol,review] of reviews){
+  for(const [symbol,review] of displayed){
     const rows=Object.entries(review.variants).map(([id,r])=>[scalpNames[id],r.trades,
       r.win_rate==null?'—':(r.win_rate*100).toFixed(1)+'%',r.net_r.toFixed(2),r.meets_target?'Qualifies':'Observe']);
     tradeTable(host,symbol+' · Daily review · '+stamp(review.as_of)+' · '+Math.min(20,Math.max(0,review.history_days||0)).toFixed(1)+' of 20 days covered',['Strategy','Trades','Win rate','Net R','Status'],rows);
@@ -1827,6 +1937,7 @@ instantPanel.querySelector('#instantIntel').innerHTML=`
   <small>Select a green bar to inspect its decision. Evidence is the minimum sample for review. Each longer hold must also pass validation. Hold times are maximums. History keeps the last 180 green signals per market in this host session.</small>`;
 let instantPending=false,instantLoading=false,instantCurrent=false,instantData=null,instantLast=0,instantGeneration=0;
 let sizingRevision=0,sizingTimer,instantDraftDirty=false;
+let sizingKey='',sizingRequest=null,sizingHistory={},instantInventoryHistory=null;
 function instantControlReady(){
   return Boolean(premiumControlReady()&&feedFresh()&&liveData?.premium_tools===true);
 }
@@ -1859,29 +1970,56 @@ function clearSizeDetails(){
 function sizingMoney(value,currency){
   return Number.isFinite(value)?Number(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+(currency?' '+currency:' account currency units'):'—';
 }
-function drawSizeResult(id,r,o){
-  if(!r){setText(id,'Unavailable');setText(id+'Risk','');setText(id+'Reason','');return;}
+function drawSizeResult(id,r,o,historical=null){
+  if(!r){
+    setText(id,'Current estimate unavailable'+(historical?' · Last verified: '+historical.volume+' each / '+historical.total+' total lots (historical)':''));
+    setText(id+'Risk',historical?'Historical planned group stop loss: '+sizingMoney(historical.estimated_stop_loss,historical.currency)+' · Not a current approval.':'Waiting for fresh broker inputs.');
+    setText(id+'Reason',historical?'Previous limiting rule: '+historical.reason:'No current broker sizing result.');
+    return;
+  }
   const lots=n=>Number(n.toFixed(8));
   const requested=r.requested_each==null?'Automatic sizing':'Requested: '+lots(r.requested_each)+' × '+o.count+' = '+lots(r.requested_total)+' lots';
   const approved=r.volume==null?'Ceiling only: '+lots(r.ceiling)+' each · fresh quote history needed':
     r.volume===0?'Entry blocked · 0 lots':'Estimated approval: '+lots(r.volume)+' × '+o.count+' = '+lots(r.total)+' lots';
-  setText(id,requested+' · '+approved);
+  const old=r.volume==null&&historical;
+  setText(id,requested+' · '+approved+(old?' · Last verified: '+old.volume+' each / '+old.total+' total lots (historical)':''));
   setText(id+'Reason','Limiting rule: '+r.reason);
-  setText(id+'Risk',r.volume==null?'Stop-loss estimate unavailable without a fresh broker sample.':
+  setText(id+'Risk',r.volume==null?(old?'Historical planned group stop loss: '+sizingMoney(old.estimated_stop_loss,old.currency)+' · Not a current approval.':'Stop-loss estimate unavailable without a fresh broker sample.'):
     'Planned group stop loss: '+sizingMoney(r.estimated_stop_loss,r.currency)+
     (Number.isFinite(r.requested_stop_loss)?' · Requested-size stop loss: '+sizingMoney(r.requested_stop_loss,r.currency):'')+
     ' · Group risk budget: '+sizingMoney(r.group_risk_budget,r.currency)+' · Remaining daily budget: '+sizingMoney(r.daily_remaining,r.currency));
 }
+function sizingIdentity(o){
+  return JSON.stringify([o,instantData?.demo?.account_daily_limit]);
+}
+function invalidateSizing(clearHistory=false){
+  clearTimeout(sizingTimer);sizingTimer=null;sizingRequest=null;sizingRevision++;
+  if(clearHistory){sizingKey='';sizingHistory={};}
+}
+function delayedSizing(){
+  const o=sizingForm(),same=sizingIdentity(o)===sizingKey;
+  for(const [id,symbol] of [['sizeGold','XAUUSDm'],['sizeBTC','BTCUSDm']]){
+    const prior=same?sizingHistory[symbol]:null;
+    if(prior)drawSizeResult(id,null,o,prior);
+    else{setText(id,'Waiting for fresh broker inputs');setText(id+'Risk','');setText(id+'Reason','');}
+  }
+}
 function previewLots(changed=false){
-  clearTimeout(sizingTimer);
-  const revision=++sizingRevision,o=sizingForm(),error=sizingError(o);
+  const o=sizingForm(),error=sizingError(o),key=sizingIdentity(o);
+  const newKey=key!==sizingKey;
+  if(newKey){invalidateSizing(true);sizingKey=key;}
+  const revision=sizingRevision;
   $('instantLotLabel').textContent=o.sizing==='fixed'?'Requested lots per position':'Optional cap per position';
   if(o.auto_group&&o.max_lot>0)$('instantGroupLots').value=String(o.group_lots);
   $('instantAutoGroupLabel').hidden=o.sizing!=='fixed';
   $('instantGroupLots').disabled=o.auto_group||instantPending||$('instantMode').value==='live'||Boolean(instantData?.demo?.armed);
-  if(changed||error||!instantControlReady()){
+  if(error){
     clearSizeDetails();
-    for(const id of ['sizeGold','sizeBTC'])setText(id,error?'—':instantControlReady()?'Calculating…':'Waiting for broker status');
+    for(const id of ['sizeGold','sizeBTC'])setText(id,'—');
+  }else if(!instantControlReady())delayedSizing();
+  else if(newKey){
+    clearSizeDetails();
+    for(const id of ['sizeGold','sizeBTC'])setText(id,'Calculating…');
   }
   const groupLimited=o.max_lot!==null&&o.count>0&&o.max_lot>o.group_lots/o.count+1e-9;
   const fmt=n=>Number(n.toFixed(8));
@@ -1897,21 +2035,24 @@ function previewLots(changed=false){
   const match=$('instantMatchGroup');
   match.hidden=o.sizing!=='fixed'||o.max_lot===null||o.auto_group;
   match.disabled=instantPending||$('instantMode').value==='live'||Boolean(instantData?.demo?.armed)||!(o.max_lot>0&&o.count*o.max_lot<=(instantData?.demo?.max_group_lots??1)+1e-9);
-  if(error||location.hash!=='#instant'||!instantControlReady())return;
+  if(error||location.hash!=='#instant'||!instantControlReady()||sizingTimer!=null||sizingRequest)return;
   sizingTimer=setTimeout(async()=>{
+    sizingTimer=null;
+    if(revision!==sizingRevision||!instantControlReady())return;
+    const request={key,revision};sizingRequest=request;
+    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
     try{
-      const result=await api('instant-size',o);
-      if(revision!==sizingRevision||!instantControlReady())return;
+      const result=await api('instant-size',o,controller.signal);
+      if(revision!==sizingRevision||!instantControlReady()||sizingRequest!==request)return;
       for(const [id,symbol] of [['sizeGold','XAUUSDm'],['sizeBTC','BTCUSDm']]){
-        drawSizeResult(id,result[symbol],o);
+        const item=result[symbol];if(item?.volume!=null)sizingHistory[symbol]=item;
+        drawSizeResult(id,item,o,sizingHistory[symbol]);
       }
     }catch(err){
-      if(revision!==sizingRevision||!instantControlReady())return;
-      clearSizeDetails();
-      for(const id of ['sizeGold','sizeBTC'])setText(id,'Unavailable');
-      setText('sizeNote',err.message);
-    }
-  },changed?220:0);
+      if(revision!==sizingRevision||sizingRequest!==request)return;
+      delayedSizing();setText('sizeNote','Sizing update delayed · '+err.message);
+    }finally{clearTimeout(timeout);if(sizingRequest===request)sizingRequest=null;}
+  },changed||newKey?220:0);
 }
 instantPanel.querySelector('#instantProfile').addEventListener('change',()=>{
   instantDraftDirty=true;
@@ -1985,16 +2126,19 @@ function intelLabel(r){
 }
 function showGreen(prefix,events,second){
   const box=$(prefix+'Result'),reset=$(prefix+'Latest');
-  if(second!==undefined)box._second=second;
-  const pinned=events.filter(r=>Math.floor(r.stamp)===box._second);
-  if(!pinned.length)box._second=null;
-  const latest=pinned[0]||events[0];
+  if(second!==undefined){box._second=second;box._pinned=null;}
+  const matching=events.filter(r=>Math.floor(r.stamp)===box._second);
+  if(matching.length)box._pinned=matching.map(r=>({...r}));
+  if(events.length)box._latest={...events[0]};
+  const pinned=box._second!=null?(box._pinned||[]):[];
+  const historical=pinned.length?!matching.length:!events.length;
+  const latest=pinned[0]||events[0]||box._latest;
   box.hidden=!latest;
   box.dataset.state=latest?.state||'';
   reset.hidden=!pinned.length;
   reset.onclick=()=>showGreen(prefix,events,null);
-  setText(prefix+'Outcome',pinned.length?'Selected 6/6 · '+pinned.length+(pinned.length===1?' signal':' signals'):
-    latest?( ['ready','checking'].includes(latest.state)?'Latest 6/6 · ':'Previous 6/6 outcome · ')+intelStates[latest.state]:'');
+  const label=latest?(historical?'Historical 6/6 outcome · ':['ready','checking'].includes(latest.state)?'Latest 6/6 · ':'Previous 6/6 outcome · ')+intelStates[latest.state]:'';
+  setText(prefix+'Outcome',pinned.length?'Selected 6/6 · '+pinned.length+(pinned.length===1?' signal':' signals')+(historical?' · historical':''):label);
   setText(prefix+'Reason',pinned.length?pinned.map(r=>intelStates[r.state]+' · '+intelLabel(r)+' — '+r.reason).join('\n'):
     latest?intelLabel(latest)+' — '+latest.reason:'');
 }
@@ -2032,12 +2176,14 @@ function drawIntelligence(prefix,study,events,hold,report,available,armed,superf
       source?'Superficial limit · '+eligible+'s max':'No plan available';
   setText(id+'Plan',plan);
   const rows=$(id+'Rows');
-  setText(id+'Summary','6/6 history · '+events.length);
-  const key=JSON.stringify(events);
+  if(events.length)rows._events=events.map(r=>({...r}));
+  const displayed=events.length?events:rows._events||[];
+  setText(id+'Summary',(events.length||!displayed.length?'6/6 history':'Historical 6/6 history')+' · '+displayed.length);
+  const key=JSON.stringify(displayed);
   if(rows._key===key)return;
   rows._key=key;
   const oldTop=rows.scrollTop||0,oldHeight=rows.scrollHeight||0;
-  const items=events.map(r=>{
+  const items=displayed.map(r=>{
     const item=document.createElement('li'),label=document.createElement('b'),reason=document.createElement('p');
     item.dataset.state=r.state;
     label.textContent=intelStates[r.state]+' · '+intelLabel(r);
@@ -2049,7 +2195,7 @@ function drawIntelligence(prefix,study,events,hold,report,available,armed,superf
     const empty=document.createElement('li');empty.textContent='No green signals recorded this session.';items.push(empty);
   }
   rows.replaceChildren(...items);
-  if(oldTop)rows.scrollTop=events.length?Math.max(0,oldTop+rows.scrollHeight-oldHeight):0;
+  if(oldTop)rows.scrollTop=displayed.length?Math.max(0,oldTop+rows.scrollHeight-oldHeight):0;
 }
 function drawInstantReadiness(prefix,market,fresh,checksHelp,events=[]){
   const r=market.readiness||{};
@@ -2059,24 +2205,27 @@ function drawInstantReadiness(prefix,market,fresh,checksHelp,events=[]){
   const score=$(prefix+'Score');
   score.textContent=evaluated?r.passed+' / 6':'— / 6';
   score.dataset.state=evaluated?(r.passed===6?'ready':'waiting'):'offline';
-  const segments=[], badges=[];
+  const meter=$(prefix+'Meter'),grid=$(prefix+'FactorGrid');
   const labels={'Trend alignment':'Trend','Recent impulse':'Impulse','Quote pressure':'Quote pressure',
     'Directional efficiency':'Efficiency','Range position':'Range','Spread and cost':'Spread / cost'};
-  for(const [name,meaning] of Object.entries(checksHelp)){
+  const entries=Object.entries(checksHelp);
+  if(meter.children.length!==entries.length||grid.children.length!==entries.length){
+    meter.replaceChildren(...entries.map(()=>{const n=document.createElement('span');n.className='instant-segment';return n;}));
+    grid.replaceChildren(...entries.map(([name])=>{
+      const n=document.createElement('span');n.className='instant-factor';
+      const mark=document.createElement('b');n._mark=mark;n.append(mark,document.createTextNode(labels[name]||name));return n;
+    }));
+  }
+  entries.forEach(([name,meaning],i)=>{
     const value=evaluated?market.factors?.[name]:null;
     const state=value===true?'pass':value===false?'wait':'unknown';
     const text=state==='pass'?'Passed':state==='wait'?'Waiting':'Not evaluated';
-    const segment=document.createElement('span');
-    segment.className='instant-segment';segment.dataset.state=state;
-    segment.title=name+': '+text;segments.push(segment);
-    const badge=document.createElement('span');
-    badge.className='instant-factor';badge.dataset.state=state;badge.title=meaning;
-    badge.setAttribute('aria-label',name+': '+text);
-    const mark=document.createElement('b');mark.textContent=state==='pass'?'✓':state==='wait'?'•':'–';
-    badge.append(mark,document.createTextNode(labels[name]||name));badges.push(badge);
-  }
-  $(prefix+'Meter').replaceChildren(...segments);
-  $(prefix+'FactorGrid').replaceChildren(...badges);
+    const segment=meter.children[i],badge=grid.children[i];
+    if(segment.dataset.state!==state){segment.dataset.state=state;segment.title=name+': '+text;}
+    if(badge.dataset.state!==state){badge.dataset.state=state;badge.setAttribute('aria-label',name+': '+text);
+      const mark=badge._mark||badge.querySelector('b');mark.textContent=state==='pass'?'✓':state==='wait'?'•':'–';}
+    badge.title=meaning;
+  });
   const warming=available&&Number.isFinite(r.warmup_remaining_seconds)&&r.warmup_remaining_seconds>0;
   $(prefix+'WarmupArea').hidden=!warming;
   if(warming){
@@ -2090,13 +2239,19 @@ function drawInstantReadiness(prefix,market,fresh,checksHelp,events=[]){
     r.candidate_fresh?'Signal qualified; broker safeguards still apply.':
     r.passed===6?'All checks pass; waiting for a fresh eligible signal.':'Waiting for all six checks to align.';
   setText(prefix+'Phase',phase);
+  const chart=$(prefix+'Trace');
   const trace=Array.isArray(r.trace)?r.trace:[];
-  const end=Number.isFinite(r.as_of)?Math.floor(r.as_of):0;
-  const points=new Map(trace.map(x=>[x.time,x.passed]));
-  const bars=[];
-  for(let t=end-59;t<=end;t++){
-    const bar=document.createElement('span');
-    const n=points.get(t);
+  // A partial/unavailable response must not erase the last trace.
+  const retainTrace=(!available&&!trace.length&&chart._trace);
+  const displayed=retainTrace?chart._trace:{trace,as_of:r.as_of,peak:r.peak_60s};
+  if(trace.length||available)chart._trace=displayed;
+  const end=Number.isFinite(displayed.as_of)?Math.floor(displayed.as_of):0;
+  const points=new Map(displayed.trace.map(x=>[x.time,x.passed]));
+  if(chart.children.length!==60)chart.replaceChildren(...Array.from({length:60},()=>document.createElement('span')));
+  for(let i=0;i<60;i++){
+    const t=end-59+i,bar=chart.children[i],n=points.get(t);
+    delete bar.dataset.empty;delete bar.dataset.ready;delete bar.dataset.inspect;
+    bar.onclick=null;bar.title='';bar.removeAttribute?.('aria-label');
     if(Number.isInteger(n)&&n>=0&&n<=6){
       bar.style.height=Math.max(3,n/6*100)+'%';
       bar.dataset.ready=String(n===6);
@@ -2108,15 +2263,18 @@ function drawInstantReadiness(prefix,market,fresh,checksHelp,events=[]){
         bar.dataset.inspect='true';
       }
     }else{bar.style.height='0';bar.dataset.empty='true';}
-    bars.push(bar);
   }
-  const chart=$(prefix+'Trace');
-  chart.replaceChildren(...bars);
-  const peak=Number.isInteger(r.peak_60s)?r.peak_60s:null;
+  const peak=Number.isInteger(displayed.peak)?displayed.peak:null;
   const historyText=peak===null?'No evaluated quotes in the last 60 seconds':(available?'Last 60s peak: ':'Historical trace · prior 60s peak: ')+peak+'/6';
   setText(prefix+'Peak',historyText);
   chart.setAttribute('aria-label',historyText+'. Blank intervals have no recorded evaluation.');
   return evaluated;
+}
+function updateParagraphs(host,texts){
+  if(host.children.length!==texts.length){
+    host.replaceChildren(...texts.map(()=>document.createElement('p')));
+  }
+  texts.forEach((text,i)=>{if(host.children[i].textContent!==text)host.children[i].textContent=text;});
 }
 function drawInstant(data){
   const prior=instantData;
@@ -2126,8 +2284,14 @@ function drawInstant(data){
   const changedAccount=!prior||prior.demo?.account!==demo.account;
   const resetSizing=changedAccount||(!instantDraftDirty&&settingsKeys.some(key=>prior.demo?.[key]!==demo[key]));
   if(changedAccount){
-    for(const prefix of ['instantGold','instantBtc'])$(prefix+'Result')._second=null;
-    for(const id of ['intelGold','intelBtc'])$(id+'Details').open=false;
+    invalidateSizing(true);instantInventoryHistory=null;
+    for(const prefix of ['instantGold','instantBtc']){
+      const box=$(prefix+'Result');box._second=null;box._pinned=null;box._latest=null;
+      $(prefix+'Trace')._trace=null;
+    }
+    for(const id of ['intelGold','intelBtc']){
+      $(id+'Details').open=false;$(id+'Rows')._events=null;$(id+'Rows')._key=null;
+    }
   }
   if(changedAccount||demo.armed)instantDraftDirty=false;
   if(resetSizing||demo.armed){
@@ -2192,12 +2356,10 @@ function drawInstant(data){
       setText(prefix+'Learn',trends+' · '+plan+' · '+(study?.comparisons||0)+' exit comparisons');
     }else setText(prefix+'Learn',(market.model||'Collecting evidence')+' · '+(market.observations||0)+' labelled quote observations (not broker trades) · '+policy+' · '+(continuation.pairs||0)+' paired exit samples');
     const checks=Object.entries(checksHelp).map(([name,meaning])=>{
-      const p=document.createElement('p');
       const state=evaluated?market.factors?.[name]:null;
-      p.textContent=(state===true?'Pass':state===false?'Waiting':'Not evaluated')+' · '+name+' — '+meaning;
-      return p;
+      return (state===true?'Pass':state===false?'Waiting':'Not evaluated')+' · '+name+' — '+meaning;
     });
-    $(prefix+'Checks').replaceChildren(...checks);
+    updateParagraphs($(prefix+'Checks'),checks);
     const stats=perf?.markets?.[symbol];
     const money=value=>Number.isFinite(value)?value.toFixed(2)+' '+(perf.currency||''):'—';
     const rows=stats?[
@@ -2211,15 +2373,15 @@ function drawInstant(data){
       ['Average hold',Number.isFinite(stats.average_hold_seconds)?stats.average_hold_seconds.toFixed(1)+' s':'—'],
       ['Incomplete positions excluded',stats.excluded_incomplete]
     ]:[['Status','Broker history unavailable']];
-    $(prefix+'Perf').replaceChildren(...rows.map(([label,value])=>{
-      const p=document.createElement('p');p.textContent=label+': '+value;return p;
-    }));
+    updateParagraphs($(prefix+'Perf'),rows.map(([label,value])=>label+': '+value));
   }
   const inventory=matching?demo.exposure:null;
+  if(inventory)instantInventoryHistory=inventory;
+  const lastInventory=matching?instantInventoryHistory:null;
   setText('instantBrokerInventory',inventory?
     'MT5 Gold / Bitcoin inventory · '+inventory.positions+' open · '+inventory.orders+' pending · checked '+intelTime(inventory.checked_at)+
     (inventory.pending?.length?' · '+inventory.pending.map(o=>o.symbol+' #'+o.ticket+' ('+(o.source||'Unknown')+(o.blocks_aurum===false?' · independent of demo entries':'')+')').join(', '):''):
-    'MT5 Gold / Bitcoin inventory unavailable or stale.');
+    'MT5 Gold / Bitcoin inventory unavailable or stale.'+(lastInventory?' Last verified: '+lastInventory.positions+' open · '+lastInventory.orders+' pending · '+intelTime(lastInventory.checked_at):''));
   setText('instantBrokerReconcile',!matching?'':demo.hub_receipt?'Another engine has an unresolved broker receipt. It may have no visible pending order.':
     demo.timing?.outstanding?'Instant group awaiting closure or reconciliation.':
     inventory&&inventory.positions===0&&inventory.orders>0&&inventory.blocking_orders===0?'Verified manual pending orders do not block demo entries. All broker safeguards still apply.':
@@ -2249,31 +2411,26 @@ function drawInstant(data){
   $('instantGroupRisk').max=$('instantDailyRisk').max=String(demo.max_risk_percent??1);
   previewLots(resetSizing);
   const lines=(demo.recent||[]).map(r=>{
-    const p=document.createElement('p');
-    p.textContent=stamp(r.time)+' · '+(r.symbol||'XAUUSDm')+' · '+r.sent+' / '+r.count+' submissions · '+(r.profile==='superficial'?'Superficial · '+r.hold_seconds+'s max · ':r.runner?'Extended target · ':'Standard target · ')+(r.sized?(r.sized.requested_each==null?'':'Requested '+r.sized.requested_each+' each · ')+r.sized.volume+' approved each · '+r.sized.total+' planned group lots · '+r.sized.reason+(Number.isFinite(r.sized.estimated_stop_loss)?' · Planned SL '+sizingMoney(r.sized.estimated_stop_loss,r.sized.currency):'')+' · ':'')+(r.status==='complete'?(r.entry_wait?(r.sent?'Partial group · ':'No submission · ')+r.entry_wait:'Batch submitted'):r.status==='awaiting_confirmation'?'Awaiting broker receipt confirmation':'Needs reconciliation');
-    return p;
+    return stamp(r.time)+' · '+(r.symbol||'XAUUSDm')+' · '+r.sent+' / '+r.count+' submissions · '+(r.profile==='superficial'?'Superficial · '+r.hold_seconds+'s max · ':r.runner?'Extended target · ':'Standard target · ')+(r.sized?(r.sized.requested_each==null?'':'Requested '+r.sized.requested_each+' each · ')+r.sized.volume+' approved each · '+r.sized.total+' planned group lots · '+r.sized.reason+(Number.isFinite(r.sized.estimated_stop_loss)?' · Planned SL '+sizingMoney(r.sized.estimated_stop_loss,r.sized.currency):'')+' · ':'')+(r.status==='complete'?(r.entry_wait?(r.sent?'Partial group · ':'No submission · ')+r.entry_wait:'Batch submitted'):r.status==='awaiting_confirmation'?'Awaiting broker receipt confirmation':'Needs reconciliation');
   });
-  if(!lines.length){
-    const p=document.createElement('p');p.textContent='No demo entry attempts yet.';lines.push(p);
-  }
-  $('instantHistory').replaceChildren(...lines);
+  if(!lines.length)lines.push('No demo entry attempts yet.');
+  updateParagraphs($('instantHistory'),lines);
   drawInstantMode();
 }
 function markInstantDelayed(message='MT5 status delayed · reconnecting.'){
   instantCurrent=false;
-  clearTimeout(sizingTimer);sizingRevision++;
-  clearSizeDetails();
-  for(const id of ['sizeGold','sizeBTC'])setText(id,'Waiting for fresh broker inputs');
+  invalidateSizing();
+  delayedSizing();
   const p=$('instantState');
   if(p.textContent===message){drawInstantMode();return;}
   setText('instantState',message);
   setText('instantFeedStatus','Last displayed information is historical. Waiting for current broker status.');
-  setText('instantBrokerInventory','Broker inventory delayed. Previously displayed counts are historical.');
+  setText('instantBrokerInventory','Broker inventory delayed.'+(instantInventoryHistory?' Last verified: '+instantInventoryHistory.positions+' open · '+instantInventoryHistory.orders+' pending · '+intelTime(instantInventoryHistory.checked_at):' Previously displayed counts are historical.'));
   setText('instantBrokerReconcile','');
   setText('instantPerfStatus','Last displayed account history · waiting for a current matching response.');
   for(const prefix of ['instantGold','instantBtc']){
     const score=$(prefix+'Score');score.textContent='— / 6';score.dataset.state='offline';
-    for(const node of $(prefix+'Meter').children)node.dataset.state='unknown';
+    for(const node of $(prefix+'Meter').children){node.dataset.state='unknown';node.title='Not evaluated';}
     for(const node of $(prefix+'FactorGrid').children){node.dataset.state='unknown';node.querySelector('b').textContent='–';node.setAttribute('aria-label','Not evaluated');}
     setText(prefix+'Decision','Wait · status delayed');
     setText(prefix+'Feed','Waiting for fresh broker quotes');
@@ -2292,7 +2449,7 @@ function markInstantDelayed(message='MT5 status delayed · reconnecting.'){
 }
 function resetInstantView(){
   instantGeneration++;instantCurrent=false;instantData=null;instantLast=0;instantDraftDirty=false;
-  clearTimeout(sizingTimer);sizingRevision++;
+  invalidateSizing(true);
   drawInstant({status:'Waiting for matching account status.'});
   instantData=null;
 }
@@ -2969,7 +3126,7 @@ window.addEventListener('appinstalled',()=>{installButton.hidden=true;installPro
 if('serviceWorker' in navigator && window.isSecureContext){
   navigator.serviceWorker.register('/service-worker.js').catch(()=>{});
 }
-setInterval(()=>{if(token&&!document.hidden)refresh()},15000);
+setInterval(()=>{if(token&&!document.hidden)refresh(true)},15000);
 document.addEventListener('visibilitychange',()=>{
   clearTimeout(liveTimer);liveTimer=null;
   if(document.hidden){if(liveRequest)liveRequest.abort();}
