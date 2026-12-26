@@ -10,6 +10,14 @@ The two quote observers collect separate account and market comparisons even whi
 
 The first fresh quotes each UTC day trigger review of up to 3,000 eligible comparisons from the prior 30 days. At least 240 are required across three UTC days. The most recent quarter is held out chronologically with a 190-second gap before it. The entry model tests the standard exit result. Separate continuation models compare 120 against 90 and 180 against 120. Each step requires improved probability accuracy and positive incremental results, including after excluding the largest gain. A model can lose eligibility at the next review. See **Learning and entry attempts** for details.
 
+### Superficial Intelligence and green signals
+
+A green 6/6 records six passing quote checks. Select a green bar to inspect all recorded signals from that second. Use **Back to latest** to unpin it. **Superficial Intelligence → 6/6 history** lists the latest 180 passing quotes per market for the current account in the running host session. Timestamps use UTC with milliseconds. Dashboard refreshes retain the history. Restarting the host clears this diagnostic history. Earlier builds cannot supply reasons for past green bars.
+
+The profile badge shows the saved or armed profile. Both markets display the current two- and three-minute direction, the validated extensions, and evidence progress. The percentage tracks the lower of the two minimums met, 240 eligible reviewed paths and three UTC dates, capped at 100%. Only the validation labels establish which extensions can be selected. A planned maximum is distinct from elapsed time. Open positions show elapsed seconds at the latest matching broker inventory alongside the maximum. Check Trades for completed durations.
+
+The history distinguishes disarmed signals, model or trend filters, signals replaced before the order worker could check them, timeouts, competing markets, shared capacity and broker checks. A receipt awaiting verification remains pending. Confirmed and partial fills come from the matching order ledger. An uncertain submission requires checking MT5. Diagnostics never queue an expired signal for execution.
+
 ### Train from MT5 history
 
 On the Windows host, keep the paired MT5 demo terminal connected, disarm all engines and wait until there are no positions or pending orders. Choose **Superficial Mode → Train from MT5 history**. You can train before saving your profile. The request leaves all settings and attempt counts unchanged. Keep Aurum open until both markets report results. Save the profile separately to use it for future demo sessions.

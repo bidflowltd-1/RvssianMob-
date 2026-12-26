@@ -260,7 +260,10 @@ class SuperficialStudy:
     def evaluate(self,base,f):
         side=base['direction']
         if not self.trends or not all(side*v>=.15 for v in self.trends):
-            self.reason='Waiting for both 2m and 3m trends to confirm the entry.'
+            self.reason=('Missing continuous 2m or 3m quote history.' if not self.trends else
+                         'Trend confirmation failed. '+', '.join(
+                             f'{n}m {v:+.3f}' for n,v in enumerate(self.trends,2) if side*v<.15)
+                         +(' must reach +0.15 for Buy.' if side==1 else ' must reach −0.15 or lower for Sell.'))
             return
         x=continuation_vector(f,side)+[side*v for v in self.trends]
         stamp=base['stamp']
@@ -274,7 +277,7 @@ class SuperficialStudy:
             return predict(model,x) if model else None
         entry=score('entry')
         if entry is not None and entry<RUNNER_THRESHOLD:
-            self.reason='The 2m / 3m entry model rejected this signal.'
+            self.reason=f'Superficial entry score {entry:.4f} fell below {RUNNER_THRESHOLD:.2f}.'
             return
         mid,long=score('medium'),score('long')
         hold=HORIZON
@@ -289,7 +292,7 @@ class SuperficialStudy:
     def snapshot(self):
         return dict(account=self.account,trend_120=self.trends[0] if self.trends else None,
                     trend_180=self.trends[1] if self.trends else None,comparisons=self.count,
-                    eligible=self.eligible,days=self.days,validated={k:bool(self.models.get(k)) for k in ('entry','medium','long')},
+                    eligible=self.eligible,days=self.days,required=MIN_ROWS,validated={k:bool(self.models.get(k)) for k in ('entry','medium','long')},
                     evidence=self.evidence,reason=self.reason,
                     candidate=dict(self.candidate) if self.candidate else None)
 
@@ -591,7 +594,8 @@ class Engine:
 
 class SymbolObserver:
     """Independent worker: no MT5 calls and no trading state changes."""
-    def __init__(self,path,feed,symbol):
+    def __init__(self,path,feed,symbol,journal=None):
+        self.journal=journal
         self.path,self.feed,self.symbol=path,feed,symbol
         self.stop=threading.Event()
         self.review_requested=threading.Event()
@@ -635,6 +639,7 @@ class SymbolObserver:
                 engine.advance(self.feed.read(),time.time(),enabled,count)
                 report=engine.snapshot(enabled,count)
                 with self.lock:
+                    if self.journal:self.journal.publish(report)
                     self.report=report
                 self.stop.wait(.5)
         except Exception as exc:
@@ -649,12 +654,12 @@ class SymbolObserver:
 
 class Observer:
     """Monitor both markets independently; no new paper groups through the product."""
-    def __init__(self,path,feed):
+    def __init__(self,path,feed,journal=None):
         from pathlib import Path
         path=Path(path)
         self.markets={
-            SYMBOL:SymbolObserver(path,feed,SYMBOL),
-            "BTCUSDm":SymbolObserver(path.with_name(path.stem+"-btc"+path.suffix),feed,"BTCUSDm"),
+            SYMBOL:SymbolObserver(path,feed,SYMBOL,journal),
+            "BTCUSDm":SymbolObserver(path.with_name(path.stem+"-btc"+path.suffix),feed,"BTCUSDm",journal),
         }
     def start(self):
         for observer in self.markets.values():observer.start()

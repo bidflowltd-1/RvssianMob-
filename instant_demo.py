@@ -87,7 +87,11 @@ def checked_send(adapter, account, request, reserve, verify, entry=False, before
         transient={getattr(m,k,None) for k in ("TRADE_RETCODE_REQUOTE","TRADE_RETCODE_PRICE_CHANGED",
                    "TRADE_RETCODE_PRICE_OFF","TRADE_RETCODE_INVALID_STOPS","TRADE_RETCODE_MARKET_CLOSED")}
         if entry and check is not None and check.retcode in transient-{None}:
-            raise EntryWait(f"Broker preflight waiting (code {check.retcode}): price, protection or session changed.")
+            labels={'TRADE_RETCODE_REQUOTE':'Requote','TRADE_RETCODE_PRICE_CHANGED':'Price changed',
+                    'TRADE_RETCODE_PRICE_OFF':'Quotes unavailable','TRADE_RETCODE_INVALID_STOPS':'Invalid stops',
+                    'TRADE_RETCODE_MARKET_CLOSED':'Market closed'}
+            detail=next(label for name,label in labels.items() if getattr(m,name,None)==check.retcode)
+            raise EntryWait(f"Broker preflight waiting (code {check.retcode}). {detail}.")
         raise RuntimeError("Instant broker order check failed." if check is None else f"Instant broker order check failed (code {check.retcode}).")
     reserve() # durable reservation before any ambiguous broker call
     guard(adapter,account)
@@ -98,7 +102,8 @@ def checked_send(adapter, account, request, reserve, verify, entry=False, before
     result=m.order_send(request)
     if (result is None or result.retcode!=m.TRADE_RETCODE_DONE
             or (request['action']==m.TRADE_ACTION_DEAL and not result.deal)):
-        raise RuntimeError("Instant order outcome uncertain or rejected; entries disarmed, inspect MT5.")
+        code=f" MT5 code {result.retcode}." if result is not None else " No MT5 response."
+        raise RuntimeError("Instant order outcome uncertain or rejected; entries disarmed, inspect MT5."+code)
     return result
 
 def ledger(state,account):
@@ -125,10 +130,15 @@ def entry_tick(adapter,candidate,now):
     distance=candidate["distance"]
     direction=candidate["direction"]
     price=float(tick.ask if direction==1 else tick.bid)
-    if (not -1<=now-candidate["stamp"]<=MAX_AGE
-            or abs(price-candidate["price"])>.10*distance
-            or tick.ask-tick.bid>.20*distance):
-        raise EntryWait("Candidate expired, moved or widened before submission.")
+    age=now-candidate["stamp"]
+    moved=abs(price-candidate["price"])
+    spread=tick.ask-tick.bid
+    if not -1<=age<=MAX_AGE:
+        raise EntryWait(f"Signal age {age:.2f}s outside the allowed −1 to {MAX_AGE}s window.")
+    if moved>.10*distance:
+        raise EntryWait(f"Price moved {moved:.5f}, above the {distance*.10:.5f} limit.")
+    if spread>.20*distance:
+        raise EntryWait(f"Spread widened to {spread:.5f}, above the {distance*.20:.5f} limit.")
     return tick,price
 
 def position_id(p):
@@ -461,8 +471,12 @@ def size_inputs(adapter,a,state,info,side,worst,stop,realized):
     risk=float(a.equity)*GROUP_RISK
     remaining=(float(a.balance)-realized)*daily+realized
     minvol,step,maximum=map(float,(info.volume_min,info.volume_step,info.volume_max))
-    if not all(isfinite(v) and v>0 for v in (risk,remaining,minvol,step,maximum,float(info.point))):
-        raise RuntimeError("Daily demo loss budget or broker sizing unavailable.")
+    if isfinite(remaining) and remaining<=0:
+        raise RuntimeError("Daily demo loss budget exhausted.")
+    if not all(isfinite(v) and v>0 for v in (risk,remaining)):
+        raise RuntimeError("Demo equity or loss budget unavailable.")
+    if not all(isfinite(v) and v>0 for v in (minvol,step,maximum,float(info.point))):
+        raise RuntimeError("Broker volume or point settings unavailable.")
     loss=m.order_calc_profit(side,adapter.symbol,minvol,worst,stop)
     if loss is None or not isfinite(loss) or loss>=0:
         raise RuntimeError("Broker loss estimate unavailable.")
@@ -500,7 +514,8 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     book=ledger(state,account)
     positions,orders=portfolio(adapter)
     if positions or orders:
-        return "Waiting for existing Gold or Bitcoin exposure to clear."
+        symbols=", ".join(sorted({p.symbol for p in positions+orders}))
+        return f"Waiting for existing Gold or Bitcoin exposure to clear. {symbols} · {len(positions)} open, {len(orders)} pending."
     if any(g["status"]!="complete" or g.get("outstanding") for g in book["groups"]):
         raise RuntimeError("Unresolved or outstanding Instant group; wait for reconciliation before further entries.")
     if not candidate or not -1<=now-candidate.get("stamp",0)<=MAX_AGE:
@@ -518,10 +533,13 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     if any(group_symbol(g)==adapter.symbol and g["stamp"]>=candidate["stamp"] for g in book["groups"]):
         return "Candidate already attempted."
     if now-book.get("last_flat",0)<COOLDOWN:
-        return "Re-entry cooldown."
+        return f"Re-entry cooldown. {COOLDOWN-(now-book.get('last_flat',0)):.1f}s left."
     minute,day=budget(book,now)
-    if minute+count>MAX_MINUTE or day+count>configured_day_limit(state,account):
-        return "Instant demo position-attempt limit reached."
+    daily=configured_day_limit(state,account)
+    limits=[]
+    if minute+count>MAX_MINUTE:limits.append(f"Last 60s · {minute}/{MAX_MINUTE} used")
+    if day+count>daily:limits.append(f"UTC day · {day}/{daily} used")
+    if limits:return f"Attempt limit reached for a group of {count}. "+". ".join(limits)+"."
     # The entire demo group shares a budget, including a deviation allowance.
     m=adapter.mt5
     info=m.symbol_info(adapter.symbol)
@@ -565,7 +583,8 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             current=float(tick.bid if buy else tick.ask)
             minimum=max(float(info.trade_stops_level)*float(info.point),float(info.trade_tick_size))
             if direction*(current-stop)<minimum or direction*(target-current)<minimum:
-                raise EntryWait("Broker protection distance not met; waiting for a new signal.")
+                which="stop" if direction*(current-stop)<minimum else "target"
+                raise EntryWait(f"Broker protection distance not met. The {which} needs at least {minimum:.5f}.")
             request=dict(action=m.TRADE_ACTION_DEAL,symbol=adapter.symbol,volume=volume,type=side,price=price,
                          sl=stop,tp=target,deviation=deviation,magic=MAGIC,comment=TAG,type_filling=filling(m,info))
             def verify():

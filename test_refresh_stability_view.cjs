@@ -119,3 +119,66 @@ formEnv.drawInstant({...active,demo:{...active.demo,armed:true}});
 assert.equal(formGet('instantProfile').value,'superficial');
 assert.equal(formGet('instantProfile').disabled,true);
 console.log('Instant guard, Superficial confirmation, expiry, draft and arm lock passed');
+
+// Exercise the real generated markup as well as event rendering and account resets.
+const tpl=code.slice(code.indexOf("const instantPanel=document.createElement('article')"),code.indexOf('let instantPending='));
+const section={},article={querySelector(selector){
+  assert.equal(selector,'#instantIntel');assert.ok(article.innerHTML.includes('id="instantIntel"'));return section;
+}};
+vm.runInNewContext(tpl,{document:{createElement:()=>article}});
+const markup=article.innerHTML+section.innerHTML;
+const ids=[...markup.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
+assert.equal(ids.length,new Set(ids).size);
+for(const id of formNodes.keys())if(id.startsWith('intel')||/instant(Btc|Gold)(Latest|Result|Reason|Outcome)/.test(id)){
+  assert.ok(ids.includes(id),'Missing panel element '+id);
+}
+assert.match(markup,/Superficial Intelligence/);
+const decision={account:'Demo:42',symbol:'BTCUSDm',stamp:999.75,side:'Buy',state:'blocked',profile:'superficial',hold:120,
+ reason:'Attempt limit reached for a group of 3. UTC day · 119/120 used.'};
+const journal={...active,demo:{...active.demo,armed:true},markets:{BTCUSDm:{...active.markets.BTCUSDm,
+  readiness:{...active.markets.BTCUSDm.readiness,trace:[{time:999,passed:6}]},
+  superficial:{...study,eligible:250,days:3,required:240}}},
+  decisions:{BTCUSDm:[decision,{...decision,stamp:999.25,state:'skipped',reason:'Newer quote.'},
+    {...decision,account:'Other:1',reason:'Hidden'}]}};
+formEnv.drawInstant(journal);
+assert.equal(formGet('intelProfile').textContent,'Superficial · Demo armed');
+assert.equal(formGet('intelBtcProgress').value,100);
+assert.equal(formGet('intelBtcModel2').textContent,'Validated');
+assert.equal(formGet('intelBtcModel3').textContent,'Not validated');
+assert.equal(formGet('intelBtcTrend3').textContent,'Down ↓');
+assert.match(formGet('instantBtcOutcome').textContent,/Execution blocked/);
+assert.match(formGet('instantBtcReason').textContent,/119\/120/);
+assert.equal(formGet('intelBtcRows').children.length,2);
+const green=formGet('instantBtcTrace').children.find(b=>b.dataset.inspect==='true');
+assert.ok(green);
+assert.match(green.title,/119\/120/);
+green.onclick();
+assert.match(formGet('instantBtcOutcome').textContent,/2 signals/);
+assert.match(formGet('instantBtcReason').textContent,/Newer quote/);
+assert.doesNotMatch(formGet('instantBtcReason').textContent,/Hidden/);
+formGet('intelBtcDetails').open=true;
+journal.decisions.BTCUSDm.unshift({...decision,stamp:1000,state:'pending',reason:'Awaiting MT5.'});
+formEnv.drawInstant(journal);
+assert.match(formGet('instantBtcOutcome').textContent,/Selected/);
+formGet('instantBtcLatest').onclick();
+assert.match(formGet('instantBtcOutcome').textContent,/Confirmation pending/);
+journal.decisions.BTCUSDm[0].state='executed';
+journal.holds={BTCUSDm:{elapsed:107,limit:120,profile:'superficial'}};
+formEnv.drawInstant(journal);
+assert.match(formGet('instantBtcOutcome').textContent,/Trade executed/);
+assert.match(formGet('intelBtcPlan').textContent,/107s held.*120s max/);
+assert.equal(formGet('intelBtcDetails').open,true);
+journal.markets.BTCUSDm.superficial={...study,eligible:320,days:2,validated:{}};
+formEnv.drawInstant(journal);
+assert.equal(formGet('intelBtcProgress').value,66);
+assert.equal(formGet('intelBtcModel2').textContent,'Collecting');
+formEnv.markInstantDelayed();
+assert.equal(formGet('intelBtcTrend3').textContent,'Waiting');
+assert.doesNotMatch(formGet('intelBtcPlan').textContent,/107s/);
+formEnv.resetInstantView();
+assert.equal(formGet('instantBtcResult').hidden,true);
+assert.equal(formGet('instantBtcReason').textContent,'');
+assert.equal(formGet('intelBtcDetails').open,false);
+assert.equal(formGet('intelBtcRows').children.length,1);
+assert.match(formGet('intelBtcRows').children[0].textContent,/No green signals/);
+console.log('Signal history, same-second inspection, review gates, hold evidence and isolation passed');
