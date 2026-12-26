@@ -233,7 +233,7 @@ class WebAppTests(unittest.TestCase):
 
     @patch.object(server,'premium',return_value=True)
     def test_instant_arm_allows_main_paper_not_broker_controls(self,paid_access):
-        account=dict(server='Demo',account=42,connected=True,trade_allowed=True)
+        account=dict(server='Demo',account=42,connected=True,trade_allowed=True,is_demo=True)
         state=dict(server.DEFAULT,armed=True,live=False)
         observer=Mock()
         observer.read.return_value={'enabled':False}
@@ -262,7 +262,7 @@ class WebAppTests(unittest.TestCase):
             self.assertTrue(post('settings',{'armed':True})['settings']['armed'])
             with self.assertRaises(HTTPError):post('settings',{'live':True})
             post('instant-demo',{'armed':False})
-            with self.assertRaises(HTTPError):post('instant-demo',dict(body,max_lot=.2))
+            with self.assertRaises(HTTPError):post('instant-demo',dict(body,max_lot=1.1))
             self.assertFalse(server.instant_demo_arm)
             state['live']=True
             with self.assertRaises(HTTPError) as err:post('instant-demo',body)
@@ -271,6 +271,46 @@ class WebAppTests(unittest.TestCase):
             server.demo_arm['variant']='test'
             with self.assertRaises(HTTPError) as err:post('instant-demo',body)
             self.assertIn('Regular Aurum Scalp MT5 demo',err.exception.read().decode())
+
+    @patch.object(server,'premium',return_value=True)
+    def test_instant_settings_save_without_arming_or_resetting_budget(self,paid_access):
+        from test_instant_demo import NOW
+        account=dict(server='Demo',account=42,connected=True,trade_allowed=True,is_demo=True)
+        groups=[dict(symbol='BTCUSDm',status='complete',stamp=NOW-100-i,time=NOW-100-i,count=count,sent=0)
+                for i,count in enumerate([10]*11+[9])]
+        state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':dict(groups=groups,exits={},last_flat=0)})
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
+        body=dict(account='Demo:42',count=3,max_lot=.2,group_lots=.6,sizing='fixed',day_limit=240)
+        def post(route,body,origin=self.url):
+            req=Request(self.url+'/api/'+route,json.dumps(body).encode(),dict(headers,Origin=origin))
+            with urlopen(req) as response:return json.load(response)
+        with patch.multiple(server,state=state,snapshot=dict(connection='connected',account=account,bars=10),
+                            broker=Mock(),instant_observer=Mock(),instant_demo_arm={},instant_demo_status={},demo_arm={},
+                            restart_required=False),patch.object(server,'write_state'),patch.object(server,'log'),patch('time.time',return_value=NOW):
+            original=server.instant_status()
+            self.assertEqual(original['budget']['day_limit'],120)
+            self.assertGreater(original['timing']['daily_wait_seconds'],0)
+            saved=post('instant-settings',body)
+            self.assertFalse(saved['armed'])
+            self.assertEqual(saved['budget'],dict(positions_minute=0,minute_limit=12,positions_today=119,day_limit=240))
+            self.assertEqual(saved['timing']['daily_wait_seconds'],0)
+            self.assertEqual(saved['max_lot'],.2)
+            self.assertEqual(saved['group_lots'],.6)
+            self.assertEqual(state['instant_demo_preferences']['Demo:42']['day_limit'],240)
+            self.assertEqual(len(groups),12)
+            for bad in (dict(body,day_limit=1201),dict(body,account='Other:42'),dict(body,max_lot=1.01)):
+                with self.assertRaises(HTTPError):post('instant-settings',bad)
+            with self.assertRaises(HTTPError):post('instant-settings',body,'https://remote.example')
+            account['is_demo']=False
+            with self.assertRaises(HTTPError):post('instant-settings',body)
+            account['is_demo']=True
+            server.instant_demo_arm['account']=(42,'Demo')
+            with self.assertRaises(HTTPError):post('instant-settings',body)
+            server.instant_demo_arm.clear()
+            # Lowering the cap below already used attempts blocks new groups, without erasing history.
+            saved=post('instant-settings',dict(body,day_limit=100))
+            self.assertEqual(saved['budget']['positions_today'],119)
+            self.assertGreater(saved['timing']['daily_wait_seconds'],0)
     @patch.object(server,'premium',return_value=True)
     def test_instant_wait_keeps_armed_and_hard_stop_persists(self,paid_access):
         pair=(42,'Demo')

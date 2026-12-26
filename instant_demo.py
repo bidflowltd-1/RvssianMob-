@@ -12,6 +12,7 @@ SYMBOL = "XAUUSDm"
 CONTRACTS = {"XAUUSDm": "XAU", "BTCUSDm": "BTC"}
 MAX_MINUTE = 12
 MAX_DAY = 120
+MAX_DAILY_ATTEMPTS = 1200
 MAX_GROUP = 10
 GROUP_RISK = .001       # provisional demo-only fraction of equity
 DAILY_RISK = .005       # account-wide realized loss guard
@@ -107,6 +108,16 @@ def budget(book, now):
     day=int(now//86400)*86400
     return (sum(x["count"] for x in book["groups"] if x["time"]>now-60),
             sum(x["count"] for x in book["groups"] if x["time"]>=day))
+
+def validate_day_limit(value):
+    if type(value) is not int or not 1 <= value <= MAX_DAILY_ATTEMPTS:
+        raise ValueError(f"Daily demo attempts must be a whole number from 1 to {MAX_DAILY_ATTEMPTS}.")
+    return value
+
+def configured_day_limit(state, account):
+    prefs=state.get("instant_demo_preferences",{}).get(identity(account),{})
+    try:return validate_day_limit(prefs.get("day_limit",MAX_DAY))
+    except ValueError:return MAX_DAY
 
 def entry_tick(adapter,candidate,now):
     try:tick=quote(adapter,now)
@@ -429,8 +440,9 @@ def reconcile_legacy_history(adapter,account,state,save,log,now=None):
     return len(plan)
 
 DEFAULT_GROUP_LOTS=MAX_GROUP_LOTS
-MAX_POSITION_LOTS=.10
-DEMO_GROUP_LIMIT=MAX_GROUP*MAX_POSITION_LOTS
+DEFAULT_POSITION_LIMIT=.10
+MAX_POSITION_LOTS=1.0
+DEMO_GROUP_LIMIT=1.0
 
 def sizing_options(count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto'):
     if type(count) is not int or not 1<=count<=MAX_GROUP:
@@ -458,7 +470,9 @@ def size_inputs(adapter,a,state,info,side,worst,stop,realized):
 
 def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto'):
     sizing_options(count,max_lot,group_lots,sizing)
-    limits={'Group cap':group_lots/count,'Position limit':MAX_POSITION_LOTS}
+    # Preserve existing automatic defaults. Larger requests are explicit;
+    # the total group, equity risk, broker maximum and daily loss caps still apply.
+    limits={'Group cap':group_lots/count,'Position limit':MAX_POSITION_LOTS if max_lot is not None else DEFAULT_POSITION_LIMIT}
     if max_lot is not None:limits['Fixed request' if sizing=='fixed' else 'Position cap']=max_lot
     if inputs:
         loss=inputs['loss_per_lot']*count
@@ -500,7 +514,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     if now-book.get("last_flat",0)<COOLDOWN:
         return "Re-entry cooldown."
     minute,day=budget(book,now)
-    if minute+count>MAX_MINUTE or day+count>MAX_DAY:
+    if minute+count>MAX_MINUTE or day+count>configured_day_limit(state,account):
         return "Instant demo position-attempt limit reached."
     # The entire demo group shares a budget, including a deviation allowance.
     m=adapter.mt5
