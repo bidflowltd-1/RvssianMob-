@@ -223,7 +223,7 @@ class SuperficialStudy:
         self.account=account
         self.models={}
         self.evidence='Waiting for fresh quotes.'
-        self.count=0
+        self.count=self.eligible=self.days=0
         self.path=None
         self.next_start=0
         self.clear_signal()
@@ -239,6 +239,8 @@ class SuperficialStudy:
             FROM superficial_v1 WHERE account=? AND symbol=? AND moment>=? AND moment<?
             ORDER BY moment DESC LIMIT 3000""",
             (self.account,self.symbol,(day-30)*86400,cutoff)).fetchall()
+        self.eligible=len(rows)
+        self.days=len({int(row[0]//86400) for row in rows})
         self.models,self.evidence=fit_superficial([(t,json.loads(x),a,b,c) for t,x,a,b,c in reversed(rows)])
         self.count=len(rows)+self.db.execute("""SELECT COUNT(*) FROM superficial_v1
             WHERE account=? AND symbol=? AND moment>=?""",(self.account,self.symbol,cutoff)).fetchone()[0]
@@ -287,7 +289,7 @@ class SuperficialStudy:
     def snapshot(self):
         return dict(account=self.account,trend_120=self.trends[0] if self.trends else None,
                     trend_180=self.trends[1] if self.trends else None,comparisons=self.count,
-                    validated={k:bool(self.models.get(k)) for k in ('entry','medium','long')},
+                    eligible=self.eligible,days=self.days,validated={k:bool(self.models.get(k)) for k in ('entry','medium','long')},
                     evidence=self.evidence,reason=self.reason,
                     candidate=dict(self.candidate) if self.candidate else None)
 
@@ -592,6 +594,7 @@ class SymbolObserver:
     def __init__(self,path,feed,symbol):
         self.path,self.feed,self.symbol=path,feed,symbol
         self.stop=threading.Event()
+        self.review_requested=threading.Event()
         self.lock=threading.Lock()
         self.enabled=False
         self.count=3
@@ -624,6 +627,11 @@ class SymbolObserver:
             while not self.stop.is_set():
                 with self.lock:
                     enabled,count=self.enabled,self.count
+                if self.review_requested.is_set():
+                    self.review_requested.clear()
+                    if engine.account:
+                        engine.superficial.clear_signal()
+                        engine.superficial.review(int(time.time()//86400))
                 engine.advance(self.feed.read(),time.time(),enabled,count)
                 report=engine.snapshot(enabled,count)
                 with self.lock:

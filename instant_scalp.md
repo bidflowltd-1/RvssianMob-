@@ -10,6 +10,14 @@ The two quote observers collect separate account and market comparisons even whi
 
 The first fresh quotes each UTC day trigger review of up to 3,000 eligible comparisons from the prior 30 days. At least 240 are required across three UTC days. The most recent quarter is held out chronologically with a 190-second gap before it. The entry model tests the standard exit result. Separate continuation models compare 120 against 90 and 180 against 120. Each step requires improved probability accuracy and positive incremental results, including after excluding the largest gain. A model can lose eligibility at the next review. See **Learning and entry attempts** for details.
 
+### Train from MT5 history
+
+On the Windows host, keep the paired MT5 demo terminal connected, disarm all engines and wait until there are no positions or pending orders. Choose **Superficial Mode → Train from MT5 history**. You can train before saving your profile. The request leaves all settings and attempt counts unchanged. Keep Aurum open until both markets report results. Save the profile separately to use it for future demo sessions.
+
+For each symbol Aurum asks MT5 for hourly bid/ask tick history from the last seven completed UTC days. If the minimum sample is missing it looks back further, up to 30 days. Each day warms up independently for five minutes. The replay samples entry features at roughly half-second intervals and checks for entries every five seconds, applying any archived Standard model for that date. It checks simulated exits on every valid tick. It skips incomplete paths, gaps over ten seconds and starts within 190 seconds of a stored example. The local database retains comparisons and import timestamps. No raw quote archive is uploaded or stored by the replay.
+
+Aurum reviews eligible comparisons immediately. The results show newly added comparisons, total eligible evidence and the longest hold that passed validation. A completed review can still leave a market at 90 seconds. Missing tick history, trade statements alone or insufficient evidence may require more observation. Replay sampling, spreads, fills and slippage can differ from execution.
+
 A 120-second limit requires a validated first extension, score of at least 0.60, strong efficiency and controlled spread. A 180-second limit also needs the second validated extension and score. After 90 seconds, the existing broker stop must lock at least 0.09R and movement must still be at least 0.39R. Stops only tighten. Stops, targets and loss of protection can end a trade earlier. Time limits are enforced by the running host when valid quotes and broker execution are available. These experimental thresholds and quote-path results do not establish profitability.
 
 ## Standard continuation research and demo exits

@@ -1,7 +1,9 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const code=fs.readFileSync(path.join(__dirname,'dashboard.js'),'utf8');
-const ids=['instantProfile','instantProfileNote','instantLot','instantCount','instantGroupLots','instantSizing','instantDailyLimit','instantLotLabel','sizeGold','sizeBTC','sizeNote','instantMatchGroup','instantSave','instantMode'];
+assert.equal(code.split('id="instantTrainHistory"').length,2);
+assert.equal(code.split('id="instantHistory"').length,2);
+const ids=['instantTrainHistory','instantProfile','instantProfileNote','instantLot','instantCount','instantGroupLots','instantSizing','instantDailyLimit','instantLotLabel','sizeGold','sizeBTC','sizeNote','instantMatchGroup','instantSave','instantMode'];
 const nodes=Object.fromEntries(ids.map(id=>[id,{value:'',addEventListener(){}}]));
 const account={server:'Demo',account:42};
 Object.assign(nodes.instantLot,{value:'0.2'});nodes.instantCount.value='3';nodes.instantGroupLots.value='0.1';
@@ -30,7 +32,7 @@ nodes.instantLot.value='1.01';
 assert.match(evaluate('sizingError(sizingForm())'),/position size/);
 nodes.instantLot.value='0.2';
 env.drawInstantMode=()=>{};
-vm.runInNewContext(code.slice(code.indexOf("instantPanel.querySelector('#instantSave').onclick="),code.indexOf("instantPanel.querySelector('#instantDemo').onclick=")),env);
+vm.runInNewContext(code.slice(code.indexOf("instantPanel.querySelector('#instantTrainHistory').onclick="),code.indexOf("instantPanel.querySelector('#instantDemo').onclick=")),env);
 (async()=>{
  await nodes.instantSave.onclick();
  assert.equal(requests.length,1);
@@ -41,5 +43,13 @@ vm.runInNewContext(code.slice(code.indexOf("instantPanel.querySelector('#instant
  assert.equal(requests[0].body.group_lots,.6);
  assert.equal(requests[0].body.armed,undefined);
  assert.match(notices[0],/no orders armed/);
+ env.instantDraftDirty=true;
+ await nodes.instantTrainHistory.onclick();
+ assert.equal(requests[1].route,'instant-history');
+ assert.deepEqual(JSON.parse(JSON.stringify(requests[1].body)),{account:'Demo:42'});
+ assert.equal(env.instantDraftDirty,true);
+ env.instantData.demo.armed=true;
+ await nodes.instantTrainHistory.onclick();
+ assert.equal(requests.length,2);
  console.log('Instant settings form and save passed');
 })().catch(err=>{console.error(err);process.exitCode=1});
