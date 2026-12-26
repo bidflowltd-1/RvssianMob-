@@ -80,7 +80,7 @@ def hub_wait(adapter,account):
                 except Exception:
                     state['hub_receipts'][key]=pending
                     raise
-    if positions or orders:return 'Waiting for Gold and Bitcoin exposure to clear.'
+    if positions or orders:return instant_demo.exposure_message(positions,orders,state.get("magic",526041))
     return None
 
 def hub_gate(adapter,account,magic,stage,result=None):
@@ -211,7 +211,7 @@ def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
     report=dict(instant_demo_status,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
-                budget=None,recent=[],open=None,performance=None,timing=None,conflict=instant_conflict(),max_lot=instant_demo_arm.get("max_lot"))
+                budget=None,recent=[],open=None,performance=None,timing=None,exposure=None,hub_receipt=False,conflict=instant_conflict(),max_lot=instant_demo_arm.get("max_lot"))
     if all(account):
         prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
         selected=instant_demo_arm if instant_demo_arm.get('account')==account else prefs
@@ -225,11 +225,17 @@ def instant_status():
         trades=account_trades
         if ((trades.get('account'),trades.get('server'))==account and not trades.get('error')
                 and 0<=time.time()-trades.get('updated_at',0)<=20 and isinstance(trades.get('positions'),list)):
+            if (snapshot.get('connection')=='connected' and a.get('connected')
+                    and isinstance(trades.get('orders'),list)):
+                report['exposure']=dict(checked_at=trades['updated_at'],
+                    positions=len(trades['positions']),orders=len(trades['orders']),
+                    pending=[{k:o.get(k) for k in ('ticket','symbol','source','side')} for o in trades['orders'][:10]])
             report['open']=sum(p.get('source')=='Aurum Instant Scalp' for p in trades['positions'])
             report['open_by_symbol']={symbol:sum(p.get('source')=='Aurum Instant Scalp' and p.get('symbol')==symbol for p in trades['positions']) for symbol in instant_demo.CONTRACTS}
             if isinstance(trades.get('instant_performance'),dict):
                 report['performance']=dict(markets=trades['instant_performance'],currency=trades.get('currency'),
                                            updated_at=trades['updated_at'],history_from=trades.get('history_from'))
+        report['hub_receipt']=bool(state.get('hub_receipts',{}).get(instant_demo.identity(account)))
         book=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{'groups':[]})
         report['legacy_pending']=sum('receipts' not in g and g.get('status')!='complete' for g in book.get('groups',[]))
         report['legacy_recovery']=legacy_recovery.get(instant_demo.identity(account)) if report['legacy_pending'] else None

@@ -64,6 +64,19 @@ class Tests(unittest.TestCase):
         self.c=dict(symbol="XAUUSDm",account=identity(ACCOUNT),stamp=NOW,direction=1,price=2000.01,distance=1.)
     def run_group(self,n=3):
         return run(self.a,ACCOUNT,self.c,NOW-1,n,self.state,self.save,self.log)
+    def test_pending_order_explained_and_standard_resumes_when_flat(self):
+        self.m.orders=[R(symbol='BTCUSDm',ticket=987654,magic=526041)]
+        message=self.run_group(3)
+        self.assertIn('0 open, 1 pending',message)
+        self.assertIn('BTCUSDm #987654 (Main)',message)
+        self.assertFalse(self.m.sent)
+        self.m.orders[0].magic=0  # Manual Buy Limit has no Aurum magic number.
+        self.assertIn('manual or unlabelled',self.run_group(3))
+        self.assertFalse(self.m.sent)
+        self.m.orders.clear()
+        self.run_group(3)
+        self.assertEqual(len(self.m.sent),3)
+
     def test_second_fill_price_stop_then_verified_flat_does_not_loop(self):
         original=self.m.order_send
         def slipped(request):

@@ -21,6 +21,41 @@ class StudyTests(unittest.TestCase):
         bid=2000+side*.02*i
         self.engine.advance(report(t,bid,bid+.01),t,False,3)
 
+    def test_new_study_failure_cannot_stop_standard(self):
+        # Each failure is injected into the optional study with the original
+        # six-factor policy and original model untouched.
+        for method in ('review','observe','evaluate'):
+            with self.subTest(method=method):
+                other=sqlite3.connect(':memory:')
+                reference=scalp.Engine(other)
+                db=sqlite3.connect(':memory:')
+                try:
+                    broken=scalp.Engine(db)
+                    with patch.object(broken.superficial,method,side_effect=ValueError('optional research error')):
+                        for i in range(311):
+                            t=BASE+i
+                            q=report(t,2000+i*.02,2000+i*.02+.01)
+                            reference.advance(q,t,False,3)
+                            broken.advance(q,t,False,3)
+                            self.assertEqual(broken.candidate,reference.candidate)
+                            self.assertEqual(broken.factors,reference.factors)
+                        self.assertIsNotNone(broken.candidate)
+                        self.assertIsNone(broken.study_snapshot()['candidate'])
+                        self.assertIn('Standard continues',broken.study_snapshot()['reason'])
+                        research=dict(candidates={'XAUUSDm':broken.candidate},
+                                      markets={'XAUUSDm':broken.snapshot(False,3)})
+                        self.assertEqual(scalp.choose_candidate(research,(1,'Demo'),BASE,BASE+310,
+                                                                profile='standard'),broken.candidate)
+                        self.assertIsNone(scalp.choose_candidate(research,(1,'Demo'),BASE,BASE+310,
+                                                                profile='superficial'))
+                    for i in range(311,346):
+                        t=BASE+i
+                        broken.advance(report(t,2000+i*.02,2000+i*.02+.01),t,False,3)
+                    self.assertIsNotNone(broken.superficial.candidate)
+                finally:
+                    db.close()
+                    other.close()
+
     def test_both_windows_and_conflicting_three_minute_trend(self):
         for side in (1,-1):
             history=[(i,2000+side*i,2000.1+side*i) for i in range(181)]
