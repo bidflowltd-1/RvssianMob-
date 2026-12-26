@@ -11,7 +11,7 @@ nodes.instantProfile.value='superficial';nodes.instantSizing.value='fixed';nodes
 let requests=[],notices=[];
 const env={$:id=>nodes[id],instantPanel:{querySelector:s=>nodes[s.slice(1)]},instantData:{demo:{
   account:'Demo:42',armed:false,max_position_lots:1,max_group_lots:1,max_day_limit:1200,
-}},instantPending:false,instantCurrent:true,premiumControlReady:()=>true,feedFresh:()=>true,liveData:{premium_tools:true},instantGeneration:0,token:'session',instantDraftDirty:false,sizingRevision:0,sizingTimer:null,expectedAccount:account,
+}},instantPending:false,instantCurrent:true,premiumControlReady:()=>true,feedFresh:()=>true,liveData:{premium_tools:true},instantGeneration:0,token:'session',instantDraftDirty:false,sizingRevision:0,sizingTimer:null,sizingKey:'',sizingRequest:null,sizingHistory:{},expectedAccount:account,
 location:{hash:'#instant',hostname:'localhost'},setText:(id,value)=>nodes[id].textContent=value,
 clearTimeout(){},setTimeout(){return 1},notice:s=>notices.push(s),pollInstant:async()=>{},
 api:async(route,body)=>{requests.push({route,body});return {account:body.account,armed:false,...body}},
