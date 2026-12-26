@@ -88,7 +88,7 @@ def hub_gate(adapter,account,magic,stage,result=None):
     if not account:raise RuntimeError('Missing execution account.')
     key=instant_demo.identity(account)
     if stage=='limit':
-        return min(result,instant_demo.DAILY_RISK*100) if instant_demo_arm else result
+        return min(result,instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else result
     if stage=='received':
         pending=state.get('hub_receipts',{}).get(key)
         if pending and result and getattr(result,'order',0):
@@ -184,13 +184,22 @@ def size_preview(account,options):
     for symbol in instant_demo.CONTRACTS:
         item=size_cache.get(key,{}).get('items',{}).get(symbol,{})
         inputs=item.get('inputs') if -1<=now-item.get('stamp',0)<=4 else None
-        result[symbol]=instant_demo.size_result(inputs,**options)
+        result[symbol]=instant_demo.size_result(inputs,**options,account_daily_limit=state.get('daily_limit',100))
     return result
 
+def instant_risk_settings(body,preferences=None):
+    prefs=preferences or {}
+    return instant_demo.risk_options(
+        body.get('group_risk_percent',prefs.get('group_risk_percent',instant_demo.DEFAULT_GROUP_RISK_PERCENT)),
+        body.get('daily_risk_percent',prefs.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)))
+
 def instant_settings(body, account):
-    options=instant_demo.sizing_options(body.get('count'),body.get('max_lot'),
-                body.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),body.get('sizing','auto'))
     preferences=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
+    sizing=body.get('sizing','auto')
+    options=instant_demo.sizing_options(body.get('count'),body.get('max_lot'),
+                body.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing,
+                body.get('auto_group',False))
+    options.update(instant_risk_settings(body,preferences))
     profile=body.get('profile',preferences.get('profile','standard'))
     if profile not in PROFILES:raise ValueError('Choose Standard or Superficial Mode.')
     options['profile']=profile
@@ -220,7 +229,9 @@ def instant_status():
                       profile=selected.get('profile','standard'))
         day_limit=instant_demo.configured_day_limit(state,account)
         report.update(group_lots=selected.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),
-                      sizing=selected.get('sizing','auto'),account=instant_demo.identity(account))
+                      sizing=selected.get('sizing','auto'),auto_group=selected.get('auto_group',False),account=instant_demo.identity(account))
+        report.update(instant_risk_settings({},selected),max_risk_percent=instant_demo.MAX_DEMO_RISK_PERCENT,
+                      account_daily_limit=state.get('daily_limit',100))
         report.update(day_limit=day_limit,max_day_limit=instant_demo.MAX_DAILY_ATTEMPTS,
                       max_position_lots=instant_demo.MAX_POSITION_LOTS,max_group_lots=instant_demo.DEMO_GROUP_LIMIT)
         trades=account_trades
@@ -366,7 +377,8 @@ def process_instant(account):
             return
         instant_demo_status['message']=instant_demo.run(broker.for_symbol(candidate['symbol']),account,candidate,
               instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log,profile=profile,entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
-              group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'))
+              group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'),
+              auto_group=instant_demo_arm.get('auto_group',False),**instant_risk_settings({},instant_demo_arm))
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
         if groups and groups[-1].get('outstanding'):
             instant_demo_status['open']=groups[-1].get('sent',0)
@@ -1053,7 +1065,7 @@ class Handler(BaseHTTPRequestHandler):
                             conflict='Premium required for Instant entries.'),pending=('Scalp' if pending.get('magic')==demo.MAGIC else 'Main') if pending else None,
                     positions=metrics.get('positions') if fresh else None,orders=metrics.get('orders') if fresh else None,
                     deals=metrics.get('deals',[]) if fresh else [],updated=metrics.get('updated_at') if fresh else None,
-                    daily=min(state['daily_limit'],instant_demo.DAILY_RISK*100) if instant_demo_arm else state['daily_limit'],risk=state['risk_percent']))
+                    daily=min(state['daily_limit'],instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else state['daily_limit'],risk=state['risk_percent']))
                 return
             if path=='/api/status':
                 self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access(),demo_variant=demo_arm.get('variant'),
@@ -1128,7 +1140,9 @@ class Handler(BaseHTTPRequestHandler):
                     if (not all(account) or not a.get('is_demo') or not a.get('connected') or snapshot.get('connection')!='connected'
                             or body.get('account')!=instant_demo.identity(account)):
                         raise ValueError('Connect the matching MT5 demo account for sizing.')
-                    options=instant_demo.sizing_options(body.get('count'),body.get('max_lot'),body.get('group_lots'),body.get('sizing'))
+                    options=instant_demo.sizing_options(body.get('count'),body.get('max_lot'),body.get('group_lots'),body.get('sizing'),body.get('auto_group',False))
+                    prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
+                    options.update(instant_risk_settings(body,prefs))
                     self.reply(200,size_preview(account,options))
                 return
             if self.path=='/api/instant-scalp':
