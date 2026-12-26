@@ -13,7 +13,7 @@ const trendline={as_of:1000,intelligence:{decision:'Collecting evidence',active:
  candles:Array.from({length:80},()=>[99,102,98,100]),stats:{count:0,wins:0,net_r:0,by_setup:{}}};
 let now=1001;
 const env={document:{createElement:node},location:{hash:'#trendline'},$:id=>hosts[id],
- liveData:{scalp:{markets:{BTCUSDm:{trendline}}}},liveClock:()=>now,
+ expectedAccount:null,marketState:s=>s==='BTCUSDm'?'live':'delayed',liveData:{account:1,server:'test',premium_tools:true,scalp:{markets:{BTCUSDm:{trendline}}}},liveClock:()=>now,
  stamp:String,priceText:(s,v)=>String(v),quoteFresh:s=>s==='BTCUSDm'};
 vm.runInNewContext(code.slice(code.indexOf('const trendPanel='),code.indexOf('const appViews=')),env);
 env.renderTrendline();
@@ -23,6 +23,7 @@ assert.ok(hosts.trendBTC.children.some(n=>n.tag==='canvas'));
 assert.ok(hosts.trendGold.children.some(n=>n.textContent?.includes('fresh XAUUSDm')));
 now=1060;
 env.renderTrendline();
-assert.ok(!hosts.trendBTC.children.some(n=>n.tag==='canvas'));
+assert.ok(hosts.trendBTC.children.some(n=>n.tag==='canvas'));
+assert.ok(hosts.trendBTC.children.some(n=>n.textContent?.includes('Historical snapshot')));
 assert.ok(!hosts.trendBTC.children.some(n=>n.textContent?.includes('BUY')));
 console.log('Trendline dashboard signal and expiry passed');

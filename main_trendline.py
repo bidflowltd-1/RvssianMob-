@@ -133,8 +133,12 @@ _running=set()
 def supply(symbol,account,candles,hourly):
     if not candles:
         return
-    data=(account,candles[-2000:],hourly[-600:])
+    data=(account,tuple(candles[-2000:]),tuple(hourly[-600:]))
     with _lock:
+        # Forced training may supply identical completed candles. Keep the existing
+        # result and any in-flight worker instead of needlessly restarting replay.
+        if _inputs.get(symbol)==data:
+            return
         _inputs[symbol]=data
         _results.pop(symbol,None)
 

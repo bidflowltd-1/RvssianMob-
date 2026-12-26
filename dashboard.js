@@ -38,6 +38,41 @@ function quoteFresh(symbol){
   const age=quote?(liveClock()-quote.time_msc/1000):Infinity;
   return feedFresh()&&age>=-2&&age<=10;
 }
+// These are display-only session rules. Fresh broker ticks always take priority.
+const goldSessionClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',hourCycle:'h23'});
+function goldScheduledClosed(now,server){
+  if(!Number.isFinite(now)||!/^exness/i.test(server||''))return false;
+  // Exness holiday schedule (UTC): first close-only quote can arrive at reopening.
+  // https://get.exness.help/hc/en-us/articles/17923046759836-Holiday-trading-hours
+  const ms=now*1000;
+  const holidays=[
+    [Date.UTC(2026,11,24,18,45),Date.UTC(2026,11,27,23,1,30)],
+    [Date.UTC(2026,11,31,21,58),Date.UTC(2027,0,3,23,1,30)]
+  ];
+  if(holidays.some(([start,end])=>ms>=start&&ms<end))return true;
+  // Core Exness weekend and daily rollover in New York time (US DST).
+  // Leave uncertain minutes around opening/closing as delayed, not closed.
+  // https://get.exness.help/hc/en-us/articles/4405235684498-Instrument-trading-hours
+  const parts=Object.fromEntries(goldSessionClock.formatToParts(new Date(ms)).map(p=>[p.type,p.value]));
+  const day=parts.weekday,hour=Number(parts.hour);
+  return day==='Sat'||(day==='Fri'&&hour>=17)||(day==='Sun'&&hour<18)||
+    (['Mon','Tue','Wed','Thu'].includes(day)&&hour===17);
+}
+function marketState(symbol){
+  if(quoteFresh(symbol))return 'live';
+  if(feedFresh()&&symbol==='XAUUSDm'&&currentQuote(symbol)&&goldScheduledClosed(liveClock(),liveData.server))return 'closed';
+  return liveData?'delayed':'waiting';
+}
+function marketStateLabel(symbol){
+  return {live:'Live',closed:'Market closed',delayed:'Feed delayed',waiting:'Waiting for feed'}[marketState(symbol)];
+}
+function marketFeedSummary(){
+  if(!feedFresh())return {text:liveData?'Feed delayed':'Waiting for feed',fresh:false};
+  const gold=marketState('XAUUSDm'),btc=marketState('BTCUSDm');
+  if(gold==='live'&&btc==='live')return {text:'Live prices',fresh:true};
+  return {text:'Gold '+marketStateLabel('XAUUSDm').toLowerCase()+' · Bitcoin '+marketStateLabel('BTCUSDm').toLowerCase(),
+    fresh:btc==='live'&&(gold==='live'||gold==='closed')};
+}
 // Keep a short, per-account sequence of fresh bids in memory only.
 const bidHistory=new Map();
 function drawBidTrace(row,symbol,quote){
@@ -91,9 +126,9 @@ function mountQuotes(parent){
 }
 function updateLiveViews(){
   renderPremiumAccess();
-  const fresh=feedFresh()&&['XAUUSDm','BTCUSDm'].every(quoteFresh);
-  $('feedState').dataset.fresh=String(!!fresh);
-  setText('feedState',fresh?'Live prices':liveData?'Feed delayed':'Waiting for feed');
+  const summary=marketFeedSummary();
+  $('feedState').dataset.fresh=String(summary.fresh);
+  setText('feedState',summary.text);
   renderScalpSignal();
   renderTrendline();
   drawHigher();
@@ -119,7 +154,7 @@ function updateLiveViews(){
       row.querySelector('.ask').textContent=priceText(symbol,quote?.ask);
       const age=quote?Math.max(0,liveClock()-quote.time_msc/1000):null;
       row.querySelector('small').textContent=quote?
-        (quoteFresh(symbol)?'Fresh quote':'No recent tick')+' · last tick '+(age<60?age.toFixed(1)+'s ago':stamp(quote.time_msc/1000))+
+        (quoteFresh(symbol)?'Fresh quote':marketStateLabel(symbol))+' · last tick '+(age<60?age.toFixed(1)+'s ago':stamp(quote.time_msc/1000))+
         (feedFresh()?'':' · feed delayed'):(liveData?.quotes?.[symbol]?.error||'Waiting for MT5');
     }
   }
@@ -150,7 +185,7 @@ function updateLiveViews(){
     if(selected || !report.selection?.setup){
       node.entryTile.textContent=entryReady?signal.side:'WAIT';
       node.entryTile.dataset.side=node.entryTile.textContent;
-      if(!quoteFresh(symbol))node.entryReason.textContent='Waiting for a fresh MT5 price. The last quote may be out of date.';
+      if(!quoteFresh(symbol))node.entryReason.textContent=marketState(symbol)==='closed'?'Market closed · waiting for the next live MT5 price.':'Waiting for a fresh MT5 price. The last quote may be out of date.';
       else if(!fresh)node.entryReason.textContent=report.timing?.ready===false?report.timing.reason:'Waiting for this account’s latest completed 15-minute candle.';
       else if(selected)node.entryReason.textContent=strategy.name+' · '+(entryReady?
         'Price is inside the entry zone. Orders also depend on bot mode and broker checks.':reason.textContent);
@@ -516,7 +551,7 @@ function updateMarketButtons(){
     const quote=currentQuote(symbol);
     const fresh=quoteFresh(symbol);
     button.dataset.fresh=String(Boolean(fresh));
-    button.querySelector('small').textContent=fresh?'Live':quote?'Delayed':'Waiting';
+    button.querySelector('small').textContent=marketStateLabel(symbol);
     button.querySelector('b').textContent=quote?
       'Bid '+priceText(symbol,quote.bid)+'  ·  Ask '+priceText(symbol,quote.ask):'Waiting for MT5 prices';
   }
@@ -1542,7 +1577,7 @@ function renderEvents(events){
 function clearSession(){
   clearTimeout(liveTimer);liveTimer=null;
   if(liveRequest)liveRequest.abort();
-  liveData=null;lastTrades=null;higherData=null;
+  liveData=null;lastTrades=null;resetTrendlineCache();
   renderAutopsy({error:true});
   expectedAccount=null;
   updateLiveViews();
@@ -1685,7 +1720,7 @@ function renderScalpSignal(){
     let message;
     if(!scalpEnabled)message='Enable Scalp to see fresh signals.';
     else if(!data)message='Waiting for the MT5 feed.';
-    else if(!quoteFresh(symbol))message='Waiting for a fresh '+symbol+' quote.';
+    else if(!quoteFresh(symbol))message=marketState(symbol)==='closed'?'Market closed · waiting for reopening.':'Waiting for a fresh '+symbol+' quote.';
     else if(!report?.session)message=report?.status||data.status||'Waiting for analysis.';
     else if(!key)message='Daily review · No strategy qualified for this market.';
     else if(plan?.symbol===symbol)message=(plan.direction===1?'BUY':'SELL')+' · '+priceText(symbol,plan.entry)
@@ -1894,8 +1929,8 @@ function drawInstant(data){
     const market=data.markets?.[symbol]||{};
     const fresh=Boolean(quoteFresh(symbol)&&feedFresh());
     const evaluated=drawInstantReadiness(prefix,market,fresh,checksHelp);
-    setText(prefix+'Decision',fresh?(market.decision||'Wait')+' · '+(market.status||'Starting research'):'Wait · Fresh quotes required');
-    setText(prefix+'Feed',fresh?'Fresh broker quotes':'Waiting for fresh broker quotes');
+    setText(prefix+'Decision',fresh?(market.decision||'Wait')+' · '+(market.status||'Starting research'):'Wait · '+(marketState(symbol)==='closed'?'Market closed':'Fresh quotes required'));
+    setText(prefix+'Feed',fresh?'Fresh broker quotes':marketState(symbol)==='closed'?'Market closed · last quote historical':'Waiting for fresh broker quotes');
     const continuation=market.continuation||{};
     const policy=continuation.extended?'Extended target eligible · up to 180s':continuation.validated?'Standard exit · monitoring momentum':'Standard exit · learning longer holds';
     setText(prefix+'Learn',(market.model||'Collecting evidence')+' · '+(market.observations||0)+' labelled quote observations (not broker trades) · '+policy+' · '+(continuation.pairs||0)+' paired exit samples');
@@ -2184,26 +2219,53 @@ function showChannel(host,r,symbol,frame){
     host.append(note);
   }
 }
+// Charts may outlive the quote that made them current, but never the paired
+// account or authorization. Keep each symbol separate.
+let minuteCache=new Map();
+function trendlineAccountKey(){
+  return liveData?.premium_tools===true&&liveData.account!=null&&liveData.server&&
+    (!expectedAccount||(liveData.account===expectedAccount.account&&liveData.server===expectedAccount.server))?
+    JSON.stringify([liveData.account,liveData.server]):null;
+}
+function resetTrendlineCache(){
+  minuteCache.clear();higherData=null;higherCurrent.clear();higherGeneration++;
+}
 function renderTrendline(){
+  const key=trendlineAccountKey();
+  if(!key){minuteCache.clear();return}
+  // Capture complete results even when another tab is selected.
+  for(const symbol of ['XAUUSDm','BTCUSDm']){
+    const r=liveData?.scalp?.markets?.[symbol]?.trendline;
+    const prior=minuteCache.get(symbol);
+    if(prior&&prior.key!==key)minuteCache.delete(symbol);
+    if(r?.stats&&Number.isFinite(r.as_of)&&(!prior||prior.key!==key||
+        r.as_of>prior.result.as_of||(r.as_of===prior.result.as_of&&quoteFresh(symbol)))){
+      minuteCache.set(symbol,{key,result:r});
+    }
+  }
   if(location.hash!=='#trendline')return;
   for(const [id,name,symbol] of [['trendGold','Gold','XAUUSDm'],['trendBTC','Bitcoin','BTCUSDm']]){
     const el=$(id),market=liveData?.scalp?.markets?.[symbol];
-    const r=market?.trendline;
-    const fresh=quoteFresh(symbol)&&r&&liveClock()>=r.as_of&&liveClock()-r.as_of<60;
-    const reason=!quoteFresh(symbol)?'Waiting for a fresh '+symbol+' quote.':r?.as_of?'Waiting for the latest M1 close.':r?.status||market?.status||'Collecting candle history.';
-    const signature=JSON.stringify([liveData?.server,liveData?.account,fresh?r:reason]);
+    const current=market?.trendline;
+    const r=minuteCache.get(symbol)?.result;
+    const fresh=Boolean(quoteFresh(symbol)&&r&&current===r&&market?.trendline_current!==false&&liveClock()>=r.as_of&&liveClock()-r.as_of<60);
+    const closed=marketState(symbol)==='closed';
+    const reason=closed?'Market closed · last completed M1 chart.':!quoteFresh(symbol)?'Waiting for a fresh '+symbol+' quote.':current?.as_of?'Waiting for the latest M1 close.':current?.status||market?.status||'Collecting candle history.';
+    const signature=JSON.stringify([key,fresh,closed,r,reason]);
     if(el._lastStudy===signature)continue;
     el.replaceChildren();
     function add(tag,value){const node=document.createElement(tag);node.textContent=value;el.append(node)}
     add('h3',name+' · '+symbol);
-    if(!fresh){add('p',reason);el._lastStudy=signature;continue}
+    if(!fresh)add('p',r?'Historical snapshot · '+reason:reason);
+    if(!r){el._lastStudy=signature;continue}
+    if(!fresh)add('small','Last completed M1 close · '+stamp(r.as_of));
     if(r.channel?.edges&&r.candles){
       add('p',r.channel.line+' · '+stamp(r.as_of));
       showChannel(el,{...r.channel,candles:r.candles,direction:0},symbol,'M1');
     }
     add('p','M1 benchmark · '+(r.line?r.line+' · ':'')+r.status);
-    if(r.direction)add('strong',(r.direction>0?'BUY':'SELL')+' study · Entry '+priceText(symbol,r.entry)+' · SL '+priceText(symbol,r.stop)+' · TP '+priceText(symbol,r.target));
-    if(r.candles&&!r.channel?.edges)el.append(trendChart(r,symbol));
+    if(fresh&&r.direction)add('strong',(r.direction>0?'BUY':'SELL')+' study · Entry '+priceText(symbol,r.entry)+' · SL '+priceText(symbol,r.stop)+' · TP '+priceText(symbol,r.target));
+    if(r.candles&&!r.channel?.edges)el.append(trendChart(fresh?r:{...r,direction:0},symbol));
     const stats=r.stats;
     add('p','Replay · '+r.history+' bars · '+stats.count+' completed · '+stats.wins+' wins · '+stats.net_r.toFixed(2)+'R');
     const ai=r.intelligence;
@@ -2215,7 +2277,7 @@ function renderTrendline(){
         const v=ai.validation,f=ai.forward;
         add('p',v.cases?'Walk-forward · '+v.selected+' selected from '+v.cases+' · '+v.net.toFixed(2)+'R · Change vs baseline '+v.gain.toFixed(2)+'R':'Learning requires 120 independent setups over at least three UTC days.');
         if(f)add('p','Forward simulation · '+f.cases+' observed / 30 minimum · '+f.selected+' selected · '+f.net.toFixed(2)+'R');
-        if(ai.prediction){
+        if(fresh&&ai.prediction){
           const p=ai.prediction;
           add('p','Research estimate · '+(p.probability*100).toFixed(0)+'% positive · '+p.expected.toFixed(2)+'R expected · '+(p.take?'Study SL '+priceText(symbol,p.stop)+' · TP '+priceText(symbol,p.target):'Skip in simulation'));
         }
@@ -2233,20 +2295,21 @@ higherPanel.innerHTML='<h2>Channel analysis <small>Research only · No orders</s
   '<div id="lineStudy"></div><details><summary>How the comparison works</summary>'+
   '<p>M15 alone uses a closed 15-minute bounce, sweep reclaim or break and retest. H1 momentum compares the latest completed hour with three hours earlier. H1 line uses an hourly channel slope or a confirmed reaction. Neutral structure gives no direction. Each boundary requires two swing points at least five bars apart, each confirmed by two later closes. Dots mark touches within 0.18 ATR. A close beyond that buffer starts a break. A return within eight bars can confirm a retest or a failed break. Inside the channel, the 1.5R target must fit before the opposite edge. The forming hour is ignored. Main’s existing execution rules stay unchanged.</p>'+
   '<p>Each replay uses its own non-overlapping positions, next-bar open, recorded spread, 0.03R extra assumed cost and a 1.5R signal target. Stop is checked first if both levels are touched. Maximum hold is 24 M15 or 6 H1 candles. R is initial modeled risk. The final 30% refers to elapsed time. The chart uses trading bars across session breaks.</p></details>';
-let higherData=null,higherBusy=false;
+let higherData=null,higherBusy=false,higherCurrent=new Set(),higherGeneration=0;
 function drawHigher(){
   const host=$('lineStudy');
   if(!host||location.hash!=='#trendline')return;
   const symbol=$('lineMarket').value,mode=$('lineMode').value;
-  const same=higherData&&liveData&&higherData.account===liveData.account&&higherData.server===liveData.server;
+  const same=trendlineAccountKey()&&higherData&&higherData.account===liveData.account&&higherData.server===liveData.server;
   const r=same?higherData.markets[symbol]:null;
-  const fresh=Boolean(r&&quoteFresh(symbol)&&liveClock()>=r.as_of&&liveClock()-r.as_of<900);
-  const signature=JSON.stringify([symbol,mode,fresh,r,higherData?.account,higherData?.server]);
+  const fresh=Boolean(r&&higherCurrent.has(symbol)&&quoteFresh(symbol)&&liveClock()>=r.as_of&&liveClock()-r.as_of<900);
+  const closed=marketState(symbol)==='closed';
+  const signature=JSON.stringify([symbol,mode,fresh,closed,r,higherData?.account,higherData?.server]);
   if(host.signature===signature)return;
   host.replaceChildren();
   const add=(tag,t)=>{const node=document.createElement(tag);node.textContent=t;host.append(node);return node};
   if(!r||r.error){
-    add('p',r?.error||'Waiting for matching closed candles and replay results.');
+    add('p',closed?'Market closed · waiting for available historical candles.':r?.error||'Waiting for matching closed candles and replay results.');
   }else{
     const hourly=mode==='hour',plan=hourly?r.h1:r.m15;
     const side=plan?.direction;
@@ -2254,7 +2317,7 @@ function drawHigher(){
     const passes=hourly||mode==='solo'||(mode==='strict'?r.strict:mode==='momentum'?r.aligned:r.bias===side);
     add('small','M15 close · '+stamp(r.as_of)+'   /   H1 close · '+stamp(r.hour_close));
     add('p','H1 momentum · '+direction(r.momentum)+'   /   H1 structure · '+direction(r.bias));
-    if(!fresh)add('h3','Historical snapshot · Waiting for fresh quotes and candles');
+    if(!fresh)add('h3',closed?'Market closed · Historical snapshot':'Historical snapshot · Waiting for fresh quotes and candles');
     else if(!plan)add('p','Waiting for a complete H1 candle.');
     else if(!side)add('h3',plan.status);
     else if(!passes)add('h3','M15 '+plan.kind+' · H1 confirmation missing');
@@ -2288,11 +2351,34 @@ function drawHigher(){
 }
 async function pollHigher(){
   if(!liveData?.premium_tools||!token||higherBusy||location.hash!=='#trendline'||document.hidden)return;
+  const generation=higherGeneration,requestedToken=token,key=trendlineAccountKey();
+  if(!key)return;
+  const stillCurrent=()=>generation===higherGeneration&&token===requestedToken&&trendlineAccountKey()===key;
   higherBusy=true;
   try{
     const result=await api('trendline-main');
-    higherData=token&&liveData?.premium_tools?result:null;
-  }catch{higherData=null}
+    if(!stillCurrent())return;
+    if(result.account!==liveData.account||result.server!==liveData.server){higherCurrent.clear();return}
+    const prior=higherData?.account===result.account&&higherData?.server===result.server?higherData.markets:{};
+    const markets={...prior};
+    higherCurrent.clear();
+    for(const symbol of ['XAUUSDm','BTCUSDm']){
+      const r=result.markets?.[symbol];
+      if(!r||r.error||!Number.isFinite(r.as_of)||!r.m15)continue;
+      if(!markets[symbol]||r.as_of>markets[symbol].as_of||
+          (r.as_of===markets[symbol].as_of&&quoteFresh(symbol))){
+        markets[symbol]=r;
+      }
+      if(markets[symbol]===r||JSON.stringify(markets[symbol])===JSON.stringify(r))higherCurrent.add(symbol);
+    }
+    higherData={account:result.account,server:result.server,markets};
+  }catch(err){
+    if(stillCurrent()){
+      higherCurrent.clear();
+      if(err.status===401)clearSession();
+      else if(err.status===403){liveData.premium_tools=false;resetTrendlineCache();renderPremiumAccess();}
+    }
+  }
   finally{higherBusy=false;drawHigher()}
 }
 const appViews=[
@@ -2350,7 +2436,7 @@ function renderPremiumAccess(){
     }
     view.gate.hidden=eligible;
   }
-  if(!eligible)higherData=null;
+  if(!trendlineAccountKey()||(!eligible&&expectedAccount&&(liveData?.account!==expectedAccount.account||liveData?.server!==expectedAccount.server)))resetTrendlineCache();
 }
 function selectView(){
   renderPremiumAccess();

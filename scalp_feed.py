@@ -33,6 +33,7 @@ class MarketFeed:
         self.minute = None
         self.review = None
         self.latest = {}
+        self.trendline = None
         self.review_day = None
 
 
@@ -46,7 +47,8 @@ class MarketFeed:
         quote_time = quotes.get('time_msc',0)/1000
         quote_age = sample['sampled_at']-quote_time
         if not -2 <= quote_age <= 10:
-            return dict(status=f'Waiting for a fresh {symbol} quote.', signals={}, review=self.review)
+            return dict(status=f'Waiting for a fresh {symbol} quote.', signals={}, review=self.review,
+                        trendline=self.trendline,trendline_current=False)
         if minute != self.minute:
             day = minute//DAY*DAY
             info = mt5.symbol_info(symbol)
@@ -54,7 +56,8 @@ class MarketFeed:
             bars = [Candle(int(r['time']),float(r['open']),float(r['high']),float(r['low']),
                            float(r['close']),float(r['spread'])*info.point) for r in rows]
             if not bars or bars[-1].time!=minute-60:
-                return dict(status='Waiting for the latest completed M1 candle.',signals={},review=self.review)
+                return dict(status='Waiting for the latest completed M1 candle.',signals={},review=self.review,
+                            trendline=self.trendline,trendline_current=False)
             if self.review_day!=day:
                 opportunities=defaultdict(list)
                 ledger=replay([bar for bar in bars if bar.time<day],opportunities=opportunities)
@@ -102,7 +105,7 @@ class MarketFeed:
             else:
                 signals[key] = dict(plan, entry=entry, symbol=symbol)
         return dict(signals=signals,risky=risky,review=self.review,session=current_session,
-                    trendline=self.trendline,regime=self.regime)
+                    trendline=self.trendline,trendline_current=True,regime=self.regime)
 
 
 class ScalpFeed:

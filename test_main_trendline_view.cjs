@@ -3,10 +3,10 @@ const code=fs.readFileSync(require('node:path').join(__dirname,'dashboard.js'),'
 function node(){return {value:'',children:[],append(n){this.children.push(n)},replaceChildren(){this.children=[]}}}
 const nodes={lineStudy:node(),lineMarket:{value:'BTCUSDm'},lineMode:{value:'solo'}};
 const env={document:{createElement:node},$:id=>nodes[id],location:{hash:'#trendline'},
-  liveData:{account:1,server:'test'},stamp:String,priceText:(s,n)=>String(n),
+  liveData:{account:1,server:'test',premium_tools:true},expectedAccount:null,trendlineAccountKey:()=>true,marketState:()=> 'live',stamp:String,priceText:(s,n)=>String(n),
   quoteFresh:()=>true,liveClock:()=>3605};
 vm.runInNewContext(code.slice(code.indexOf('const higherPanel='),code.indexOf('const appViews=')),env);
-vm.runInNewContext("higherData={account:1,server:'test',markets:{BTCUSDm:{as_of:3600,momentum:-1,bias:1,aligned:false,strict:false,m15:{kind:'Bounce',direction:1,entry:100,stop:99,target:101.5}}}}",env);
+vm.runInNewContext("higherCurrent.add('BTCUSDm');higherData={account:1,server:'test',markets:{BTCUSDm:{as_of:3600,momentum:-1,bias:1,aligned:false,strict:false,m15:{kind:'Bounce',direction:1,entry:100,stop:99,target:101.5}}}}",env);
 function display(mode){
   nodes.lineMode.value=mode;env.drawHigher();
   return nodes.lineStudy.children.map(n=>n.textContent).join(' ');
