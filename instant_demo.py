@@ -4,7 +4,7 @@ Called only by the existing serial MT5 owner; no independent MT5 connection.
 from math import ceil, floor, isfinite
 import time
 from broker import select_filling
-from instant_scalp import RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD
+from instant_scalp import HORIZON, MID_HOLD, RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD
 
 MAGIC = 526043
 TAG = "Aurum instant"
@@ -19,7 +19,7 @@ DAILY_RISK = .005       # account-wide realized loss guard
 MAX_GROUP_LOTS = .10
 COOLDOWN = 5
 MAX_AGE = 3
-HOLD = 90
+HOLD = HORIZON
 RECEIPT_WAIT_LIMIT = 120
 
 class EntryWait(RuntimeError):
@@ -489,7 +489,7 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
     if volume+1e-10<raw:reason+=' · rounded down to broker step'
     return dict(volume=volume,total=round(volume*count,8),reason=reason)
 
-def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',entry_allowed=None):
+def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',entry_allowed=None,profile='standard'):
     now=time.time() if now is None else now
     if adapter.symbol not in CONTRACTS:raise RuntimeError("Unsupported Instant symbol.")
     a=guard(adapter,account)
@@ -509,6 +509,12 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             or candidate.get("direction") not in (-1,1)
             or not isfinite(candidate.get("distance",0)) or candidate["distance"]<=0):
         return "Waiting for a new matching candidate after arming."
+    if profile not in ('standard','superficial') or candidate.get('profile','standard')!=profile:
+        return "Waiting for a matching Instant profile."
+    if profile=='superficial':
+        trends=(candidate.get('trend_120'),candidate.get('trend_180'))
+        if not all(type(v) in (float,int) and .15<=candidate['direction']*v<=1 for v in trends):
+            return "Waiting for both 2m and 3m confirmations."
     if any(group_symbol(g)==adapter.symbol and g["stamp"]>=candidate["stamp"] for g in book["groups"]):
         return "Candidate already attempted."
     if now-book.get("last_flat",0)<COOLDOWN:
@@ -529,6 +535,15 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     stop=price_round(entry-direction*distance,info,not buy)
     score=candidate.get('runner_score')
     runner=(candidate.get('runner') is True and type(score) in (int,float) and RUNNER_THRESHOLD<=score<=1)
+    hold=RUNNER_HOLD if runner else HOLD
+    if profile=='superficial':
+        limit=candidate.get('hold_seconds')
+        long_score=candidate.get('long_score')
+        if (type(limit) is not int or limit not in (HOLD,MID_HOLD,RUNNER_HOLD)
+                or runner!=(limit>HOLD)
+                or (limit==RUNNER_HOLD and not (type(long_score) in (int,float) and RUNNER_THRESHOLD<=long_score<=1))):
+            return "Waiting for a validated Superficial exit plan."
+        hold=limit
     target=price_round(entry+direction*distance*(RUNNER_TARGET if runner else .39),info,buy)
     deviation=10
     worst=entry+direction*(deviation*float(info.point)+.10*distance)
@@ -536,7 +551,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     sized=size_result(inputs,count,max_lot,group_lots,sizing)
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
-    group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance}
+    group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
     # Reserve the entire requested group, including unsubmitted children, on the first attempt.
     def reserve_group():
         group['time']=time.time() # conservative pace accounting through last reserved child
@@ -664,8 +679,12 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         runner=bool(group.get("runner") and group.get("initial_distance",0)>0)
         cost_distance=group["initial_distance"] if runner else abs(p.tp-p.price_open)/.39
         movement=direction*(current-p.price_open)
+        # Old extended groups retain their 180-second plan. A malformed new plan
+        # cannot keep a ticket beyond the normal 90-second timeout.
+        limit=group.get('hold_seconds',HOLD if group.get('profile')=='superficial' else RUNNER_HOLD)
+        if type(limit) is not int or limit not in (MID_HOLD,RUNNER_HOLD):limit=HOLD
         protected=(runner and p.sl>0 and p.tp>0 and direction*(p.sl-p.price_open)>=.09*cost_distance
-                   and movement>=.39*cost_distance and now-p.time<RUNNER_HOLD)
+                   and movement>=.39*cost_distance and now-p.time<limit)
         if now-p.time>=HOLD and not protected:
             request=dict(action=m.TRADE_ACTION_DEAL,position=int(ticket),symbol=adapter.symbol,volume=float(p.volume),
                  type=m.ORDER_TYPE_SELL if buy else m.ORDER_TYPE_BUY,price=current,deviation=10,magic=MAGIC,
