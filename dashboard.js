@@ -90,6 +90,7 @@ function mountQuotes(parent){
   quoteContainers.push(panel);
 }
 function updateLiveViews(){
+  renderPremiumAccess();
   const fresh=feedFresh()&&['XAUUSDm','BTCUSDm'].every(quoteFresh);
   $('feedState').dataset.fresh=String(!!fresh);
   setText('feedState',fresh?'Live prices':liveData?'Feed delayed':'Waiting for feed');
@@ -1959,7 +1960,7 @@ function drawInstant(data){
   drawInstantMode();
 }
 async function pollInstant(force=false){
-  if(!token||location.hash!=='#instant'||instantPending||(!force&&Date.now()-instantLast<1500))return;
+  if(!liveData?.premium_tools||!token||location.hash!=='#instant'||instantPending||(!force&&Date.now()-instantLast<1500))return;
   instantPending=true;instantLast=Date.now();
   try{const data=await api('instant-scalp');instantPending=false;drawInstant(data);}
   catch(error){setText('instantState',error.message);$('instantDemo').disabled=true;for(const prefix of ['instantGold','instantBtc']){const score=$(prefix+'Score');score.textContent='— / 6';score.dataset.state='offline';for(const node of $(prefix+'Meter').children)node.dataset.state='unknown';for(const node of $(prefix+'FactorGrid').children){node.dataset.state='unknown';node.querySelector('b').textContent='–';node.setAttribute('aria-label','Not evaluated');}$(prefix+'WarmupArea').hidden=true;$(prefix+'Trace').replaceChildren();setText(prefix+'Peak','Research status unavailable');setText(prefix+'Phase','Waiting for fresh research status.');}setText('instantNextGate','Execution status unavailable. No estimated trade time.');}
@@ -2053,6 +2054,12 @@ function drawHub(h,research){
     el.textContent=!on[i]?'Off':paper?'Paper':hold?'Entry hold':i===0&&!h.main_demo?'Broker':'Demo armed';
     setText('hm'+i,labels[i]);setText('hr'+i,reasons[i]);
     const b=$('hb'+i);b.textContent=on[i]?'Stop entries':'Arm demo';
+    if(i===2&&d.locked){
+      setText('hm2','Premium desktop tool');
+      b.disabled=!on[i];
+      if(!on[i]){el.textContent='Locked';b.textContent='Premium required'}
+      continue;
+    }
     b.disabled=hubBusy||(!on[i]&&(!local||!h.connected||!h.updated||!h.demo||!h.allowed||!!busy||
       (i===1&&!h.access?.enabled)||(i===2&&!!d.conflict)||(i!==0&&h.broker&&!h.main_demo)));
   }
@@ -2071,7 +2078,8 @@ async function pollHub(){
   if(!token||location.hash!=='#engines'||hubBusy||hubLoading)return;
   const version=hubVersion,auth=token;hubLoading=true;
   try{
-    const [h,r]=await Promise.all([api('engine-hub'),api('instant-scalp').catch(()=>null)]);
+    const h=await api('engine-hub');
+    const r=h.instant.locked?null:await api('instant-scalp').catch(()=>null);
     if(version!==hubVersion||auth!==token)return;
     hubState=h;drawHub(h,r);
   }catch(err){hubState=null;setText('hubGate','Status unavailable · '+err.message);for(let i=0;i<3;i++)$('hb'+i).disabled=true;}
@@ -2279,11 +2287,11 @@ function drawHigher(){
   host.signature=signature;
 }
 async function pollHigher(){
-  if(!token||higherBusy||location.hash!=='#trendline'||document.hidden)return;
+  if(!liveData?.premium_tools||!token||higherBusy||location.hash!=='#trendline'||document.hidden)return;
   higherBusy=true;
   try{
     const result=await api('trendline-main');
-    higherData=token?result:null;
+    higherData=token&&liveData?.premium_tools?result:null;
   }catch{higherData=null}
   finally{higherBusy=false;drawHigher()}
 }
@@ -2328,7 +2336,24 @@ for(const view of appViews){
 for(const grid of $('workspace').querySelectorAll(':scope > .grid')){
   if(!grid.children.length)grid.remove();
 }
+function renderPremiumAccess(){
+  const eligible=feedFresh()&&liveData?.premium_tools===true;
+  for(const view of appViews){
+    if(!['trendline','instant'].includes(view.key))continue;
+    const link=document.querySelector('nav a[href="#'+view.key+'"]');
+    if(link)link.hidden=!eligible;
+    for(const panel of view.elements)panel.hidden=!eligible;
+    if(!view.gate){
+      view.gate=document.createElement('article');
+      view.gate.innerHTML='<h2>Premium desktop tool</h2><p>Check Premium membership and connect the paired MT5 terminal. Existing order management remains available.</p><a href="#engines">Open Engine Hub →</a>';
+      view.section.append(view.gate);
+    }
+    view.gate.hidden=eligible;
+  }
+  if(!eligible)higherData=null;
+}
 function selectView(){
+  renderPremiumAccess();
   const requested=location.hash.slice(1);
   const key=['strategies','updates','riskPanel'].includes(requested)?'settings':requested;
   if(key==='engines' && token)pollHub();

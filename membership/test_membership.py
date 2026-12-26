@@ -94,6 +94,51 @@ class MembershipTests(unittest.TestCase):
         self.form('/logout',{})
         self.form('/signup',dict(email='two@example.test',password='long-test-password'))
         self.denied(404,self.get,'/invoice?id='+inv['id'])
+    def test_stripe_sandbox(self):
+        import hashlib,hmac
+        self.form('/signup',dict(email='stripe@example.test',password='long-test-password'))
+        self.assertNotIn('Instant Scalp',self.get('/?view=bots'))
+        session=dict(id='cs_test_example',livemode=False,amount_total=1900,mode='payment',currency='gbp',
+                     url='https://checkout.stripe.com/c/pay/cs_test_example',expires_at=app.now()+3600,
+                     status='open',payment_status='unpaid')
+        def checkout(path,fields=None,nonce=None):
+            if fields:
+                self.assertEqual(fields['line_items[0][price_data][unit_amount]'],1900)
+                self.assertIn('/stripe-return?',fields['success_url'])
+                session.update(client_reference_id=nonce)
+            return session
+        with patch.dict(os.environ,STRIPE_TEST_SECRET_KEY='sk_live_invalid'):
+            self.denied(403,self.form,'/checkout',dict(method='stripe_test'))
+            self.denied(403,self.form,'/checkout',{})
+        with patch.dict(os.environ,STRIPE_TEST_SECRET_KEY='sk_test_mock',STRIPE_TEST_WEBHOOK_SECRET='whsec_mock',
+                        AURUM_STRIPE_TEST_PENCE='1900'),patch.object(app.stripe,'api',side_effect=checkout):
+            self.assertIn('Continue to Stripe Checkout',self.form('/checkout',dict(method='stripe_test')))
+            ref=session['client_reference_id']
+            self.assertIn('verify payment',self.get('/stripe-return?id='+ref))
+            self.denied(403,self.form,'/simulate',dict(id=ref))
+            self.form('/recheck',dict(id=ref))
+            self.assertNotIn('Aurum Trendline',self.get('/?view=bots'))
+            session.update(status='complete',payment_status='paid')
+            for invalid in [dict(livemode=True),dict(amount_total=1),dict(currency='usd'),dict(client_reference_id='another'),dict(id='cs_test_wrong')]:
+                with patch.dict(session,invalid):
+                    self.denied(502,self.form,'/recheck',dict(id=ref))
+            event=dict(type='checkout.session.completed',livemode=False,data=dict(object=session))
+            stamp=str(app.now())
+            sig=hmac.new(b'whsec_mock',stamp.encode()+b'.'+json.dumps(event).encode(),hashlib.sha256).hexdigest()
+            self.denied(502,self.rpc,'/stripe/webhook',event)
+            self.assertNotIn('Aurum Trendline',self.get('/?view=bots'))
+            for _ in range(2):
+                self.rpc('/stripe/webhook',event,{'Stripe-Signature':'t='+stamp+',v1='+sig})
+            self.form('/recheck',dict(id=ref))
+            bots=self.get('/?view=bots')
+            for name in ('Instant Scalp','Aurum Trendline'):
+                self.assertIn(name,bots)
+            code=re.search('<code>([A-F0-9]+)</code>',self.form('/new-code',{})).group(1)
+            token=self.rpc('/pair',dict(terminal='Demo:123',code=code))['token']
+            proof=self.rpc('/entitlement',dict(terminal='Demo:123'),{'Authorization':'Bearer '+token})
+            self.assertTrue(proof['premium'])
+            self.assertAlmostEqual(proof['until']-app.now(),app.PERIOD,delta=15)
+
     def test_verified_webhook(self):
         self.form('/signup',dict(email='one@example.test',password='long-test-password'))
         self.form('/checkout',{})
@@ -127,3 +172,4 @@ class MembershipTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+

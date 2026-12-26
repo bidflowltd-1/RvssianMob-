@@ -43,7 +43,8 @@ class WebAppTests(unittest.TestCase):
             self.assertIsNone(server.size_preview(ACCOUNT,options)['XAUUSDm']['volume'])
             self.assertFalse(adapter.mt5.sent)
 
-    def test_hub_three_demo_arms_and_independent_stops(self):
+    @patch.object(server,'premium',return_value=True)
+    def test_hub_three_demo_arms_and_independent_stops(self,paid_access):
         pair=(42,'Demo')
         a=dict(account=42,server='Demo',is_demo=True,connected=True,trade_allowed=True)
         state=dict(server.DEFAULT)
@@ -147,7 +148,8 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(control,{'main':True,'scalp':True})
             self.assertFalse(state['live'])
 
-    def test_instant_modes_disable_paper_entries_and_report_broker_attempts(self):
+    @patch.object(server,'premium',return_value=True)
+    def test_instant_modes_disable_paper_entries_and_report_broker_attempts(self,paid_access):
         observer=Mock()
         observer.read.return_value={'enabled':False,'model':'Research','markets':{'XAUUSDm':{'decision':'Wait'},'BTCUSDm':{'decision':'Wait'}}}
         observer.control.return_value={'enabled':False}
@@ -176,7 +178,8 @@ class WebAppTests(unittest.TestCase):
             observer.control.assert_not_called()
             post({'enabled':False,'count':3})
             observer.control.assert_called_once_with(False,3)
-    def test_receipt_wait_retains_existing_arm_and_blocks_new_entries(self):
+    @patch.object(server,'premium',return_value=True)
+    def test_receipt_wait_retains_existing_arm_and_blocks_new_entries(self,paid_access):
         account=(42,'Demo')
         receipt=dict(time=1,accepted_at=1,confirmed=False)
         group=dict(symbol='BTCUSDm',time=1,stamp=1,count=3,sent=1,status='awaiting_confirmation',outstanding=True,tickets=[],receipts=[receipt])
@@ -228,7 +231,8 @@ class WebAppTests(unittest.TestCase):
             self.assertIn('Arm Demo to resume',server.instant_demo_status['message'])
             self.assertEqual(server.legacy_recovery['Demo:42']['status'],'complete')
 
-    def test_instant_arm_allows_main_paper_not_broker_controls(self):
+    @patch.object(server,'premium',return_value=True)
+    def test_instant_arm_allows_main_paper_not_broker_controls(self,paid_access):
         account=dict(server='Demo',account=42,connected=True,trade_allowed=True)
         state=dict(server.DEFAULT,armed=True,live=False)
         observer=Mock()
@@ -267,7 +271,8 @@ class WebAppTests(unittest.TestCase):
             server.demo_arm['variant']='test'
             with self.assertRaises(HTTPError) as err:post('instant-demo',body)
             self.assertIn('Regular Aurum Scalp MT5 demo',err.exception.read().decode())
-    def test_instant_wait_keeps_armed_and_hard_stop_persists(self):
+    @patch.object(server,'premium',return_value=True)
+    def test_instant_wait_keeps_armed_and_hard_stop_persists(self,paid_access):
         pair=(42,'Demo')
         arm=dict(account=pair,count=3,at=1)
         state=dict(server.DEFAULT,armed=True,live=False,instant_demo_ledger={'Demo:42':{'groups':[]}})
@@ -325,6 +330,30 @@ class WebAppTests(unittest.TestCase):
         with urlopen(self.url+'/service-worker.js') as response:
             self.assertIn(b'Aurum is offline',response.read())
             self.assertEqual(response.headers['Cache-Control'],'no-store')
+
+    @patch.object(server,'premium',return_value=False)
+    def test_free_member_access(self,check):
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
+        for route,body in [('trendline-main',None),('instant-scalp',None),('instant-size',b'{}'),('instant-demo',b'{"armed":true}')]:
+            with self.assertRaises(HTTPError) as err:
+                urlopen(Request(self.url+'/api/'+route,body,headers))
+            self.assertEqual(err.exception.code,403)
+            err.exception.close()
+        feed=dict(scalp=dict(markets={'BTCUSDm':dict(trendline='restricted',quote=1)}))
+        self.assertEqual(server.member_feed(feed)['scalp']['markets']['BTCUSDm'],dict(quote=1))
+        self.assertIn('trendline',feed['scalp']['markets']['BTCUSDm'])
+
+    def test_premium_expiry_keeps_management(self):
+        account=(42,'Demo')
+        state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':dict(groups=[dict(symbol='BTCUSDm',outstanding=True,receipts=[],status='open')],exits={},last_flat=0)})
+        with patch.multiple(server,state=state,instant_demo_arm=dict(account=account),instant_demo_status={},
+                            broker=Mock(),demo_arm={},member_lease={},training_status={'status':'completed'},
+                            premium=Mock(return_value=False),write_state=Mock(),log=Mock(),restart_required=False),patch.object(
+                            server.instant_demo,'manage',return_value=0) as manage,patch.object(server.instant_demo,'run') as run:
+            server.process_instant(account)
+            self.assertFalse(server.instant_demo_arm)
+            manage.assert_called_once()
+            run.assert_not_called()
 
     def test_trades_still_need_admin_token(self):
         with self.assertRaises(HTTPError) as error:
