@@ -8,6 +8,8 @@ function node(tag){return {tag,style:{},children:[],append(...kids){this.childre
 const nodes={lineStudy:node('div'),lineMode:{value:'solo'},lineMarket:{value:'BTCUSDm'}};
 const env={document:{createElement:node},$:id=>nodes[id],location:{hash:'#trendline'},
  liveData:{account:1,server:'test',premium_tools:true},expectedAccount:null,marketState:()=> 'live',quoteFresh:()=>true,priceText:(s,v)=>String(v),stamp:String,liveClock:()=>3601};
+vm.runInNewContext(code.slice(code.indexOf('let premiumViewAccount='),code.indexOf('let signalNodes=')),env);
+env.observePremiumAccess(env.liveData);
 vm.runInNewContext(code.slice(code.indexOf('const trendPanel='),code.indexOf('const appViews=')),env);
 const upper={first:105,last:108,start:10,pivot:40,touches:[10,40,59],event:'Holding'};
 const lower={first:95,last:98,start:15,pivot:56,touches:[15,56],event:'Testing'};
