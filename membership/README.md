@@ -2,6 +2,18 @@
 
 Run the member website on its own machine or process. The Windows trading dashboard and its admin token belong to each terminal owner. The public site should only expose the membership service through HTTPS. The member service binds to loopback for a reverse proxy.
 
+## UK Stripe Checkout sandbox
+
+Run the portal on a trusted test host with `AURUM_PAYMENTS=demo`. Set `STRIPE_TEST_SECRET_KEY` privately in the portal process environment and restart the host. Use a sandbox secret with Checkout Session create and read access. Never embed a merchant key in the installer, client JavaScript or repository. Set `AURUM_PUBLIC_ORIGIN` to the portal address reachable by the test browser. Use HTTPS for hosted tests. Desktop builds supply the loopback origin.
+
+The default test price is £19 for 30 days as a one-time purchase. Set `AURUM_STRIPE_TEST_PENCE` in integer pence to change it for new invoices. Open Membership, choose Test Stripe checkout, then Continue to Stripe Checkout. Use [Stripe test cards](https://docs.stripe.com/testing). Follow the return link to verify or reopen the invoice and choose Verify Stripe payment. Payment requires server verification of the original test session, reference, GBP amount, completion and paid status. Repeated confirmations credit once.
+
+For automatic reconciliation, forward sandbox checkout.session.completed, checkout.session.async_payment_succeeded and checkout.session.expired events to `/stripe/webhook` and configure `STRIPE_TEST_WEBHOOK_SECRET` on the server. Manual verification also works without webhook forwarding.
+
+With no key, local demo simulation remains available. A configured key disables the simulation buttons. Keep demo data and hosts isolated from paying customers. Live checkout remains USDC on Solana only. This build does not accept live Stripe payments.
+
+Premium members can view Aurum Trendline research and arm Instant Scalp separately on their paired MT5 demo terminal. Loss of entitlement blocks new Instant entries and keeps management of existing trades running. A local test membership is only for evaluation. Use a trusted hosted portal for production entitlement decisions.
+
 ## Hosted preview
 
 Open the [Aurum member portal](https://aurum-member-portal.onrender.com/) in a browser to create an account or sign in. Checkout is disabled in this preview. Readers testing Premium or payment confirmation can use the local demo below.

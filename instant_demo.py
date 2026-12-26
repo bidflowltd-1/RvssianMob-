@@ -475,7 +475,7 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
     if volume+1e-10<raw:reason+=' · rounded down to broker step'
     return dict(volume=volume,total=round(volume*count,8),reason=reason)
 
-def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto'):
+def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',entry_allowed=None):
     now=time.time() if now is None else now
     if adapter.symbol not in CONTRACTS:raise RuntimeError("Unsupported Instant symbol.")
     a=guard(adapter,account)
@@ -548,6 +548,8 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
                 if actual!=known:
                     raise EntryWait("A confirmed position closed before the next child; remaining entries skipped.")
             def before_send():
+                if entry_allowed is not None and not entry_allowed():
+                    raise EntryWait('Premium ended before submission. New entries stopped.')
                 group["pending_send"]=dict(child=i+1,side=side,volume=volume,sl=stop,tp=target,
                     worst=worst,tick_size=float(info.trade_tick_size),time=time.time())
                 save()

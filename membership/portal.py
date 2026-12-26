@@ -1,5 +1,6 @@
 """Aurum membership service. Local by default, HTTPS public origin for deployment."""
 import argparse
+import stripe_checkout as stripe
 import base64
 import hashlib
 import hmac
@@ -127,8 +128,19 @@ def provider(path, payload=None):
         raise Invalid("Payment provider unavailable. Check the invoice again shortly.",503) from None
 
 
+def credit_once(db,invoice):
+    changed=db.execute("UPDATE invoices SET paid=?,status='paid' WHERE id=? AND paid=0",
+                       (now(),invoice["id"])).rowcount
+    if changed:
+        at=now()
+        db.execute("""UPDATE members SET main=CASE WHEN until>? THEN main ELSE 0 END,
+                   scalp=CASE WHEN until>? THEN scalp ELSE 0 END,until=max(until,?)+? WHERE id=?""",
+                   (at,at,at,PERIOD,invoice["uid"]))
+
+
 def settle(db, invoice, event):
     """Credit once, in the same transaction as the membership extension."""
+    need(invoice['mode'] in ('demo','live'),"Wrong payment rail.")
     need(str(event.get("order_id"))==invoice["id"] and
          str(event.get("payment_id"))==invoice["provider"],"Payment identity mismatch.")
     status=event.get("payment_status")
@@ -142,19 +154,13 @@ def settle(db, invoice, event):
         try:
             correct=(event.get("pay_currency")==COIN and event.get("price_currency","").lower()=="usd"
                      and Decimal(str(event["price_amount"]))==Decimal(invoice["usd"])
-                     and Decimal(str(event["actually_paid"]))>=Decimal(invoice["amount"])>0
+                     and Decimal(str(event["actually_paid"])).is_finite() and Decimal(str(event["actually_paid"]))>=Decimal(invoice["amount"])>0
                      and (invoice["mode"]=="demo" or (event.get("pay_address")==invoice["address"]
                           and Decimal(str(event["pay_amount"]))==Decimal(invoice["amount"]))))
         except (KeyError, InvalidOperation, ValueError):
             correct=False
         if correct:
-            changed=db.execute("UPDATE invoices SET paid=?,status='paid' WHERE id=? AND paid=0",
-                               (now(),invoice["id"])).rowcount
-            if changed:
-                at=now()
-                db.execute("""UPDATE members SET main=CASE WHEN until>? THEN main ELSE 0 END,
-                           scalp=CASE WHEN until>? THEN scalp ELSE 0 END,until=max(until,?)+? WHERE id=?""",
-                           (at,at,at,PERIOD,invoice["uid"]))
+            credit_once(db,invoice)
             return
         status="needs review"
     db.execute("UPDATE invoices SET status=? WHERE id=? AND paid=0",(status,invoice["id"]))
@@ -249,6 +255,8 @@ class Site(BaseHTTPRequestHandler):
         try:
             with closing(connect()) as db:
                 self.route(db,post)
+        except stripe.StripeError:
+            self.send(502,page('Checkout', '<p>Stripe test verification unavailable. Check the invoice again.</p>'))
         except Invalid as error:
             self.send(error.status,page("Request",f"<p>{esc(error)}</p><a href='/'>Return to Aurum</a>"))
         except (ValueError,TypeError,KeyError,UnicodeError):
@@ -264,12 +272,21 @@ class Site(BaseHTTPRequestHandler):
             return self.send(200,(ROOT.parent/"icon-192.png").read_bytes(),"image/png")
         if path=="/style.css" and not post:
             return self.send(200,(ROOT/"style.css").read_text(encoding="utf8"),"text/css")
+        if not post and path=='/stripe-return':
+            ref=parse_qs(urlsplit(self.path).query).get('id',[''])[0]
+            need(re.fullmatch('[0-9a-f]{32}',ref),'Invalid invoice.')
+            # No session cookie changes on the cross-site return from Checkout.
+            return self.send(200,page('Aurum Premium',f"<article><h2>Stripe test checkout</h2><a href='/invoice?id={ref}&amp;returned=1'>Return to Aurum and verify payment</a></article>"))
         raw=b""
         if post:
             size=int(self.headers.get("Content-Length",0))
             need(0<size<=32768,"Invalid request size.",413)
             raw=self.rfile.read(size)
-        if post and path in ("/ipn","/pair","/sync","/market"):
+        if post and path=='/stripe/webhook':
+            need(MODE=='demo','Test payments only.',403)
+            stripe.webhook(db,raw,self.headers.get('Stripe-Signature',''),credit_once)
+            return self.reply({'ok':True})
+        if post and path in ("/ipn","/pair","/sync","/market","/entitlement"):
             payload=json.loads(raw)
             need(isinstance(payload,dict),"Invalid payload.")
             if path=="/ipn":
@@ -313,6 +330,8 @@ class Site(BaseHTTPRequestHandler):
                           WHERE d.token=?""",(digest(credential[7:]),)).fetchone()
             need(row and payload.get("terminal")==row["terminal"],"Connector revoked or account changed.",403)
             paid=row["until"]>now()
+            if path=="/entitlement":
+                return self.reply(dict(premium=paid,until=row["until"] if paid else 0))
             with db:db.execute("UPDATE devices SET seen=?,detail=? WHERE uid=?",(now(),str(payload.get("detail",""))[:180],row["uid"]))
             return self.reply(dict(main=paid and bool(row["main"]),scalp=paid and bool(row["scalp"]),premium=paid,lease=60))
         need(path in ("/","/admin","/login","/signup","/logout","/checkout","/preferences","/new-code","/unlink","/invoice","/recheck","/review","/qr","/simulate"),"Page unavailable.",404)
@@ -351,10 +370,17 @@ class Site(BaseHTTPRequestHandler):
             if path=="/logout":
                 self.rotate(db,None,sess["token"])
             elif path=="/checkout":
-                ref=issue(db,uid)
+                method=data.get('method','crypto' if MODE=='live' else 'demo')
+                if method=='stripe_test':
+                    need(MODE=='demo' and stripe.configured(),'Stripe sandbox unavailable.',403)
+                    ref=stripe.issue(db,uid,ORIGIN)
+                else:
+                    need((method=='demo' and MODE=='demo' and stripe.simulator()) or
+                         (method=='crypto' and MODE=='live'),'Checkout method unavailable.',403)
+                    ref=issue(db,uid)
                 return self.send(303,location="/invoice?id="+ref)
             elif path=="/simulate":
-                need(MODE=="demo" and urlsplit(ORIGIN).hostname in ("localhost","127.0.0.1"),"Local demo only.",403)
+                need(MODE=="demo" and stripe.simulator() and urlsplit(ORIGIN).hostname in ("localhost","127.0.0.1"),"Local demo only.",403)
                 inv=db.execute("SELECT * FROM invoices WHERE id=? AND uid=? AND mode='demo'",(data.get("id"),uid)).fetchone()
                 need(inv,"Invoice unavailable.",404)
                 with db:settle(db,inv,dict(order_id=inv["id"],payment_id=inv["provider"],payment_status="finished",
@@ -377,7 +403,11 @@ class Site(BaseHTTPRequestHandler):
             elif path=="/recheck":
                 invoice=db.execute("SELECT * FROM invoices WHERE id=?",(data.get("id"),)).fetchone()
                 need(invoice and (invoice["uid"]==uid or user["admin"]),"Invoice unavailable.",404)
-                need(invoice["mode"]==MODE=="live" and invoice["provider"],"No provider payment to check.")
+                if invoice['mode']=='stripe_test':
+                    need(MODE=='demo' and invoice['uid']==uid,'Test invoice unavailable.',403)
+                    stripe.verify(db,invoice,credit_once)
+                    return self.send(303,location='/invoice?id='+invoice['id'])
+                need(invoice["mode"]==MODE=="live"  and invoice["provider"],"No provider payment to check.")
                 event=provider("payment/"+invoice["provider"])
                 with db:settle(db,invoice,event)
                 return self.send(303,location="/invoice?id="+invoice["id"])
@@ -409,7 +439,13 @@ class Site(BaseHTTPRequestHandler):
                 img.save(buffer)
                 return self.send(200,buffer.getvalue().decode(),"image/svg+xml")
             review=db.execute("SELECT note FROM reviews WHERE invoice=?",(ref,)).fetchone() if user["admin"] else None
-            demo=MODE=="demo" and urlsplit(ORIGIN).hostname in ("localhost","127.0.0.1") and inv["uid"]==user["id"]
+            if inv['mode']=='stripe_test':
+                need(MODE=='demo','Test invoice unavailable.',403)
+                if (not inv['paid'] and inv['uid']==user['id'] and
+                        parse_qs(urlsplit(self.path).query).get('returned')==['1']):
+                    stripe.verify(db,inv,credit_once)
+                    return self.send(303,location='/invoice?id='+ref)
+            demo=MODE=="demo" and stripe.simulator() and urlsplit(ORIGIN).hostname in ("localhost","127.0.0.1") and inv["uid"]==user["id"]
             return self.send(200,invoice_page(inv,csrf,user["admin"],review,demo))
         return self.send(200,dashboard(db,user,csrf,MODE,PRICE,view))
 
@@ -468,3 +504,4 @@ if __name__=="__main__":
             need(ORIGIN.startswith("https://") and os.environ.get("NOWPAYMENTS_API_KEY") and
                  os.environ.get("NOWPAYMENTS_IPN_SECRET"),"Live mode requires HTTPS and provider credentials.")
         ThreadingHTTPServer(("127.0.0.1",int(os.environ.get("AURUM_MEMBER_PORT","8790"))),Site).serve_forever()
+

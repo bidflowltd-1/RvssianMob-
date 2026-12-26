@@ -244,6 +244,8 @@ def process_instant(account):
     if instant_demo_arm and instant_demo_arm['account']!=account:
         stop_instant('Account changed; Instant demo disarmed.')
         instant_demo_status['open']=0
+    if instant_demo_arm and not premium(account):
+        stop_instant('Premium unavailable. New entries off. Managing existing positions.')
     if not instant_demo_arm and instant_demo.identity(account) not in state.get('instant_demo_ledger',{}):
         return
     try:
@@ -299,7 +301,7 @@ def process_instant(account):
             instant_demo_status['message']=wait
             return
         instant_demo_status['message']=instant_demo.run(broker.for_symbol(candidate['symbol']),account,candidate,
-              instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log,max_lot=instant_demo_arm.get('max_lot'),
+              instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log,entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
               group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'))
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
         if groups and groups[-1].get('outstanding'):
@@ -355,6 +357,25 @@ snapshot={'version':VERSION,'connection':'starting','last_error':None,'model':{}
           'background':os.environ.get('AURUM_BACKGROUND')=='1'}
 broker=None
 member_lease={}
+
+
+def premium(account=None):
+    from premium_access import active
+    current=snapshot.get('account') or {}
+    pair=current.get('account'),current.get('server')
+    return bool(snapshot.get('connection')=='connected' and current.get('connected') and all(pair)
+                and (account is None or pair==account) and active(DATA,f'{pair[1]}:{pair[0]}'))
+
+
+def member_feed(data):
+    allowed=premium((data.get('account'),data.get('server')))
+    result=dict(data,premium_tools=allowed)
+    if not allowed and data.get('scalp'):
+        scalp=data['scalp']
+        result['scalp']=dict(scalp,markets={symbol:{k:v for k,v in item.items() if k!='trendline'}
+                             for symbol,item in scalp.get('markets',{}).items()})
+    return result
+
 
 def paired_controls(account):
     if (account and member_lease.get('account')==f"{account['server']}:{account['account']}"
@@ -557,6 +578,12 @@ def refresh_market_reports(mt5, force=False):
                 temporary=saved.with_suffix('.tmp')
                 temporary.write_text(json.dumps(report,indent=2),encoding='utf8')
                 os.replace(temporary,saved)
+            if rebuilt:
+                try:
+                    from main_trendline import supply
+                    supply(symbol,(int(after.login),after.server),candles,hourly)
+                except Exception:
+                    pass  # Research must never block an execution decision.
             tick = mt5.symbol_info_tick(symbol)
             report['quote'] = dict(time=int(tick.time), bid=float(tick.bid), ask=float(tick.ask)) if tick else None
         except Exception as exc:
@@ -838,7 +865,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,json.loads(report.read_text(encoding='utf8')) if report.exists() else {})
             return
         if path=='/api/live':
-            self.reply(200,label_live_positions(live_feed.read(), state['magic']) if live_feed else {'error':'Live reader is starting.'})
+            self.reply(200,member_feed(label_live_positions(live_feed.read(), state['magic'])) if live_feed else {'error':'Live reader is starting.'})
+            return
+        if path in ('/api/instant-scalp','/api/trendline-main') and not premium():
+            self.reply(403,{'error':'Active Premium and a matching paired terminal are required.'})
             return
         if path=='/api/instant-scalp':
             research=instant_observer.read() if instant_observer else {'status':'Research unavailable.','enabled':False,'count':3}
@@ -847,6 +877,20 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/updates':
             try:self.reply(200,run_update())
             except (ValueError,OSError) as exc:self.reply(400,{'error':str(exc)})
+            return
+        if path=='/api/trendline-main':
+            from main_trendline import dashboard
+            with lock:
+                a=snapshot.get('account') or {}
+                pair=(a.get('account'),a.get('server'))
+                if not premium(pair):
+                    self.reply(403,{'error':'Premium unavailable for this account.'})
+                    return
+                markets=dashboard(pair) if all(pair) else {}
+                valid={s:r for s,r in markets.items() if
+                       (market_reports.get(s,{}).get('account'),market_reports.get(s,{}).get('server'))==pair and
+                       (r.get('error') or market_reports[s].get('last')==r.get('as_of',0)-900)}
+            self.reply(200,dict(account=pair[0],server=pair[1],markets=valid))
             return
         if path=='/api/trades':
             with lock:
@@ -872,7 +916,8 @@ class Handler(BaseHTTPRequestHandler):
                     main=bool(state['armed']),broker=bool(state['live']),main_demo=bool(state.get('hub_demo')==key and state['live']),
                     main_reason=(snapshot.get('decision') or {}).get('reason'),symbols=snapshot.get('execution_symbols'),
                     scalp=demo_arm.get('variant'),scalp_reason=snapshot.get('demo_status'),access=scalp_access(),
-                    instant=instant_status(),pending=('Scalp' if pending.get('magic')==demo.MAGIC else 'Main') if pending else None,
+                    instant=instant_status() if premium() else dict(armed=bool(instant_demo_arm),locked=True,
+                            conflict='Premium required for Instant entries.'),pending=('Scalp' if pending.get('magic')==demo.MAGIC else 'Main') if pending else None,
                     positions=metrics.get('positions') if fresh else None,orders=metrics.get('orders') if fresh else None,
                     deals=metrics.get('deals',[]) if fresh else [],updated=metrics.get('updated_at') if fresh else None,
                     daily=min(state['daily_limit'],instant_demo.DAILY_RISK*100) if instant_demo_arm else state['daily_limit'],risk=state['risk_percent']))
@@ -929,6 +974,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         try:
             body=self.json_body()
+            if self.path in ('/api/instant-size','/api/instant-scalp') and not premium():
+                self.reply(403,{'error':'Instant Scalp requires active Premium.'})
+                return
             if self.path=='/api/instant-size':
                 with lock:
                     a=snapshot.get('account') or {}
@@ -979,6 +1027,9 @@ class Handler(BaseHTTPRequestHandler):
                     if not body['armed']:
                         stop_instant('Demo entries off; existing owned demo positions remain protected.',blocked=False)
                     else:
+                        if not premium():
+                            self.reply(403,{'error':'Instant Scalp requires active Premium.'})
+                            return
                         count=body.get('count')
                         max_lot=body.get('max_lot')
                         options=instant_demo.sizing_options(count,max_lot,body.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),body.get('sizing','auto'))
@@ -1012,6 +1063,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ('/api/member-control','/api/member-permit'):
                 if self.client_address[0] not in ('127.0.0.1','::1'):
                     self.reply(403,{'error':'Local connector required.'});return
+                if self.path=='/api/member-control' and state.get('member_permit')==body.get('account'):
+                    from premium_access import refresh_remote
+                    refresh_remote(DATA,body.get('account'))
                 with lock:
                     account=snapshot.get('account') or {}
                     if (snapshot.get('connection')!='connected' or not account.get('connected')

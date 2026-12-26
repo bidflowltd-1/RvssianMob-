@@ -125,7 +125,7 @@ def bot_panel(u,csrf,paid,paired,editable):
     choices=""
     for key,title,glyph,description in [
         ('main','Aurum Main','Bot','Gold and Bitcoin · Paper trading'),
-        ('scalp','Aurum Scalp','Zap','Gold · Scalp signals')]:
+        ('scalp','Aurum Scalp','Zap','Gold and Bitcoin · Scalp signals')]:
         saved=paid and bool(u[key])
         text=f"<span class='tile'>{icon(glyph)}</span><span><b>{title}</b><small>{description}</small></span>"
         if editable and paid:
@@ -140,6 +140,13 @@ def bot_panel(u,csrf,paid,paired,editable):
         choices+="<a class='jump' href='/?view=bots'>Manage choices "+icon("ArrowRight")+"</a>"
     else:
         choices+="<a class='jump' href='/?view=billing'>Explore Premium "+icon("ArrowRight")+"</a>"
+    if paid:
+        choices+="<h3>Premium desktop tools</h3>"
+        for title,glyph,detail in [
+            ("Instant Scalp","Zap","Gold and Bitcoin · MT5 demo entries"),
+            ("Aurum Trendline","Layers","M1, M15 and H1 · Research only")]:
+            choices+=f"<div class='choice'><span class='tile'>{icon(glyph)}</span><span><b>{title}</b><small>{detail}</small></span><span class='badge ok'>Premium</span></div>"
+        choices+="<p class='fine'>Open Instant Scalp or Research → Trendline on the paired desktop. Instant requires separate demo arming.</p>" if paired else "<p class='fine'>Pair your terminal to use these tools.</p>"
     if not paid:
         note="Premium unlocks bot selection and terminal pairing."
     elif not paired:
@@ -177,19 +184,26 @@ def terminal_panel(d,csrf,paid,status,full):
 
 
 def membership(u,csrf,paid,mode,price):
+    import stripe_checkout as stripe
     name="Premium" if paid else "Free membership"
     expiry="Access through "+date(u['until']) if paid else "Your free plan includes the market overview."
     action="Renew Premium" if paid else "Get Premium"
     if mode=="preview":
         checkout="<p>Checkout is disabled on this preview.</p>"
+    elif mode=='demo' and stripe.configured():
+        checkout="<p>Stripe test mode · UK cards · No real charge or automatic renewal.</p>"
+        checkout+=form('/checkout',csrf,"<input type='hidden' name='method' value='stripe_test'>",f"Test Stripe checkout · £{stripe.pence()/100:.2f}")
+    elif mode=='demo' and not stripe.simulator():
+        checkout="<p class='report'>Stripe requires a valid test key. Checkout disabled.</p>"
     elif mode=="demo":
-        checkout="<p class='report'>Test checkout only. No funds are required.</p>"+form("/checkout",csrf,"","Create test invoice")
+        checkout="<p class='report'>Stripe test key missing. Local simulation only. No funds are required.</p>"+form("/checkout",csrf,"","Create test invoice")
     else:
-        checkout=form("/checkout",csrf,"",action+" · Create invoice")
+        checkout=form("/checkout",csrf,"<input type='hidden' name='method' value='crypto'>",action+" · USDC on Solana")
+    display_price=f"£{stripe.pence()/100:.2f} test" if mode=='demo' and stripe.configured() else "US$"+esc(price)
     return f"""<div class="grid"><article><h2>{icon('ShieldCheck')}Current plan</h2>
         <h3>{name}</h3><p>{expiry}</p><small>{esc(u['email'])}</small></article>
-        <article><h2>{icon('Wallet')}Premium</h2><h3>US${esc(price)} / 30 days</h3>
-        <p>Includes Main paper trading, Scalp signals and Windows pairing. Payment uses USDC on Solana.</p>
+        <article><h2>{icon('Wallet')}Premium</h2><h3>{display_price} / 30 days</h3>
+        <p>Includes Main paper trading, Scalp signals, Premium desktop tools and Windows pairing.</p>
         {checkout}</article></div>"""
 
 
@@ -206,13 +220,13 @@ def dashboard(db,u,csrf,mode,price,view="overview"):
     if view=="overview":
         count=int(bool(u['main']))+int(bool(u['scalp'])) if paid else 0
         body="<div class='metrics'>"+metric('ShieldCheck','Membership',plan,'Until '+date(u['until']) if paid else 'Market access')
-        body+=metric('Layers','Bot choices',f'{count} of 2','Saved selections' if paid else 'Premium feature')
+        body+=metric('Layers','Saved switches',f'{count} of 2','Saved selections' if paid else 'Premium feature')
         body+=metric('Radio','Connector',status,'Last contact '+date(d['seen']) if paired else 'Windows terminal')+"</div>"
         body+="<div class='grid'>"+bot_panel(u,csrf,paid,paired,False)+terminal_panel(d,csrf,paid,status,False)+"</div>"
         body+="<div class='row'><h2>"+icon('Activity')+"Market updates</h2><a href='/?view=markets'>View markets →</a></div>"+markets(db)
     elif view=="bots":
         body="<div class='grid'>"+bot_panel(u,csrf,paid,paired,True)+terminal_panel(d,csrf,paid,status,False)+"</div>"
-        body+="<article><h2>How choices work</h2><p>Choose either bot, both or neither, then save. Keep the connector running and refresh to see its next report. Main uses paper mode. Scalp sends signals to the paired dashboard. Broker orders require separate controls on your Windows PC.</p></article>"
+        body+="<article><h2>How choices work</h2><p>Save your Main and Scalp selections here. Additional Premium tools use desktop controls. Keep the connector running and refresh to see its next report. Main uses paper mode. Scalp sends signals to the paired dashboard. Broker orders require separate controls on your Windows PC.</p></article>"
     elif view=="terminal":
         body="<div class='grid'>"+terminal_panel(d,csrf,paid,status,True)+"""<article>
             <h2>Connect your PC</h2><ol><li>Sign in to MT5 and check the account. Disarm the local bot and disable order sending.</li>
@@ -245,6 +259,10 @@ def table(headers,rows):
         "<tr>"+''.join("<td>"+c+"</td>" for c in row)+"</tr>" for row in rows)+"</tbody></table></div>"
 
 
+def invoice_amount(r):
+    return f"£{int(r['amount'])/100:.2f} · Stripe test" if r['mode']=='stripe_test' else 'US$'+esc(r['usd'])
+
+
 def invoice_rows(db,user=None):
     sql="SELECT i.*,m.email FROM invoices i JOIN members m ON m.id=i.uid"
     args=()
@@ -252,8 +270,8 @@ def invoice_rows(db,user=None):
         sql+=" WHERE i.uid=?"
         args=(user["id"],)
     items=db.execute(sql+" ORDER BY created DESC LIMIT 100",args).fetchall()
-    return table(["Invoice","Account","USD","Status","Created"],[
-        [f"<a href='/invoice?id={r['id']}'>{r['id'][:10]}</a>",esc(r["email"]),esc(r["usd"]),esc(r["status"]),date(r["created"])] for r in items])
+    return table(["Invoice","Account","Amount","Status","Created"],[
+        [f"<a href='/invoice?id={r['id']}'>{r['id'][:10]}</a>",esc(r["email"]),invoice_amount(r),esc(r["status"]),date(r["created"])] for r in items])
 
 
 def admin_page(db,csrf):
@@ -261,13 +279,24 @@ def admin_page(db,csrf):
        LEFT JOIN devices d ON m.id=d.uid ORDER BY m.id DESC""").fetchall()
     rows=[[esc(r['email']),('Premium' if r['until']>time() else 'Free'),date(r['until']),date(r['seen'])] for r in members]
     return page("Administration","<section><h2>Members</h2>"+
-                table(["Email","Membership","Expires","Connector last seen"],rows)+"</section><section><h2>Crypto invoices</h2>"+
+                table(["Email","Membership","Expires","Connector last seen"],rows)+"</section><section><h2>Payment invoices</h2>"+
                 invoice_rows(db)+"</section>")
 
 
 def invoice_page(r,csrf,admin=False,review=None,demo=False):
-    content=f"<article><small>Premium · 30 days</small><h2>US${esc(r['usd'])} in USDC</h2><p>Status · {esc(r['status'])}</p>"
-    if r['mode']=='demo':
+    content=f"<article><small>Premium · 30 days</small><h2>{invoice_amount(r)}</h2><p>Status · {esc(r['status'])}</p>"
+    if r['mode']=='stripe_test':
+        import stripe_checkout as stripe
+        content+="<p>Stripe sandbox · Test cards only · No real money.</p>"
+        if r['paid']:
+            content+="<p>Payment verified. Your test Premium membership has been extended by 30 days.</p><a href='/?view=bots'>Open My bots</a>"
+        elif r['provider']:
+            if r['status']=='waiting' and (r['expires'] or 0)>time() and stripe.valid_link(r['address']):
+                content+=f"<p><a class='jump' href='{esc(r['address'])}'>Continue to Stripe Checkout →</a></p>"
+            content+=form('/recheck',csrf,f"<input type='hidden' name='id' value='{esc(r['id'])}'>","Verify Stripe payment")
+        else:
+            content+="<p>Return to Membership to retry checkout.</p>"
+    elif r['mode']=='demo':
         content+="<p>Simulated invoice. No payment address is issued.</p>"
         if demo and not r['paid']:
             content+=form("/simulate",csrf,f"<input type='hidden' name='id' value='{r['id']}'>","Simulate payment confirmation")
@@ -283,4 +312,5 @@ def invoice_page(r,csrf,admin=False,review=None,demo=False):
         content+="<h2>Admin review</h2>"
         if review:content+="<p>"+esc(review['note'])+"</p>"
         content+=form("/review",csrf,f"<input type='hidden' name='id' value='{r['id']}'>"+field("Review note","note"),"Save note")
-    return page("Crypto invoice",content+"<p><small>Invoice "+esc(r['id'])+"</small></p></article>")
+    return page("Premium invoice",content+"<p><small>Invoice "+esc(r['id'])+"</small></p></article>")
+
