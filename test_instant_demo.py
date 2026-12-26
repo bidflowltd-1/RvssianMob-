@@ -70,6 +70,9 @@ class Tests(unittest.TestCase):
         self.assertIn('0 open, 1 pending',message)
         self.assertIn('BTCUSDm #987654 (Main)',message)
         self.assertFalse(self.m.sent)
+        self.m.orders[0].magic=0  # Manual Buy Limit has no Aurum magic number.
+        self.assertIn('manual or unlabelled',self.run_group(3))
+        self.assertFalse(self.m.sent)
         self.m.orders.clear()
         self.run_group(3)
         self.assertEqual(len(self.m.sent),3)

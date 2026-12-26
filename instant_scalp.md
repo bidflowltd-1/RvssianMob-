@@ -66,3 +66,5 @@ New submissions journal the child intent before sending and persist the returned
 ### Standard and Superficial isolation
 
 Standard remains the six-check entry policy with its original model and exit selection. Optional Superficial review, observation and evaluation errors suppress only Superficial candidates and retry after 30 seconds. Standard continues processing fresh quotes when its own reader and database are healthy. A shared broker exposure or an unresolved receipt still blocks new entries for either profile. The status message shows the first pending MT5 order's symbol, ticket and the owner inferred from its magic number. Inspect the ticket in MT5's Trade tab; Aurum does not automatically remove another order to make room for an Instant entry.
+
+The latest broker inventory and unresolved broker receipts are displayed separately from recorded 6/6 outcomes. A past blocked outcome remains in signal history even after exposure clears. A manually placed Gold or Bitcoin limit order counts as exposure while it is pending; no automatic cancellation is performed.

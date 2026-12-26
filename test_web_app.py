@@ -352,6 +352,29 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(server.instant_timing({},groups,now+11,3)['minute_wait_seconds'],0)
         daily=[dict(time=now-100,count=120,status='complete')]
         self.assertEqual(server.instant_timing({},daily,now,1)['daily_wait_seconds'],(int(now//86400)+1)*86400-now)
+    def test_instant_exposure_distinguishes_flat_pending_and_receipt(self):
+        now=__import__('time').time()
+        account=dict(account=42,server='Demo',connected=True)
+        trades=dict(account=42,server='Demo',updated_at=now,positions=[],orders=[])
+        state=dict(server.DEFAULT,hub_receipts={'Demo:42':dict(order=12345)})
+        with patch.multiple(server,snapshot=dict(account=account,connection='connected'),account_trades=trades,state=state):
+            report=server.instant_status()
+            self.assertEqual(report['exposure']['orders'],0)
+            self.assertTrue(report['hub_receipt'])
+            state['hub_receipts'].clear()
+            self.assertFalse(server.instant_status()['hub_receipt'])
+            trades['orders']=[dict(ticket=12345,symbol='BTCUSDm',source='Manual',side='Buy Limit')]
+            report=server.instant_status()
+            self.assertEqual(report['exposure']['orders'],1)
+            self.assertEqual(report['exposure']['pending'][0]['ticket'],12345)
+            trades['updated_at']=now-30
+            self.assertIsNone(server.instant_status()['exposure'])
+            trades.update(updated_at=now,account=43)
+            self.assertIsNone(server.instant_status()['exposure'])
+            trades['account']=42
+            server.snapshot['connection']='disconnected'
+            self.assertIsNone(server.instant_status()['exposure'])
+
     def test_instant_performance_fresh_matching_account_only(self):
         now=__import__('time').time()
         account=dict(account=42,server='Demo',connected=True)
