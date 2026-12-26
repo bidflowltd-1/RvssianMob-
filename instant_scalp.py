@@ -97,14 +97,14 @@ def net_r(side, entry, bid, ask, distance):
 def predict(weights, x):
     return sigmoid(sum(w*v for w,v in zip(weights,x)))
 
-def fit(rows):
+def fit(rows, horizon=HORIZON):
     """Regularized logistic probability of a profitable 90-second quote outcome.
     Hold out the final chronological 25%, with an embargo for overlapping labels.
     """
     if len(rows) < MIN_ROWS:
         return None, "Collecting evidence (%d/%d observations)." % (len(rows), MIN_ROWS)
     split = rows[int(len(rows)*.75)][0]
-    train = [r for r in rows if r[0]+HORIZON+MAX_GAP < split]
+    train = [r for r in rows if r[0]+horizon+MAX_GAP < split]
     test = [r for r in rows if r[0]>=split]
     if len(train)<150 or len(test)<50 or len({r[2]>0 for r in train})<2:
         return None, "Waiting for varied, independent training examples."
@@ -125,7 +125,9 @@ def fit(rows):
         return None, "Candidate rejected. "+evidence
     return w, "Validated candidate. "+evidence
 
+MID_HOLD=120
 RUNNER_HOLD=180
+PROFILES=('standard','superficial')
 RUNNER_TARGET=1.20
 RUNNER_THRESHOLD=.60
 
@@ -165,16 +167,130 @@ def observe_exits(path,stamp,bid,ask):
     """Both branches use the same executable quotes, spread and initial risk."""
     elapsed=stamp-path['start']
     r=path['side']*((bid if path['side']==1 else ask)-path['entry'])/path['distance']
-    for name,target in [('standard',.39),('extended',RUNNER_TARGET)]:
+    plans=[('standard',.39,HORIZON),('extended',RUNNER_TARGET,RUNNER_HOLD)]
+    if path.get('compare_mid'):
+        plans.append(('medium',RUNNER_TARGET,MID_HOLD))
+    for name,target,limit in plans:
         if name in path:continue
         stop=path.get(name+'_stop',-1.)
-        extend=name=='extended' and elapsed<RUNNER_HOLD and r>=.39 and stop>=.09
+        extend=name!='standard' and elapsed<limit and r>=.39 and stop>=.09
         if r<=stop or r>=target or (elapsed>=HORIZON and not extend):
             path[name]=min(target,r)-EXTRA_COST_R
         elif r>=.24:
-            gap=.30 if name=='extended' and r>=.54 else .15
+            gap=.30 if name!='standard' and r>=.54 else .15
             path[name+'_stop']=max(stop,r-gap)
-    return 'standard' in path and 'extended' in path
+    return all(name in path for name,_,_ in plans)
+
+
+def rolling_trends(history):
+    """Signed path efficiency over two and three minutes of past quotes."""
+    end=history[-1][0]
+    result=[]
+    for seconds in (MID_HOLD,RUNNER_HOLD):
+        start=end-seconds
+        points=[(t,(b+a)/2) for t,b,a in history if t>=start]
+        if len(points)<12 or points[0][0]-start>MAX_GAP:
+            return None
+        path=0.
+        for (t,a),(u,b) in zip(points,points[1:]):
+            if not 0<u-t<=MAX_GAP:return None
+            path+=abs(b-a)
+        result.append((points[-1][1]-points[0][1])/path if path else 0.)
+    return tuple(result)
+
+
+def fit_superficial(rows):
+    """One entry filter and two separate hold decisions, on the same quote paths."""
+    if len(rows)<MIN_ROWS or len({int(r[0]//86400) for r in rows})<3:
+        return {},f'Collecting {len(rows)}/{MIN_ROWS} comparisons across at least 3 UTC days.'
+    entry,entry_note=fit([(t,x,a) for t,x,a,b,c in rows],horizon=RUNNER_HOLD)
+    mid,mid_note=fit_continuation([(t,x,b-a) for t,x,a,b,c in rows])
+    long,long_note=fit_continuation([(t,x,c-b) for t,x,a,b,c in rows])
+    return dict(entry=entry,medium=mid,long=long),(
+        f'Entry: {entry_note} 120s vs 90s: {mid_note} 180s vs 120s: {long_note}')
+
+
+class SuperficialStudy:
+    """Independent training stream. Only the selected demo profile consumes its decisions."""
+    def __init__(self,db,symbol):
+        self.db,self.symbol=db,symbol
+        db.execute("""CREATE TABLE IF NOT EXISTS superficial_v1
+            (account TEXT, symbol TEXT, moment REAL, features TEXT, standard REAL,
+             medium REAL, extended REAL, PRIMARY KEY(account,symbol,moment))""")
+        self.switch(None)
+
+    def switch(self,account):
+        self.account=account
+        self.models={}
+        self.evidence='Waiting for fresh quotes.'
+        self.count=0
+        self.path=None
+        self.next_start=0
+        self.clear_signal()
+
+    def clear_signal(self):
+        self.trends=None
+        self.candidate=None
+        self.reason='Waiting for all six entry checks.'
+
+    def review(self,day):
+        cutoff=day*86400-RUNNER_HOLD-MAX_GAP
+        rows=self.db.execute("""SELECT moment,features,standard,medium,extended
+            FROM superficial_v1 WHERE account=? AND symbol=? AND moment>=? AND moment<?
+            ORDER BY moment DESC LIMIT 3000""",
+            (self.account,self.symbol,(day-30)*86400,cutoff)).fetchall()
+        self.models,self.evidence=fit_superficial([(t,json.loads(x),a,b,c) for t,x,a,b,c in reversed(rows)])
+        self.count=len(rows)+self.db.execute("""SELECT COUNT(*) FROM superficial_v1
+            WHERE account=? AND symbol=? AND moment>=?""",(self.account,self.symbol,cutoff)).fetchone()[0]
+        latest=self.db.execute("SELECT MAX(moment) FROM superficial_v1 WHERE account=? AND symbol=?",
+                               (self.account,self.symbol)).fetchone()[0]
+        if latest is not None:self.next_start=max(self.next_start,latest+RUNNER_HOLD+MAX_GAP)
+
+    def observe(self,stamp,bid,ask):
+        p=self.path
+        if not p or not observe_exits(p,stamp,bid,ask):return
+        inserted=self.db.execute("INSERT OR IGNORE INTO superficial_v1 VALUES(?,?,?,?,?,?,?)",
+            (self.account,self.symbol,p['start'],json.dumps(p['x']),p['standard'],p['medium'],p['extended']))
+        self.db.commit()
+        self.count+=inserted.rowcount
+        self.path=None
+
+    def evaluate(self,base,f):
+        side=base['direction']
+        if not self.trends or not all(side*v>=.15 for v in self.trends):
+            self.reason='Waiting for both 2m and 3m trends to confirm the entry.'
+            return
+        x=continuation_vector(f,side)+[side*v for v in self.trends]
+        stamp=base['stamp']
+        # Collect before the new learned veto so rejection cannot censor future labels.
+        if not self.path and stamp>=self.next_start:
+            self.path=dict(start=stamp,side=side,entry=base['price'],distance=base['distance'],
+                           x=x,compare_mid=True)
+            self.next_start=stamp+RUNNER_HOLD+MAX_GAP
+        def score(name):
+            model=self.models.get(name)
+            return predict(model,x) if model else None
+        entry=score('entry')
+        if entry is not None and entry<RUNNER_THRESHOLD:
+            self.reason='The 2m / 3m entry model rejected this signal.'
+            return
+        mid,long=score('medium'),score('long')
+        hold=HORIZON
+        if (side*f['efficiency']>=.35 and f['spread_shock']<=1.5
+                and mid is not None and mid>=RUNNER_THRESHOLD):
+            hold=RUNNER_HOLD if long is not None and long>=RUNNER_THRESHOLD else MID_HOLD
+        self.candidate=dict(base,profile='superficial',hold_seconds=hold,runner=hold>HORIZON,
+                            runner_score=mid if hold>HORIZON else None,long_score=long,
+                            trend_120=self.trends[0],trend_180=self.trends[1])
+        self.reason=f'2m and 3m confirmed · {hold}s maximum hold.'
+
+    def snapshot(self):
+        return dict(account=self.account,trend_120=self.trends[0] if self.trends else None,
+                    trend_180=self.trends[1] if self.trends else None,comparisons=self.count,
+                    validated={k:bool(self.models.get(k)) for k in ('entry','medium','long')},
+                    evidence=self.evidence,reason=self.reason,
+                    candidate=dict(self.candidate) if self.candidate else None)
+
 
 class Engine:
     def __init__(self, db, symbol=SYMBOL):
@@ -200,6 +316,7 @@ class Engine:
         db.execute("UPDATE batches SET reason='Interrupted; outcome unknown',closed=? WHERE closed IS NULL",(time.time(),))
         db.commit()
         self.account=None
+        self.superficial=SuperficialStudy(db,symbol)
         self.path=None
         self.next_path=0
         self.runner_model=None
@@ -236,6 +353,8 @@ class Engine:
 
     def reset_stream(self, now, reason):
         self.close(now,None,reason)
+        self.superficial.path=None
+        self.superficial.clear_signal()
         self.path=None
         self.runner_score=None
         self.history.clear()
@@ -253,6 +372,7 @@ class Engine:
         day=int(now//86400)
         if self.model_day==day:
             return
+        self.superficial.review(day)
         pairs=self.db.execute("SELECT moment,features,extended-standard FROM continuation_v1 "
             "WHERE account=? AND symbol=? AND moment>=? AND moment<? ORDER BY moment DESC LIMIT 3000",
             (self.account,self.symbol,(day-30)*86400,day*86400-RUNNER_HOLD-MAX_GAP)).fetchall()
@@ -297,6 +417,7 @@ class Engine:
         self.quote_available=q is not None
         account="%s:%s"%(report.get("server"),report.get("account"))
         if not q:
+            self.superficial.clear_signal()
             if self.last_tick is not None and now-self.last_tick>MAX_GAP:
                 self.reset_stream(now,"Feed interrupted; simulated exit unknown.")
             self.status=f"Waiting for fresh {self.symbol} quotes."
@@ -308,6 +429,7 @@ class Engine:
         if account!=self.account:
             self.reset_stream(now,"Account changed; simulated exit unknown.")
             self.account=account
+            self.superficial.switch(account)
             self.next_path=0
             self.runner_model=None
             self.runner_count=0
@@ -321,6 +443,8 @@ class Engine:
         if self.last_tick is not None and stamp<=self.last_tick:
             return
         self.last_tick=stamp
+        self.superficial.clear_signal()
+        self.superficial.observe(stamp,bid,ask)
         self.runner_score=None
         if self.path and observe_exits(self.path,stamp,bid,ask):
             p=self.path
@@ -369,6 +493,7 @@ class Engine:
             self.status="Collecting five minutes of fresh quote history."
             self.decision="Wait"
             return
+        self.superficial.trends=rolling_trends(self.history)
         self.flow=f["pressure"]
         direction,self.factors=entry_factors(f)
         self.size_sample=dict(account=self.account,stamp=stamp,direction=direction,distance=f['distance'])
@@ -399,6 +524,7 @@ class Engine:
         self.candidate=dict(account=self.account,symbol=self.symbol,stamp=stamp,direction=direction,
                             runner=extend,runner_score=self.runner_score,
                             price=ask if direction==1 else bid,distance=f['distance'])
+        self.superficial.evaluate(self.candidate,f)
         if not enabled:
             self.status="Research running. Waiting for MT5 execution."
             return
@@ -452,6 +578,7 @@ class Engine:
         return dict(symbol=self.symbol,enabled=enabled,count=count,decision=self.decision,status=self.status,
                     pressure=self.flow,probability=self.probability,evidence=self.evidence,
                     factors=dict(self.factors),readiness=self.readiness(),budget=self.budget(self.last_now),
+                    superficial=self.superficial.snapshot(),
                     continuation=dict(pairs=self.runner_count,evidence=self.runner_evidence,validated=bool(self.runner_model),
                                       score=self.runner_score if self.candidate else None,extended=bool(self.candidate and self.candidate.get('runner'))),
                     size_sample=getattr(self,'size_sample',None) if self.factors else None,
@@ -540,11 +667,17 @@ class Observer:
         for worker in self.markets.values():worker.stop.set()
         for worker in self.markets.values():worker.close()
 
-def choose_candidate(research,account,armed_at,now,last_symbol=None):
+def choose_candidate(research,account,armed_at,now,last_symbol=None,profile="standard"):
     """Fresh qualifying candidates only; alternate ties rather than compare unrelated models."""
     key=f"{account[1]}:{account[0]}"
     candidates=[]
-    for symbol,c in research.get('candidates',{}).items():
+    if profile not in PROFILES:return None
+    source=research.get('candidates',{})
+    if profile=='superficial':
+        source={symbol:(market.get('superficial') or {}).get('candidate')
+                for symbol,market in research.get('markets',{}).items()}
+    for symbol,c in source.items():
+        if not c or c.get('profile','standard')!=profile:continue
         if (symbol in SYMBOLS and c.get('symbol')==symbol and c.get('account')==key
                 and -1<=now-c.get('stamp',0)<=3 and c['stamp']>armed_at):
             candidates.append(c)

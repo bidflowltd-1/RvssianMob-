@@ -1,6 +1,18 @@
 # Instant Scalp: MT5 execution modes
 
-## Continuation research and demo exits
+## Superficial Mode (optional, MT5 Demo only)
+
+On the host, open **Instant Scalp → Instant strategy → Superficial Mode · 2m + 3m** while disarmed. **Save demo settings** stores the profile per account without authorizing orders. The Engine Hub reuses the saved choice. Existing installations default to Standard. Switching profiles never changes an existing group's exit policy. Both profiles share position limits, attempt budgets, broker protections and the daily loss guard.
+
+Superficial requires all six Standard checks and respects the original entry veto. It also calculates signed efficiency from rolling 120-second and 180-second windows of observed quote midpoints. Each move divided by total absolute movement must reach 0.15 in the proposed direction. A flat or incomplete window, stale signal or disagreement blocks that entry. These are rolling windows, not fixed broker candles. If an additional entry model validates, it can veto signals below 0.60. Before validation the directional filters apply and Superficial uses a 90-second limit.
+
+The two quote observers collect separate account and market comparisons even while disarmed. A qualifying path compares the ordinary 90-second exit with protected 120- and 180-second plans using identical bid/ask quotes, trailing logic and cost allowance. Each path starts at least 190 seconds after the previous start. A restart, account change or gap longer than ten seconds discards unfinished paths. No orders are needed. Existing two-way comparisons lack the third time window and are kept separate.
+
+The first fresh quotes each UTC day trigger review of up to 3,000 eligible comparisons from the prior 30 days. At least 240 are required across three UTC days. The most recent quarter is held out chronologically with a 190-second gap before it. The entry model tests the standard exit result. Separate continuation models compare 120 against 90 and 180 against 120. Each step requires improved probability accuracy and positive incremental results, including after excluding the largest gain. A model can lose eligibility at the next review. See **Learning and entry attempts** for details.
+
+A 120-second limit requires a validated first extension, score of at least 0.60, strong efficiency and controlled spread. A 180-second limit also needs the second validated extension and score. After 90 seconds, the existing broker stop must lock at least 0.09R and movement must still be at least 0.39R. Stops only tighten. Stops, targets and loss of protection can end a trade earlier. Time limits are enforced by the running host when valid quotes and broker execution are available. These experimental thresholds and quote-path results do not establish profitability.
+
+## Standard continuation research and demo exits
 
 For each account and market, qualifying signals start non-overlapping paired quote paths at least 190 seconds apart. A gap over ten seconds, account change or restart discards an unfinished comparison. R is the initial stop distance. The baseline uses a 0.39R target and 90 seconds. The alternative uses 1.20R and at most 180 seconds. Both use executable bid/ask quotes, a 0.04R cost allowance, and a tightening stop from 0.24R. The alternative allows a 0.30R trailing gap above 0.54R without loosening an existing stop. Beyond 90 seconds the trade must maintain at least 0.39R movement and a stop locking at least 0.09R. Broker fills, gaps, fees and worker latency can differ from sampled paths.
 

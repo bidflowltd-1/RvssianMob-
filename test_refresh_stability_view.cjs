@@ -49,8 +49,8 @@ let controlReady=true;
 const formEnv={$:formGet,document:{createElement(tag){return {...formNode(),tag}},createTextNode(textContent){return {textContent}}},
  instantPanel:{querySelector:sel=>formGet(sel.slice(1))},location:{hash:'#instant',hostname:'localhost'},
  setText(id,text){formGet(id).textContent=text},expectedAccount:{account:42,server:'Demo'},
- liveData:{},feedFresh:()=>controlReady,quoteFresh:()=>controlReady,liveClock:()=>1000,marketState:()=>controlReady?'live':'delayed',
- instantControlReady:()=>controlReady,clearTimeout(){},setTimeout(){return 1},stamp:String};
+ liveData:{premium_tools:true},feedFresh:()=>controlReady,quoteFresh:()=>controlReady,liveClock:()=>1000,marketState:()=>controlReady?'live':'delayed',
+ premiumControlReady:()=>controlReady,clearTimeout(){},setTimeout(){return 1},stamp:String};
 vm.runInNewContext(code.slice(code.indexOf('let instantPending='),code.indexOf("instantPanel.querySelector('#instantMode').onchange")),formEnv);
 formGet('instantMode').value='demo';
 const current={model:'test',status:'Ready',markets:{},demo:{account:'Demo:42',armed:false,count:3,max_lot:.1,group_lots:1,sizing:'fixed',day_limit:120,
@@ -72,3 +72,38 @@ formEnv.resetInstantView();
 assert.equal(formGet('instantLot').value,'');assert.equal(formGet('instantDailyLimit').value,'120');
 assert.equal(formGet('instantSave').disabled,true);assert.ok(!formGet('instantBtcPerf').children.some(n=>n.textContent==='Completed positions: 10'));
 console.log('Instant draft, enabled inputs, stale history, blocked actions, recovery and private data reset passed');
+
+// Exercise the guard from dashboard.js with the real access + freshness functions.
+// A stub for that guard previously hid a missing function on the installed page.
+const guardEnv={performance:{now:()=>0}};
+vm.runInNewContext(code.slice(code.indexOf('let liveData='),code.indexOf('function quoteFresh(')),guardEnv);
+vm.runInNewContext(code.slice(code.indexOf('function instantControlReady(){'),code.indexOf('function sizingForm(){')),guardEnv);
+vm.runInNewContext("liveData={account:42,server:'Demo',premium_tools:true,reader_running:true};observePremiumAccess(liveData)",guardEnv);
+assert.equal(guardEnv.instantControlReady(),true);
+vm.runInNewContext("liveData.stale=true",guardEnv);
+assert.equal(guardEnv.instantControlReady(),false);
+vm.runInNewContext("liveData.stale=false;expectedAccount={account:43,server:'Demo'}",guardEnv);
+assert.equal(guardEnv.instantControlReady(),false);
+const study={account:'Demo:42',comparisons:250,trend_120:.5,trend_180:.2,reason:'2m and 3m confirmed · 120s maximum hold.',
+  validated:{medium:true,long:false},evidence:'Test comparisons',candidate:{account:'Demo:42',stamp:1000,symbol:'BTCUSDm',direction:1}};
+const active={...current,demo:{...current.demo,profile:'superficial'},markets:{BTCUSDm:{decision:'Buy',
+  readiness:{available:true,evaluated:true,passed:6,as_of:1000},superficial:study}}};
+formEnv.drawInstant(active);
+assert.equal(formGet('instantProfile').value,'superficial');
+assert.equal(formGet('instantProfileNote').hidden,false);
+assert.match(formGet('instantBtcLearn').textContent,/2m up · 3m up · 120s eligible/);
+assert.match(formGet('instantBtcDecision').textContent,/Buy · .*120s/);
+assert.match(formGet('instantEvidence').textContent,/Test comparisons/);
+study.candidate.stamp=990;
+formEnv.drawInstant(active);
+assert.match(formGet('instantBtcDecision').textContent,/Wait · Waiting for a new signal/);
+study.candidate=null;study.trend_180=-.4;study.reason='Waiting for both trends.';
+formEnv.drawInstant(active);
+assert.match(formGet('instantBtcDecision').textContent,/Wait · Waiting for both trends/);
+assert.match(formGet('instantBtcLearn').textContent,/2m up · 3m down/);
+formGet('instantProfile').value='standard';run('instantDraftDirty=true');formEnv.drawInstant(active);
+assert.equal(formGet('instantProfile').value,'standard');
+formEnv.drawInstant({...active,demo:{...active.demo,armed:true}});
+assert.equal(formGet('instantProfile').value,'superficial');
+assert.equal(formGet('instantProfile').disabled,true);
+console.log('Instant guard, Superficial confirmation, expiry, draft and arm lock passed');

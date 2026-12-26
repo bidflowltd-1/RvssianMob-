@@ -1,20 +1,20 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const code=fs.readFileSync(path.join(__dirname,'dashboard.js'),'utf8');
-const ids=['instantLot','instantCount','instantGroupLots','instantSizing','instantDailyLimit','instantLotLabel','sizeGold','sizeBTC','sizeNote','instantMatchGroup','instantSave','instantMode'];
+const ids=['instantProfile','instantProfileNote','instantLot','instantCount','instantGroupLots','instantSizing','instantDailyLimit','instantLotLabel','sizeGold','sizeBTC','sizeNote','instantMatchGroup','instantSave','instantMode'];
 const nodes=Object.fromEntries(ids.map(id=>[id,{value:'',addEventListener(){}}]));
 const account={server:'Demo',account:42};
 Object.assign(nodes.instantLot,{value:'0.2'});nodes.instantCount.value='3';nodes.instantGroupLots.value='0.1';
-nodes.instantSizing.value='fixed';nodes.instantDailyLimit.value='240';nodes.instantMode.value='demo';
+nodes.instantProfile.value='superficial';nodes.instantSizing.value='fixed';nodes.instantDailyLimit.value='240';nodes.instantMode.value='demo';
 let requests=[],notices=[];
 const env={$:id=>nodes[id],instantPanel:{querySelector:s=>nodes[s.slice(1)]},instantData:{demo:{
   account:'Demo:42',armed:false,max_position_lots:1,max_group_lots:1,max_day_limit:1200,
-}},instantPending:false,instantCurrent:true,instantControlReady:()=>true,instantGeneration:0,token:'session',instantDraftDirty:false,sizingRevision:0,sizingTimer:null,expectedAccount:account,
+}},instantPending:false,instantCurrent:true,premiumControlReady:()=>true,feedFresh:()=>true,liveData:{premium_tools:true},instantGeneration:0,token:'session',instantDraftDirty:false,sizingRevision:0,sizingTimer:null,expectedAccount:account,
 location:{hash:'#instant',hostname:'localhost'},setText:(id,value)=>nodes[id].textContent=value,
 clearTimeout(){},setTimeout(){return 1},notice:s=>notices.push(s),pollInstant:async()=>{},
 api:async(route,body)=>{requests.push({route,body});return {account:body.account,armed:false,...body}},
 drawInstant:data=>{env.instantData=data}};
-vm.runInNewContext(code.slice(code.indexOf('function sizingForm(){'),code.indexOf('function drawInstantMode(){')),env);
+vm.runInNewContext(code.slice(code.indexOf('function instantControlReady(){'),code.indexOf('function drawInstantMode(){')),env);
 const evaluate=s=>vm.runInNewContext(s,env);
 assert.equal(evaluate('sizingError(sizingForm())'),'');
 evaluate('previewLots(true)');
@@ -36,6 +36,7 @@ vm.runInNewContext(code.slice(code.indexOf("instantPanel.querySelector('#instant
  assert.equal(requests.length,1);
  assert.equal(requests[0].route,'instant-settings');
  assert.equal(requests[0].body.day_limit,240);
+ assert.equal(requests[0].body.profile,'superficial');
  assert.equal(requests[0].body.max_lot,.2);
  assert.equal(requests[0].body.group_lots,.6);
  assert.equal(requests[0].body.armed,undefined);

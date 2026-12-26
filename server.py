@@ -30,7 +30,7 @@ from outcome_model import MIN_TARGET_PROBABILITY
 
 import demo_execution as demo
 import instant_demo
-from instant_scalp import choose_candidate
+from instant_scalp import choose_candidate, PROFILES
 instant_demo_arm={}
 instant_demo_status={'armed':False,'message':'Demo entries off.','open':0,'stop_reason':None,'stopped_at':None,'last_entry_wait':None,'last_entry_wait_at':None}
 demo_arm={}
@@ -186,6 +186,10 @@ def size_preview(account,options):
 def instant_settings(body, account):
     options=instant_demo.sizing_options(body.get('count'),body.get('max_lot'),
                 body.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),body.get('sizing','auto'))
+    preferences=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
+    profile=body.get('profile',preferences.get('profile','standard'))
+    if profile not in PROFILES:raise ValueError('Choose Standard or Superficial Mode.')
+    options['profile']=profile
     options['day_limit']=instant_demo.validate_day_limit(
         body.get('day_limit',instant_demo.configured_day_limit(state,account)))
     return options
@@ -208,7 +212,8 @@ def instant_status():
     if all(account):
         prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
         selected=instant_demo_arm if instant_demo_arm.get('account')==account else prefs
-        report.update(count=selected.get('count',3),max_lot=selected.get('max_lot'))
+        report.update(count=selected.get('count',3),max_lot=selected.get('max_lot'),
+                      profile=selected.get('profile','standard'))
         day_limit=instant_demo.configured_day_limit(state,account)
         report.update(group_lots=selected.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),
                       sizing=selected.get('sizing','auto'),account=instant_demo.identity(account))
@@ -235,7 +240,7 @@ def instant_status():
         report['timing']=instant_timing(book,groups,now,report['count'],day_limit)
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=day_limit)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):
@@ -311,16 +316,18 @@ def process_instant(account):
         if research.get('enabled') or research.get('batch'):
             raise RuntimeError('Paper batch active; Instant demo disarmed.')
         last_symbol=instant_demo.group_symbol(groups[-1]) if groups else None
-        candidate=choose_candidate(research,account,instant_demo_arm['at'],time.time(),last_symbol)
+        profile=instant_demo_arm.get('profile','standard')
+        candidate=choose_candidate(research,account,instant_demo_arm['at'],time.time(),last_symbol,profile)
         if not candidate:
-            instant_demo_status['message']='Waiting for a fresh Gold or Bitcoin signal.'
+            instant_demo_status['message']=('Waiting for a fresh signal with 2m and 3m confirmation.'
+                if profile=='superficial' else 'Waiting for a fresh Gold or Bitcoin signal.')
             return
         wait=hub_wait(broker,account) if state.get('hub_receipts',{}).get(key) or state.get('hub_demo') or demo_arm else None
         if wait:
             instant_demo_status['message']=wait
             return
         instant_demo_status['message']=instant_demo.run(broker.for_symbol(candidate['symbol']),account,candidate,
-              instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log,entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
+              instant_demo_arm['at'],instant_demo_arm['count'],state,write_state,log,profile=profile,entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
               group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'))
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
         if groups and groups[-1].get('outstanding'):
