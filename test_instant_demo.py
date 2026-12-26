@@ -330,6 +330,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(size_result(inputs,5,.1)['volume'],.02)
         self.assertEqual(size_result(inputs,5,.05,.25,'fixed')['volume'],.05)
         self.assertEqual(size_result(inputs,5,.055,.5,'fixed')['volume'],.05)
+        self.assertEqual(size_result(inputs,2,.25,.5,'fixed')['volume'],.25)
+        self.assertEqual(size_result(inputs,2,None,.5,'auto')['volume'],.10)
+        self.assertEqual(size_result(dict(inputs,risk=4),2,.25,.5,'fixed')['volume'],.02)
         self.assertEqual(size_result(dict(inputs,risk=6),5,.05,.25,'fixed')['volume'],.01)
         self.assertEqual(size_result(dict(inputs,remaining=2),5,.05,.25,'fixed')['volume'],0)
         self.assertIsNone(size_result(None,5,.05,.25,'fixed')['volume'])
@@ -343,6 +346,10 @@ class Tests(unittest.TestCase):
         self.assertEqual(g['sized']['total'],.25)
         self.assertEqual([r['volume'] for r in self.m.sent],[.05]*5)
 
+    def test_larger_explicit_demo_request_preserves_group_and_risk(self):
+        run(self.a,ACCOUNT,self.c,NOW-1,2,self.state,self.save,self.log,max_lot=.2,group_lots=.4,sizing='fixed')
+        self.assertEqual([r['volume'] for r in self.m.sent],[.2,.2])
+
     def test_explicit_lot_cap_never_exceeds_auto_risk(self):
         result=run(self.a,ACCOUNT,self.c,NOW-1,3,self.state,self.save,self.log,max_lot=.02)
         self.assertIn('3 individual',result)
@@ -353,7 +360,7 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.m.sent)
     def test_invalid_lot_cap_is_rejected(self):
         with self.assertRaises(RuntimeError):
-            run(self.a,ACCOUNT,self.c,NOW-1,3,self.state,self.save,self.log,max_lot=.2)
+            run(self.a,ACCOUNT,self.c,NOW-1,3,self.state,self.save,self.log,max_lot=1.1)
         self.assertFalse(self.m.sent)
     def test_broker_python_package_missing_symbol_flags(self):
         self.assertFalse(hasattr(self.m,'SYMBOL_FILLING_FOK'))
@@ -529,6 +536,23 @@ class Tests(unittest.TestCase):
         self.state={"instant_demo_ledger":{identity(ACCOUNT):{"groups":[dict(symbol="XAUUSDm",time=NOW-10,stamp=NOW-10,count=10,status="complete")],"exits":{},"last_flat":0}}}
         self.assertIn("limit",run(a,ACCOUNT,c,NOW-1,3,self.state,self.save,self.log))
         self.assertFalse(self.m.sent)
+    def test_daily_attempt_limit_is_account_specific_without_reset(self):
+        from instant_demo import configured_day_limit,validate_day_limit,MAX_DAY
+        key=identity(ACCOUNT)
+        groups=[dict(symbol="XAUUSDm" if i%2 else "BTCUSDm",time=NOW-120-i,
+                     stamp=NOW-120-i,count=count,status="complete") for i,count in enumerate([10]*11+[9])]
+        book=dict(groups=groups,exits={},last_flat=0)
+        self.state={"instant_demo_ledger":{key:book}}
+        self.assertEqual(budget(book,NOW),(0,119))
+        self.assertIn("limit",self.run_group())
+        self.assertFalse(self.m.sent)
+        self.state["instant_demo_preferences"]={key:{"day_limit":150}}
+        self.assertEqual(configured_day_limit(self.state,(456,"Other")),MAX_DAY)
+        self.assertEqual(configured_day_limit(self.state,ACCOUNT),150)
+        self.assertIn("3 individual",self.run_group())
+        self.assertEqual(budget(book,NOW),(3,122))
+        for limit in (0,1201,1.5,True,"150",None):
+            with self.assertRaises(ValueError):validate_day_limit(limit)
     def test_btc_management_does_not_clear_gold(self):
         self.run_group(1)
         a,c=self.btc()
