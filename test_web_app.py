@@ -39,6 +39,18 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(server.size_preview(ACCOUNT,options)['XAUUSDm']['volume'],.05)
             self.assertIsNone(server.size_preview(ACCOUNT,options)['BTCUSDm']['volume'])
             self.assertIsNone(server.size_preview((124,'Other'),options)['XAUUSDm']['volume'])
+            # The same fresh broker cache supports a draft risk change without writing or trading.
+            risk_options=dict(count=10,max_lot=.1,group_lots=.1,sizing='fixed',auto_group=True)
+            base=server.size_preview(ACCOUNT,risk_options)['XAUUSDm']
+            higher=server.size_preview(ACCOUNT,dict(risk_options,group_risk_percent=.5))['XAUUSDm']
+            self.assertLess(base['volume'],higher['volume'])
+            self.assertEqual(higher['volume'],.1)
+            self.assertEqual(higher['requested_total'],1.)
+            self.assertEqual(higher['group_cap'],1.)
+            server.state['daily_limit']=.05
+            limited=server.size_preview(ACCOUNT,dict(risk_options,group_risk_percent=.5))['XAUUSDm']
+            self.assertLess(limited['volume'],higher['volume'])
+            self.assertEqual(limited['effective_daily_risk_percent'],.05)
             clock.return_value=NOW+5
             self.assertIsNone(server.size_preview(ACCOUNT,options)['XAUUSDm']['volume'])
             self.assertFalse(adapter.mt5.sent)
@@ -69,6 +81,15 @@ class WebAppTests(unittest.TestCase):
             with urlopen(Request(self.url+'/api/engine-hub',headers=headers)) as resp:hub=json.load(resp)
             self.assertTrue(hub['main_demo'] and hub['instant']['armed'] and hub['scalp'])
             self.assertEqual(hub['daily'],.5)
+            post('instant-demo',armed=False)
+            post('instant-settings',account='Demo:42',count=10,max_lot=.1,sizing='fixed',auto_group=True,
+                 group_lots=.1,group_risk_percent=.25,daily_risk_percent=.75)
+            post('instant-demo',count=10,max_lot=.1,sizing='fixed',auto_group=True,group_lots=1,**body)
+            with urlopen(Request(self.url+'/api/engine-hub',headers=headers)) as resp:hub=json.load(resp)
+            self.assertEqual(hub['daily'],.75)
+            self.assertEqual(hub['instant']['group_risk_percent'],.25)
+            self.assertEqual(hub['instant']['group_lots'],1.)
+            self.assertEqual(server.hub_gate(Mock(),pair,526041,'limit',1),.75)
             post('hub-main',armed=False)
             self.assertFalse(state['armed'])
             self.assertTrue(server.demo_arm and server.instant_demo_arm)
@@ -332,6 +353,16 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(saved['group_lots'],.6)
             self.assertEqual(state['instant_demo_preferences']['Demo:42']['day_limit'],240)
             self.assertEqual(len(groups),12)
+            custom=post('instant-settings',dict(body,group_lots=.01,auto_group=True,group_risk_percent=.25,daily_risk_percent=.75))
+            self.assertEqual(custom['group_lots'],.6)
+            self.assertTrue(custom['auto_group'])
+            self.assertEqual(custom['group_risk_percent'],.25)
+            self.assertEqual(custom['daily_risk_percent'],.75)
+            self.assertFalse(custom['armed'])
+            self.assertEqual(custom['budget']['positions_today'],119)
+            for bad in (dict(body,group_risk_percent=1.01),dict(body,daily_risk_percent=0),
+                        dict(body,auto_group='yes'),dict(body,sizing='auto',auto_group=True)):
+                with self.assertRaises(HTTPError):post('instant-settings',bad)
             for bad in (dict(body,day_limit=1201),dict(body,account='Other:42'),dict(body,max_lot=1.01)):
                 with self.assertRaises(HTTPError):post('instant-settings',bad)
             with self.assertRaises(HTTPError):post('instant-settings',body,'https://remote.example')

@@ -57,9 +57,25 @@ const current={model:'test',status:'Ready',markets:{},demo:{account:'Demo:42',ar
  performance:{currency:'USD',markets:{BTCUSDm:{closed:10,wins:5,losses:5,breakeven:0,win_rate:.5,net:1,costs:0,closed_drawdown:0,average_hold_seconds:45,excluded_incomplete:0}}}}};
 const run=expr=>vm.runInNewContext(expr,formEnv);
 run('instantCurrent=true');formEnv.drawInstant(current);
+assert.equal(formGet('instantGroupRisk').value,'0.1');
+assert.equal(formGet('instantDailyRisk').value,'0.5');
+formGet('instantCount').value='10';formGet('instantLot').value='0.1';formGet('instantAutoGroup').checked=true;
+formGet('instantGroupLots').value='0.1';
+run('previewLots(true)');
+assert.equal(formGet('instantGroupLots').value,'1');
+assert.equal(formGet('instantGroupLots').disabled,true);
+assert.match(formGet('instantLotMath').textContent,/0.1 × 10 = 1 total lots/);
+run("drawSizeResult('sizeBTC',{requested_each:.1,requested_total:1,volume:.01,total:.1,reason:'Equity risk limit',estimated_stop_loss:3.6,requested_stop_loss:36,group_risk_budget:3.6,daily_remaining:18,currency:'USD'},sizingForm())");
+assert.match(formGet('sizeBTC').textContent,/Requested: 0.1 × 10 = 1 lots.*Estimated approval: 0.01 × 10 = 0.1 lots/);
+assert.match(formGet('sizeBTCReason').textContent,/Equity risk limit/);
+assert.match(formGet('sizeBTCRisk').textContent,/Planned group stop loss: 3.60 USD/);
+formGet('instantAutoGroup').checked=false;
+formGet('instantGroupRisk').value='0.25';formGet('instantDailyRisk').value='0.75';
 formGet('instantLot').value='0.37';formGet('instantDailyLimit').value='240';run('instantDraftDirty=true');
 controlReady=false;formEnv.markInstantDelayed('Network interrupted');
 assert.equal(formGet('instantLot').value,'0.37');assert.equal(formGet('instantDailyLimit').value,'240');
+assert.equal(formGet('instantGroupRisk').value,'0.25');assert.equal(formGet('instantDailyRisk').value,'0.75');
+assert.equal(formGet('sizeBTCRisk').textContent,'');
 assert.equal(formGet('instantLot').disabled,false);assert.equal(formGet('instantSave').disabled,true);
 assert.equal(formGet('instantDemo').disabled,true);assert.match(formGet('instantPerfStatus').textContent,/Last displayed/);
 assert.ok(formGet('instantBtcPerf').children.some(n=>n.textContent==='Completed positions: 10'));
@@ -70,6 +86,7 @@ assert.equal(formGet('instantSave').disabled,false);assert.match(formGet('instan
 assert.ok(formGet('instantBtcPerf').children.some(n=>n.textContent==='Completed positions: 10'));
 formEnv.resetInstantView();
 assert.equal(formGet('instantLot').value,'');assert.equal(formGet('instantDailyLimit').value,'120');
+assert.equal(formGet('instantGroupRisk').value,'0.1');assert.equal(formGet('instantDailyRisk').value,'0.5');
 assert.equal(formGet('instantSave').disabled,true);assert.ok(!formGet('instantBtcPerf').children.some(n=>n.textContent==='Completed positions: 10'));
 console.log('Instant draft, enabled inputs, stale history, blocked actions, recovery and private data reset passed');
 

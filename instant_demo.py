@@ -477,62 +477,100 @@ DEFAULT_POSITION_LIMIT=.10
 MAX_POSITION_LOTS=1.0
 DEMO_GROUP_LIMIT=1.0
 
-def sizing_options(count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto'):
+# Percent inputs, not fractions; defaults preserve the original policy.
+MAX_DEMO_RISK_PERCENT = 1.0
+DEFAULT_GROUP_RISK_PERCENT = GROUP_RISK*100
+DEFAULT_DAILY_RISK_PERCENT = DAILY_RISK*100
+
+def risk_options(group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT):
+    for value,name in ((group_risk_percent,'Group equity risk'),(daily_risk_percent,'Daily loss limit')):
+        if type(value) not in (int,float) or not isfinite(value) or not 0<value<=MAX_DEMO_RISK_PERCENT:
+            raise ValueError(f"{name} must be greater than zero and at most {MAX_DEMO_RISK_PERCENT:g}% on demo.")
+    return dict(group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
+
+def sizing_options(count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',auto_group=False):
     if type(count) is not int or not 1<=count<=MAX_GROUP:
         raise ValueError("Invalid Instant group size.")
     if sizing not in ('auto','fixed') or (sizing=='fixed' and max_lot is None):
         raise ValueError("Choose automatic sizing or enter a fixed lot request.")
-    for value,limit,name in ((group_lots,DEMO_GROUP_LIMIT,'Group cap'),(max_lot,MAX_POSITION_LOTS,'Position size')):
-        if value is None and name=='Position size':continue
-        if type(value) not in (int,float) or not isfinite(value) or not 0<value<=limit:
-            raise ValueError(f"{name} must be greater than zero and at most {limit:.2f}.")
-    return dict(count=count,max_lot=max_lot,group_lots=group_lots,sizing=sizing)
+    if type(auto_group) is not bool or (auto_group and sizing!='fixed'):
+        raise ValueError("Automatic group cap requires fixed lot sizing.")
+    if max_lot is not None and (type(max_lot) not in (int,float) or not isfinite(max_lot) or not 0<max_lot<=MAX_POSITION_LOTS):
+        raise ValueError(f"Position size must be greater than zero and at most {MAX_POSITION_LOTS:.2f}.")
+    if auto_group:
+        group_lots=min(DEMO_GROUP_LIMIT,round(count*max_lot,8))
+    if type(group_lots) not in (int,float) or not isfinite(group_lots) or not 0<group_lots<=DEMO_GROUP_LIMIT:
+        raise ValueError(f"Group cap must be greater than zero and at most {DEMO_GROUP_LIMIT:.2f}.")
+    return dict(count=count,max_lot=max_lot,group_lots=group_lots,sizing=sizing,auto_group=auto_group)
 
 def size_inputs(adapter,a,state,info,side,worst,stop,realized):
+    """Raw account and contract inputs; a draft risk policy is applied at calculation time."""
     m=adapter.mt5
-    daily=min(DAILY_RISK,float(state.get("daily_limit",100))/100)
-    risk=float(a.equity)*GROUP_RISK
-    remaining=(float(a.balance)-realized)*daily+realized
+    equity,balance,realized=map(float,(a.equity,a.balance,realized))
     minvol,step,maximum=map(float,(info.volume_min,info.volume_step,info.volume_max))
-    if isfinite(remaining) and remaining<=0:
-        raise RuntimeError("Daily demo loss budget exhausted.")
-    if not all(isfinite(v) and v>0 for v in (risk,remaining)):
-        raise RuntimeError("Demo equity or loss budget unavailable.")
-    if not all(isfinite(v) and v>0 for v in (minvol,step,maximum,float(info.point))):
-        raise RuntimeError("Broker volume or point settings unavailable.")
+    if not all(isfinite(v) and v>0 for v in (equity,balance-realized,minvol,step,maximum,float(info.point))):
+        raise RuntimeError("Broker equity, loss budget or volume inputs unavailable.")
     loss=m.order_calc_profit(side,adapter.symbol,minvol,worst,stop)
     if loss is None or not isfinite(loss) or loss>=0:
         raise RuntimeError("Broker loss estimate unavailable.")
-    return dict(minimum=minvol,step=step,maximum=maximum,risk=risk,remaining=remaining,loss_per_lot=-loss/minvol)
+    return dict(minimum=minvol,step=step,maximum=maximum,equity=equity,balance=balance,
+                realized=realized,account_daily_limit=float(state.get("daily_limit",100)),
+                currency=getattr(a,'currency',None),loss_per_lot=-loss/minvol)
 
-def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto'):
-    sizing_options(count,max_lot,group_lots,sizing)
-    # Preserve existing automatic defaults. Larger requests are explicit;
-    # the total group, equity risk, broker maximum and daily loss caps still apply.
+def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',auto_group=False,
+                group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,
+                account_daily_limit=None):
+    options=sizing_options(count,max_lot,group_lots,sizing,auto_group)
+    group_lots=options['group_lots']
+    risk_options(group_risk_percent,daily_risk_percent)
+    requested=max_lot if sizing=='fixed' else None
+    result=dict(requested_each=requested,requested_total=round(count*requested,8) if requested is not None else None,
+                group_cap=group_lots,group_cap_each=group_lots/count,
+                group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
     limits={'Group cap':group_lots/count,'Position limit':MAX_POSITION_LOTS if max_lot is not None else DEFAULT_POSITION_LIMIT}
     if max_lot is not None:limits['Fixed request' if sizing=='fixed' else 'Position cap']=max_lot
     if inputs:
+        if 'equity' in inputs:
+            account_limit=inputs['account_daily_limit'] if account_daily_limit is None else account_daily_limit
+            effective=min(daily_risk_percent,float(account_limit))
+            if not isfinite(effective) or effective<=0:raise RuntimeError("Account daily loss limit unavailable.")
+            risk=inputs['equity']*(group_risk_percent/100)
+            remaining=(inputs['balance']-inputs['realized'])*(effective/100)+inputs['realized']
+            result.update(effective_daily_risk_percent=effective,currency=inputs.get('currency'))
+        else:
+            # Legacy/test inputs already carry calculated monetary budgets.
+            risk,remaining=inputs['risk'],inputs['remaining']
+            result.update(currency=inputs.get('currency'))
         loss=inputs['loss_per_lot']*count
-        limits.update({'Broker maximum':inputs['maximum'],'Equity risk limit':inputs['risk']/loss,
-                       'Daily loss budget':inputs['remaining']/loss})
+        if not all(isfinite(v) for v in (risk,remaining,loss)) or risk<=0 or loss<=0:
+            raise RuntimeError("Risk inputs unavailable.")
+        limits.update({'Broker maximum':inputs['maximum'],'Equity risk limit':risk/loss,
+                       'Daily loss budget':max(0,remaining)/loss})
+        result.update(group_risk_budget=risk,daily_remaining=max(0,remaining),
+                      daily_exhausted=remaining<=0,
+                      requested_stop_loss=loss*requested if requested is not None else None)
     raw=min(limits.values())
     reason=', '.join(k for k,v in limits.items() if abs(v-raw)<1e-10)
-    if not inputs:return dict(ceiling=raw,volume=None,reason=reason)
+    if not inputs:return dict(result,ceiling=raw,volume=None,reason=reason)
     minimum,step=inputs['minimum'],inputs['step']
     if raw+1e-10<minimum:
-        return dict(volume=0,total=0,reason=reason+' below broker minimum lot '+str(minimum))
+        return dict(result,volume=0,total=0,estimated_stop_loss=0,reason=reason+' below broker minimum lot '+str(minimum))
     volume=round(minimum+floor((raw-minimum+1e-10)/step)*step,8)
     if volume>raw+1e-10 or volume<=0:raise RuntimeError("Invalid broker lot increment.")
     if volume+1e-10<raw:reason+=' · rounded down to broker step'
-    return dict(volume=volume,total=round(volume*count,8),reason=reason)
+    return dict(result,volume=volume,total=round(volume*count,8),estimated_stop_loss=loss*volume,reason=reason)
 
-def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',entry_allowed=None,profile='standard'):
+def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',entry_allowed=None,profile='standard',auto_group=False,
+        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT):
     now=time.time() if now is None else now
     if adapter.symbol not in CONTRACTS:raise RuntimeError("Unsupported Instant symbol.")
     a=guard(adapter,account)
     if type(count) is not int or not 1<=count<=MAX_GROUP:
         raise RuntimeError("Invalid Instant group size.")
-    try:sizing_options(count,max_lot,group_lots,sizing)
+    try:
+        options=sizing_options(count,max_lot,group_lots,sizing,auto_group)
+        group_lots=options['group_lots']
+        risk_options(group_risk_percent,daily_risk_percent)
     except ValueError as exc:raise RuntimeError(str(exc)) from exc
     book=ledger(state,account)
     positions,orders=entry_portfolio(adapter,account)
@@ -588,10 +626,11 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     deviation=10
     worst=entry+direction*(deviation*float(info.point)+.10*distance)
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,adapter.day_net())
-    sized=size_result(inputs,count,max_lot,group_lots,sizing)
+    sized=size_result(inputs,**options,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
+    if sized.get('daily_exhausted'):raise RuntimeError("Daily demo loss budget exhausted.")
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
-    group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
+    group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
     # Reserve the entire requested group, including unsubmitted children, on the first attempt.
     def reserve_group():
         group['time']=time.time() # conservative pace accounting through last reserved child

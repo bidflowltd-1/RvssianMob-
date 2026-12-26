@@ -474,6 +474,61 @@ class Tests(unittest.TestCase):
         run(self.a,ACCOUNT,self.c,NOW-1,2,self.state,self.save,self.log,max_lot=.2,group_lots=.4,sizing='fixed')
         self.assertEqual([r['volume'] for r in self.m.sent],[.2,.2])
 
+    def test_requested_vs_approved_and_explicit_demo_risk(self):
+        from instant_demo import size_result
+        raw=dict(minimum=.01,step=.01,maximum=1,equity=3600,balance=3600,realized=0,
+                 account_daily_limit=1,currency='USD',loss_per_lot=36)
+        options=dict(count=10,max_lot=.1,group_lots=.1,sizing='fixed',auto_group=True)
+        result=size_result(raw,**options)
+        self.assertEqual(result['requested_each'],.1)
+        self.assertEqual(result['requested_total'],1.)
+        self.assertEqual(result['group_cap'],1.)
+        self.assertEqual(result['volume'],.01)
+        self.assertIn('Equity risk limit',result['reason'])
+        self.assertAlmostEqual(result['estimated_stop_loss'],3.6)
+        self.assertAlmostEqual(result['requested_stop_loss'],36.)
+        self.assertAlmostEqual(result['group_risk_budget'],3.6)
+        higher=size_result(raw,**options,group_risk_percent=1,daily_risk_percent=1)
+        self.assertEqual(higher['volume'],.1)
+        self.assertAlmostEqual(higher['estimated_stop_loss'],36)
+        account_guard=size_result(raw,**options,group_risk_percent=1,daily_risk_percent=1,account_daily_limit=.1)
+        self.assertEqual(account_guard['volume'],.01)
+        self.assertIn('Daily loss budget',account_guard['reason'])
+        self.assertEqual(account_guard['effective_daily_risk_percent'],.1)
+        exhausted=size_result(dict(raw,realized=-50),**options,group_risk_percent=1,daily_risk_percent=.5)
+        self.assertEqual(exhausted['volume'],0)
+        self.assertTrue(exhausted['daily_exhausted'])
+        ceiling=size_result(None,**options)
+        self.assertEqual(ceiling['ceiling'],.1)
+        self.assertIsNone(ceiling['volume'])
+        over=size_result(None,**dict(options,max_lot=.2))
+        self.assertEqual(over['group_cap'],1.)
+        self.assertEqual(over['ceiling'],.1)
+        for bad in (0,-.1,1.1,True,None,float('nan')):
+            with self.assertRaises(ValueError):size_result(raw,**options,group_risk_percent=bad)
+            with self.assertRaises(ValueError):size_result(raw,**options,daily_risk_percent=bad)
+        with self.assertRaises(ValueError):size_result(raw,**dict(options,sizing='auto'))
+
+    def test_explicit_bounded_demo_risk_changes_volume_not_signal_or_stops(self):
+        outcome=run(self.a,ACCOUNT,self.c,NOW-1,10,self.state,self.save,self.log,max_lot=.1,
+                    group_lots=.1,sizing='fixed',auto_group=True,group_risk_percent=.25,daily_risk_percent=.5)
+        self.assertIn('Submitted 10',outcome)
+        self.assertEqual([r['volume'] for r in self.m.sent],[.1]*10)
+        g=self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0]
+        self.assertEqual(g['group_lots'],1)
+        self.assertEqual(g['sized']['requested_each'],.1)
+        self.assertEqual(g['sized']['total'],1)
+        self.assertAlmostEqual(g['group_risk_percent'],.25)
+        self.assertTrue(all(r['sl']==self.m.sent[0]['sl'] and r['tp']==self.m.sent[0]['tp'] for r in self.m.sent))
+        self.assertTrue(all(r['magic']==MAGIC for r in self.m.sent))
+
+    def test_daily_budget_still_blocks_new_demo_orders(self):
+        self.a.day_net=lambda:-2000.
+        with self.assertRaisesRegex(RuntimeError,'Daily demo loss budget exhausted'):
+            run(self.a,ACCOUNT,self.c,NOW-1,10,self.state,self.save,self.log,max_lot=.1,
+                sizing='fixed',auto_group=True,group_risk_percent=1,daily_risk_percent=1)
+        self.assertFalse(self.m.sent)
+
     def test_explicit_lot_cap_never_exceeds_auto_risk(self):
         result=run(self.a,ACCOUNT,self.c,NOW-1,3,self.state,self.save,self.log,max_lot=.02)
         self.assertIn('3 individual',result)
