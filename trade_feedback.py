@@ -113,7 +113,7 @@ def summarize(db, account, server, currency, now):
                 groups=list(groups.values()),latest=latest,updated_at=now)
 
 
-def sync_feedback(mt5, journal, account, server, currency, now):
+def sync_feedback(mt5, journal, account, server, currency, now, checkpoint=None):
     journal = Path(journal)
     def check_account():
         active = mt5.account_info()
@@ -138,6 +138,7 @@ def sync_feedback(mt5, journal, account, server, currency, now):
                 raise RuntimeError('MT5 open positions are unavailable.')
             open_ids = {p.identifier for p in positions}
             for trade in pending:
+                if checkpoint:checkpoint()
                 result = outcome(mt5,trade,open_ids)
                 if result:
                     if 'net' in result:

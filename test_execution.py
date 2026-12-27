@@ -255,19 +255,21 @@ class ExecutionTests(unittest.TestCase):
 
     def test_worker_submits_qualified_plans_for_both_enabled_markets(self):
         import server
+        from threading import Event
+        stop=Event()
         with tempfile.TemporaryDirectory() as folder:
             saved=Path(folder)/'state.json'
             settings={**server.DEFAULT,**self.settings,'last_account':'Exness-test:123:XAUUSDm'}
             strategy=Row(active=lambda:dict(id=2,name='Patterns',rules=self.rules))
-            self.adapter.bars=lambda:[Row(time=int(time.time())//3600*3600-3600,close=100)]
+            self.adapter.bars=lambda **kwargs:[Row(time=int(time.time())//3600*3600-3600,close=100)]
             with patch.multiple(server,broker=self.adapter,state=settings,strategy_book=strategy,
                  snapshot={},market_reports={'XAUUSDm':self.report,'BTCUSDm':copy.deepcopy(self.report)},
                  pattern_logs={},STATE_FILE=saved,LOG_FILE=Path(folder)/'events.jsonl'),\
                  patch.object(server,'run_training'),patch.object(server,'refresh_market_reports'),\
                  patch.object(server,'refresh_account_trades'),patch.object(server,'inspect',return_value=([],{})),\
-                 patch.object(server.time,'sleep',side_effect=StopIteration):
-                with self.assertRaises(StopIteration):
-                    server.worker('XAUUSDm')
+                 patch.object(server.PriorityCycle,'idle',side_effect=lambda seconds:stop.set()),\
+                 patch.object(server.time,'sleep',side_effect=AssertionError('Unexpected worker failure')):
+                server.worker('XAUUSDm',stop=stop)
             self.assertEqual({r['symbol'] for r in self.mt5.sent},{'XAUUSDm','BTCUSDm'})
             self.assertEqual(len(json.loads(saved.read_text())['pattern_attempts']),2)
             events=[json.loads(line) for line in (Path(folder)/'events.jsonl').read_text().splitlines()]

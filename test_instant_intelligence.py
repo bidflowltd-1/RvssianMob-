@@ -4,9 +4,11 @@ import sqlite3
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock,patch
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, get_ident
 
 import instant_demo as demo
-from instant_intelligence import SignalJournal
+from instant_intelligence import SignalJournal, PriorityCycle
 from instant_scalp import Engine,SYMBOL,choose_candidate
 import server
 from test_instant_demo import Adapter,ACCOUNT,NOW
@@ -82,6 +84,31 @@ class IntelligenceTests(unittest.TestCase):
         self.assertFalse(self.j.read('Demo:432',[],NOW)[SYMBOL])
         self.assertFalse(self.j.read(KEY,[],NOW)[BTC])
         self.assertFalse(self.j.read(None,[],NOW))
+
+    def test_fresh_candidate_wakes_serial_worker_and_old_candidate_still_expires(self):
+        self.arm['profile']='standard'
+        self.j.arm(KEY,'standard',NOW-1)
+        priority=PriorityCycle(self.j.wake,lambda:server.process_instant(ACCOUNT))
+        self.j.wake.clear()
+        with patch('time.time',return_value=NOW+.2):self.publish(NOW)
+        self.assertTrue(self.j.wake.is_set())
+        # Even with the new priority lane, 60 milliseconds past the limit is stale.
+        with patch('time.time',return_value=NOW+3.06):priority.checkpoint()
+        row=self.rows(NOW+3.06)[0]
+        self.assertIn('3.06s',row['reason'])
+        self.assertAlmostEqual(row['worker_at']-row['stamp'],3.06,places=5)
+        self.assertFalse(self.adapter.mt5.sent)
+        with patch('time.time',return_value=NOW+4):
+            self.publish(NOW+4)
+            self.adapter.mt5.tick.time=NOW+4
+            self.adapter.mt5.tick.bid=2000.08
+            self.adapter.mt5.tick.ask=2000.09
+            priority.checkpoint()
+        row=self.rows(NOW+4)[0]
+        self.assertEqual(row['state'],'executed',row)
+        self.assertEqual(row['worker_at'],NOW+4)
+        self.assertEqual(len(self.adapter.mt5.sent),1)
+        self.assertEqual(row['accepted_at'],NOW+4)
 
     def test_research_disarmed_and_rearm_same_quote(self):
         self.j.disarm('Paused')
@@ -215,3 +242,52 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(row['state'],'uncertain',row)
         self.assertIn('No MT5 response',row['reason'])
         self.assertEqual(len(self.adapter.mt5.sent),1)
+
+
+class PriorityCycleTests(unittest.TestCase):
+    def test_fresh_publication_is_not_lost_while_owner_is_busy(self):
+        wake=Event()
+        calls=[]
+        def service():
+            calls.append('check')
+            if len(calls)==1:wake.set()
+        cycle=PriorityCycle(wake,service,clock=lambda:10.)
+        cycle.checkpoint(force=True)
+        self.assertTrue(wake.is_set())
+        cycle.checkpoint()
+        self.assertEqual(calls,['check','check'])
+        cycle.checkpoint()
+        self.assertEqual(len(calls),2)
+
+    def test_slow_pure_analysis_yields_to_same_order_owner(self):
+        wake,started,serviced=Event(),Event(),Event()
+        owner=get_ident()
+        order_threads=[]
+        analysis_threads=[]
+        def service():
+            order_threads.append(get_ident())
+            if started.is_set():serviced.set()
+        def analyze():
+            analysis_threads.append(get_ident())
+            started.set()
+            wake.set()
+            if not serviced.wait(2.):raise AssertionError('Signal waited behind analysis')
+            return 'report'
+        cycle=PriorityCycle(wake,service)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            self.assertEqual(cycle.compute(executor,analyze),'report')
+        self.assertTrue(serviced.is_set())
+        self.assertTrue(all(t==owner for t in order_threads))
+        self.assertNotEqual(analysis_threads,[owner])
+
+    def test_periodic_management_even_without_wake(self):
+        now=[10.]
+        service=Mock()
+        cycle=PriorityCycle(Event(),service,clock=lambda:now[0])
+        cycle.checkpoint()
+        now[0]+=.5
+        cycle.checkpoint()
+        self.assertEqual(service.call_count,1)
+        now[0]+=.5
+        cycle.checkpoint()
+        self.assertEqual(service.call_count,2)

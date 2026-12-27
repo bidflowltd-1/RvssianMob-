@@ -79,8 +79,8 @@ class MT5Broker:
         adapter.entry_gate=getattr(self,'entry_gate',None)
         adapter.symbol=symbol
         return adapter
-    def bars(self,count=H1_HISTORY):
-        rates=closed_rates(self.mt5,self.symbol,self.mt5.TIMEFRAME_H1,count)
+    def bars(self,count=H1_HISTORY,checkpoint=None):
+        rates=closed_rates(self.mt5,self.symbol,self.mt5.TIMEFRAME_H1,count,checkpoint=checkpoint)
         return [Bar(int(r['time']),float(r['open']),float(r['high']),float(r['low']),float(r['close']))
                 for r in sorted(rates,key=lambda r:r['time'])]
     def status(self):

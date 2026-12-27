@@ -1,8 +1,50 @@
 """Read-only, host-session diagnostics. No broker calls or order queue."""
 from collections import deque
-from threading import Lock
+from concurrent.futures import wait
+from threading import Event, Lock
+import time
 
 from instant_scalp import HORIZON, RUNNER_HOLD, RUNNER_THRESHOLD, SYMBOLS
+
+
+class PriorityCycle:
+    """Wake the existing serial broker owner; never send orders from an observer.
+
+    Checkpoints also service position management if no signals arrive. Native MT5
+    calls remain non-preemptible, and there is deliberately no delayed order queue.
+    """
+    def __init__(self, wake, service, clock=time.monotonic, interval=1.):
+        self.wake, self.service, self.clock = wake, service, clock
+        self.interval, self.due = interval, 0.
+
+    def checkpoint(self, force=False):
+        if not force and not self.wake.is_set() and self.clock()<self.due:
+            return None
+        # Clear BEFORE reading the observer snapshot. A publication during a
+        # broker call must leave another wake pending, not be lost.
+        self.wake.clear()
+        result=self.service()
+        self.due=self.clock()+self.interval
+        return result
+
+    def idle(self, seconds):
+        deadline=self.clock()+seconds
+        while self.clock()<deadline:
+            if self.wake.wait(max(0.,deadline-self.clock())):
+                self.checkpoint()
+
+    def compute(self, executor, fn, *args, **kwargs):
+        """Only pure CPU analysis runs off-owner. The owner remains responsive."""
+        self.checkpoint()
+        future=executor.submit(fn,*args,**kwargs)
+        try:
+            while not wait((future,),timeout=.1).done:
+                self.checkpoint()
+            self.checkpoint()
+            return future.result()
+        except BaseException:
+            future.cancel()
+            raise
 
 
 class SignalJournal:
@@ -13,11 +55,13 @@ class SignalJournal:
         self.last={}
         self.armed=None
         self.receipt_wait=None
+        self.wake=Event()
 
     def arm(self,key,profile,at):
         with self.lock:
             self.armed=(key,profile,at)
             self.receipt_wait=None
+            self.wake.set()
 
     def disarm(self,reason):
         with self.lock:
@@ -74,7 +118,8 @@ class SignalJournal:
                 else:
                     status,reason='ready','Six checks passed. Waiting for the order worker.'
             rows.appendleft(dict(account=key,symbol=symbol,stamp=t,side='Buy' if side==1 else 'Sell',
-                                 profile=profile,hold=hold,state=status,reason=reason))
+                                 profile=profile,hold=hold,state=status,reason=reason,published_at=time.time()))
+            if status=='ready':self.wake.set()
 
     def select(self,key,research,profile,chosen,now):
         """Match only the snapshot actually read by the worker, never a newer quote."""
@@ -92,11 +137,12 @@ class SignalJournal:
                 if row['state']=='blocked' and (not chosen or chosen.get('symbol')!=symbol):continue
                 if chosen and (symbol,row['stamp'])==(chosen.get('symbol'),chosen.get('stamp')):
                     if row['state']=='blocked':row['previous']=row['reason']
+                    row.setdefault('worker_at',now)
                     row.update(state='checking',reason='Order worker checking broker safeguards.')
                 elif row['state']=='skipped':
                     continue
                 elif now-c['stamp']>3:
-                    row.update(state='skipped',reason=f"Signal expired at {now-c['stamp']:.2f}s old. Maximum age is 3s.")
+                    row.update(state='skipped',reason=f"Signal expired at {now-c['stamp']:.2f}s old. Maximum age is 3s.",worker_at=now)
                 elif now-c['stamp']< -1:
                     row.update(state='skipped',reason='Quote timestamp was more than 1s ahead of the host.')
                 elif chosen:
@@ -110,6 +156,7 @@ class SignalJournal:
                     if row['state']=='checking':
                         previous=row.pop('previous',None)
                         if previous and reason=='Candidate already attempted.':reason=previous
+                        row.setdefault('finished_at',time.time())
                         row.update(state='blocked',reason=reason)
                     return
 
@@ -123,6 +170,10 @@ class SignalJournal:
             for r in rows:
                 g=indexed.get((symbol,r['stamp'],r['profile']))
                 if g and (g.get('sent') or g.get('pending_send')):
+                    receipts=g.get('receipts',[])
+                    first=receipts[0] if receipts else g.get('pending_send',{})
+                    if first.get('time') is not None:r['intent_at']=first['time']
+                    if first.get('accepted_at') is not None:r['accepted_at']=first['accepted_at']
                     confirmed=sum(bool(x.get('confirmed')) for x in g.get('receipts',()))
                     summary=f"{confirmed}/{g['count']} positions confirmed by MT5."
                     if g.get('pending_send'):
