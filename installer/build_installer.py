@@ -92,10 +92,10 @@ def build(repo, output, revision, sequence=0):
         args=[str(compiler),"/nologo","/target:winexe","/platform:x64","/optimize+","/win32icon:"+str(ico),
               "/r:System.Windows.Forms.dll","/r:System.Drawing.dll","/r:System.IO.Compression.dll",
               "/r:System.IO.Compression.FileSystem.dll","/r:Microsoft.CSharp.dll","/r:System.Web.Extensions.dll","/r:Microsoft.VisualBasic.dll"]
-        sources=[str(HERE/name) for name in ("AurumLauncher.cs","Centre.cs","Platform.cs","DesktopUpdates.cs")]
+        sources=[str(HERE/name) for name in ("AurumLauncher.cs","Centre.cs","Platform.cs","DesktopUpdates.cs","TerminalSelection.cs")]
         subprocess.run(args+["/out:"+str(root/"Aurum.exe")]+sources,check=True)
         harness=stage/"UpdateTests.exe"
-        subprocess.run([x for x in args if x!="/target:winexe"]+["/target:exe","/out:"+str(harness),str(HERE/"DesktopUpdates.cs"),str(HERE/"UpdateTests.cs")],check=True)
+        subprocess.run([x for x in args if x!="/target:winexe"]+["/target:exe","/out:"+str(harness),str(HERE/"DesktopUpdates.cs"),str(HERE/"TerminalSelection.cs"),str(HERE/"UpdateTests.cs")],check=True)
         subprocess.run([str(harness)],check=True,timeout=30)
         env={k:v for k,v in os.environ.items() if k not in ("PYTHONHOME","PYTHONPATH")}
         env["PYTHONNOUSERSITE"]="1"

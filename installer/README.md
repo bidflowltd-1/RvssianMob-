@@ -12,6 +12,12 @@ Run the setup EXE once for your Windows account. It installs Aurum, a private Py
 
 Optional startup waits for MT5 after Windows sign-in. It does not start MT5 or sign into Windows for you. Keep the host PC awake and signed in. Setup leaves auto-start off.
 
+## If the browser refuses 127.0.0.1
+
+The trading dashboard on port 8765 and member dashboard on port 8790 run on the host PC. While the desktop shows **Waiting for MT5**, both are offline. Open MT5 and sign in under the same Windows login. If the wrong installation is selected, choose **Select MT5 terminal** while waiting and confirm the running terminal64.exe. Aurum retries automatically while waiting. It never switches to a different installation without your selection. If several matching instances are running, choose the intended terminal and use **Start host** once there is one match.
+
+Once ready, open **Trading dashboard** from the desktop window. Aurum checks the service before opening the browser. Keep the host window open or minimised. If the host exits, check **Open logs and local data** for desktop.log and **Check for conflicts** for occupied ports.
+
 ## Android or a second PC
 
 Sign in to the same private Tailscale network on each device. The Windows app offers **Install Tailscale**. On Android, use the Tailscale app. On the host, choose **Get private phone link** and approve private sharing. If needed, complete Tailscale HTTPS approval. This uses Tailscale Serve for the trading dashboard only. The route persists until removed in Tailscale. Review existing routes if setup reports a conflict.
