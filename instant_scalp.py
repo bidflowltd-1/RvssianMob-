@@ -231,6 +231,7 @@ class SuperficialStudy:
 
     def clear_signal(self):
         self.trends=None
+        self.shadow_input=None
         self.candidate=None
         self.reason='Waiting for all six entry checks.'
 
@@ -279,6 +280,7 @@ class SuperficialStudy:
             return
         x=continuation_vector(f,side)+[side*v for v in self.trends]
         stamp=base['stamp']
+        self.shadow_input=dict(stamp=stamp,x=x)
         # Collect before the new learned veto so rejection cannot censor future labels.
         if not self.path and stamp>=self.next_start:
             self.path=dict(start=stamp,side=side,entry=base['price'],distance=base['distance'],
@@ -302,7 +304,7 @@ class SuperficialStudy:
         self.reason=f'2m and 3m confirmed · {hold}s maximum hold.'
 
     def snapshot(self):
-        return dict(account=self.account,review_day=self.review_day,trend_120=self.trends[0] if self.trends else None,
+        return dict(account=self.account,shadow_input=self.shadow_input,review_day=self.review_day,trend_120=self.trends[0] if self.trends else None,
                     trend_180=self.trends[1] if self.trends else None,comparisons=self.count,
                     eligible=self.eligible,days=self.days,required=MIN_ROWS,validated={k:bool(self.models.get(k)) for k in ('entry','medium','long')},
                     evidence=self.evidence,reason=self.reason,
