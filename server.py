@@ -308,7 +308,10 @@ def instant_modes(research):
         demo=instant_status()
         history=dict(history_status) if history_status.get('account')==demo.get('account') else {}
         history.pop('pair',None)
-        history['busy']=training_status['status'] in ('queued','running')
+        adaptive_review={}
+        if history.get('kind')=='adaptive_exit':
+            adaptive_review,history=history,{}
+        history['busy']=adaptive_review['busy']=training_status['status'] in ('queued','running')
         key=demo.get('account')
         groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
         groups=list(groups)
@@ -326,6 +329,7 @@ def instant_modes(research):
     archive=signal_journal.archive
     if archive and key:
         if not history.get('status'):history.update(archive.review(key))
+        if not adaptive_review.get('status'):adaptive_review.update(archive.review(key,'adaptive_exit'))
         # Closed markets can show the previous review without reactivating a signal.
         if isinstance(instant_observer,InstantObserver):
             for symbol,worker in instant_observer.markets.items():
@@ -338,7 +342,7 @@ def instant_modes(research):
                             WHERE account=? AND symbol=? ORDER BY day DESC LIMIT 1""",(key,symbol)).fetchone()
                         if row:item['superficial']=dict(json.loads(row[0]),historical=True,candidate=None)
                 except (sqlite3.Error,ValueError,TypeError):pass
-    return dict(research,demo=demo,history_training=history,decisions=decisions,holds=holds,
+    return dict(research,demo=demo,history_training=history,adaptive_exit_review=adaptive_review,decisions=decisions,holds=holds,
                 history_warning=archive.problem if archive else None,
                 live={'available':False,'reason':'MT5 Live is locked until demo execution is validated and live safeguards are implemented.'})
 
@@ -804,6 +808,9 @@ def finish_history(status,message):
 
 def run_history(mt5,pair):
     from instant_history import train_market,verify_terminal
+    adaptive=history_status.get('kind')=='adaptive_exit'
+    if adaptive:
+        from adaptive_exit import train_market
     def guard():
         with lock:history_ready(pair)
         verify_terminal(mt5,pair)
@@ -821,7 +828,8 @@ def run_history(mt5,pair):
         partial=any(not r['ticks'] or r['failed_hours'] for r in reports.values())
         finish_history('partial' if partial else 'completed',
             'History review finished with missing data. Check each market.' if partial
-            else 'Superficial history review complete. See validation for each market.')
+            else ('Adaptive exit benchmark complete. No execution settings changed.' if adaptive
+                  else 'Superficial history review complete. See validation for each market.'))
     except Exception as exc:
         finish_history('failed','History review stopped. '+str(exc)[:180])
 
@@ -1355,14 +1363,20 @@ class Handler(BaseHTTPRequestHandler):
                         if not premium(account):
                             self.reply(403,{'error':'Instant Scalp requires active Premium.'});return
                         if self.path=='/api/instant-history':
-                            if set(body)!={'account'}:raise ValueError('Expected only the demo account for history training.')
+                            if set(body)=={'account'}:
+                                kind='superficial'
+                            elif set(body)=={'account','kind'} and body['kind']=='adaptive_exit':
+                                kind='adaptive_exit'
+                            else:raise ValueError('Expected a demo account and supported research type.')
                             if training_status['status'] in ('queued','running') or update_lock.locked():
                                 raise ValueError('Wait for training or updates to finish.')
                             history_ready(account)
-                            message='Superficial history review queued. Keep MT5 connected.'
-                            history_status.update(pair=account,account=body['account'],status='queued',message=message,results={})
+                            message=('Adaptive exit benchmark queued. No orders will be placed.' if kind=='adaptive_exit'
+                                     else 'Superficial history review queued. Keep MT5 connected.')
+                            history_status.clear()
+                            history_status.update(pair=account,account=body['account'],kind=kind,status='queued',message=message,results={})
                             training_status.update(status='queued',message=message)
-                            self.reply(202,dict(status='queued',message=message,busy=True))
+                            self.reply(202,dict(status='queued',message=message,busy=True,kind=kind))
                             return
                         if instant_demo_arm:raise ValueError('Disarm Instant Demo before saving settings.')
                         if restart_required or update_lock.locked():raise ValueError('Wait for the update to complete.')
