@@ -89,9 +89,16 @@ def plan(history, f, side):
 
 
 def _efficiency(points):
-    changes = [b-a for (_,a),(_,b) in zip(points,points[1:])]
-    distance = sum(abs(x) for x in changes)
-    return sum(changes)/distance if distance else 0.
+    # Replay stores recent executable quotes in a deque (no slice support).
+    previous = None
+    direction = distance = 0.
+    for _, price in points:
+        if previous is not None:
+            change = price - previous
+            direction += change
+            distance += abs(change)
+        previous = price
+    return direction/distance if distance else 0.
 
 
 class Sleeve:

@@ -109,6 +109,28 @@ class AdaptiveExitTests(unittest.TestCase):
             self.assertEqual(r.rows[0]["adaptive"],0.)
             self.assertAlmostEqual(r.rows[0]["baseline"],.35)
 
+    def test_accepted_replay_advances_both_sleeves_with_quote_deque(self):
+        # Exercise the actual accepted Comparison path, not just vetoes or Sleeve in isolation.
+        for side in (1, -1):
+            with self.subTest(side=side):
+                h=history(mirror=side==-1)
+                stamp,bid,ask=h[-1]
+                comparison=Comparison(stamp,bid,ask,h,factors(side),side,False)
+                self.assertIsNotNone(comparison.plan)
+                self.assertEqual(len(comparison.sleeves),2)
+                p=comparison.plan
+                for i in range(1,11):
+                    price=side*(p["entry"]+i*(p["runner_target"]-p["entry"])/10)
+                    edge=.1
+                    row=comparison.advance(stamp+i,price if side==1 else price-edge,
+                                           price+edge if side==1 else price)
+                    if row is not None:
+                        break
+                self.assertIsNotNone(row)
+                self.assertTrue(row["accepted"])
+                self.assertEqual(row["exit_reasons"],["Target","Target"])
+                self.assertGreater(row["adaptive"],0.)
+
     def test_archive_preserves_separate_superficial_and_adaptive_results(self):
         with tempfile.TemporaryDirectory() as folder:
             a=Archive(Path(folder)/"test.sqlite")
