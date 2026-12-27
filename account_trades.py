@@ -88,6 +88,7 @@ def trade_snapshot(mt5, magic):
         raise RuntimeError('Waiting for a connected MT5 account.')
     now = datetime.now(timezone.utc)
     start = now-timedelta(days=90)
+    captured=time()
     positions = mt5.positions_get()
     orders = mt5.orders_get()
     deals = mt5.history_deals_get(start,now)
@@ -101,7 +102,8 @@ def trade_snapshot(mt5, magic):
         return trade_source(getattr(row, 'magic', None), magic)
 
     open_positions = [
-        dict(ticket=int(p.ticket),symbol=p.symbol,side=ORDER_TYPES.get(p.type,str(p.type)),
+        dict(ticket=int(p.ticket),position_id=int(getattr(p,'identifier',0) or 0),
+             symbol=p.symbol,side=ORDER_TYPES.get(p.type,str(p.type)),
              volume=float(p.volume),opened=int(p.time),entry=float(p.price_open),
              current=float(p.price_current),stop=float(p.sl),target=float(p.tp),
              profit=float(p.profit),swap=float(p.swap),source=origin(p))
@@ -129,7 +131,7 @@ def trade_snapshot(mt5, magic):
         review=summarize(mt5,executions,positions,origin)
     except Exception:
         review=None  # Diagnostics must never suppress the broker snapshot.
-    return dict(review=review,updated_at=time(),account=int(after.login),server=after.server,currency=after.currency,
+    return dict(review=review,positions_updated_at=captured,updated_at=time(),account=int(after.login),server=after.server,currency=after.currency,
                 positions=open_positions,orders=pending_orders,deals=history,
                 total_positions=len(positions),total_orders=len(orders),
                 history_from=int(start.timestamp()),history_total=len(executions),

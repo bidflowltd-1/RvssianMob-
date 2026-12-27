@@ -124,6 +124,17 @@ def host():
                 msg=json.loads(line)
                 if msg.get("stop"):
                     break
+                if msg.get("open_dashboard") in ("trading","member"):
+                    # Only probe our fixed loopback services. Never accept a URL
+                    # from the caller or send a credential with this check.
+                    target=msg["open_dashboard"]
+                    try:
+                        check_dashboards(target)
+                    except Exception as exc:
+                        emit(dashboard_failed=target,detail=str(exc)[:120])
+                    else:
+                        emit(dashboard_ready=target)
+                    continue
                 if msg.get("prepare_update"):
                     try:
                         with server.lock:
@@ -147,14 +158,15 @@ def host():
         finally:
             stop.set()
 
-    def check_dashboards():
+    def check_dashboards(target=None):
         from http.client import HTTPConnection
-        for number,path,expected in ((port,"/api/status",401),(member_port,"/",200)):
+        for name,number,path,expected in (("trading",port,"/api/status",401),("member",member_port,"/",200)):
+            if target and name!=target:continue
             conn = HTTPConnection("127.0.0.1", number, timeout=3)
             try:
                 conn.request("GET",path)
                 reply = conn.getresponse()
-                reply.read()
+                reply.read(65536)
                 if reply.status != expected:
                     raise RuntimeError("Unexpected response from the dashboard on port "+str(number))
             finally:

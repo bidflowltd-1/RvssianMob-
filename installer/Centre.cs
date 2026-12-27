@@ -28,8 +28,9 @@ class Centre : Form {
     DesktopUpdates.Release pending;
     bool checking,preparing,installing,resumeAfter;
     DateTime nextCheck=DateTime.UtcNow.AddSeconds(30);
-    bool closing,stopping,ready,waiting,skip,remoteMode;
-    DateTime lastReport,started;
+    bool closing,stopping,ready,waiting,skip,remoteMode,selecting;
+    DateTime lastReport,started,openingSince;
+    string opening;
     string selected="",data="";
     Button hostTab,remoteTab;
     readonly List<Control> hostControls=new List<Control>(),remoteControls=new List<Control>();
@@ -96,8 +97,8 @@ class Centre : Form {
         broker=L("",Muted,10,27);detail=L("Open MT5 and sign in, then start the host.",Muted,10,42);
         hint=L("",Muted,10,38);link=L("Member portal  /  Local test billing",Gold,11,30);
         start=B("Start host",StartHost,true);stop=B("Stop host",()=>StopHost(false));
-        trade=B("Trading dashboard",()=>Aurum.Open("http://127.0.0.1:8765/"));
-        member=B("Member dashboard",()=>Aurum.Open("http://127.0.0.1:8790/"));
+        trade=B("Trading dashboard",()=>OpenDashboard("trading"));
+        member=B("Member dashboard",()=>OpenDashboard("member"));
         token=B("Copy dashboard token",()=>{Clipboard.SetText(File.ReadAllText(Path.Combine(data,"admin_token.txt")).Trim());Warn("Copied. Paste into your own trading dashboard. Keep this token private.");});
         choose=B("Select MT5 terminal",Choose);
         phone=B("Get private phone link",Phone);
@@ -128,9 +129,11 @@ class Centre : Form {
     }
     void UpdateControls(){
         bool active=worker!=null || waiting;
-        start.Enabled=choose.Enabled=previous.Enabled=!active && !preparing && !installing;stop.Enabled=active && !stopping && !preparing;updateButton.Enabled=!checking && !preparing && !installing;
+        choose.Enabled=worker==null && !checking && !preparing && !installing && !selecting;
+        start.Enabled=previous.Enabled=!active && !preparing && !installing;stop.Enabled=active && !stopping && !preparing;updateButton.Enabled=!checking && !preparing && !installing;
         remoteTab.Enabled=!active;
-        token.Enabled=trade.Enabled=member.Enabled=pair.Enabled=phone.Enabled=ready && !stopping;
+        token.Enabled=pair.Enabled=phone.Enabled=ready && !stopping;
+        trade.Enabled=member.Enabled=ready && !stopping && !preparing && !installing && opening==null;
         if(!active) {
             broker.Text=previous.Checked?"Existing 0.33.2 engine  /  Separate data":"GitHub engine 0.32.10  /  Local demo billing";
             if(selected!="")broker.Text+="  /  "+Path.GetFileName(Path.GetDirectoryName(selected));
@@ -146,11 +149,23 @@ class Centre : Form {
         catch(Exception ex){Warn(ex.Message);}
     }
     void Choose() {
-        using(var dlg=new OpenFileDialog{Title="Choose the terminal already running on this PC",Filter="MetaTrader 5|terminal64.exe",CheckFileExists=true}){
-            if(dlg.ShowDialog()!=DialogResult.OK)return;
-            if(!String.Equals(Path.GetFileName(dlg.FileName),"terminal64.exe",StringComparison.OrdinalIgnoreCase))throw new IOException("Select terminal64.exe.");
-            selected=dlg.FileName;Save("terminal",selected);UpdateControls();
-        }
+        if(worker!=null || checking || preparing || installing || selecting)return;
+        // A Windows file picker runs a nested message loop. Pause auto-start and
+        // update polling until the user confirms or cancels the selection.
+        selecting=true;
+        try{
+            using(var dlg=new OpenFileDialog{Title="Choose the terminal already running on this PC",Filter="MetaTrader 5|terminal64.exe",CheckFileExists=true,RestoreDirectory=true}){
+                var scan=TerminalSelection.Scan(selected);
+                if(scan.Matches.Count==0 && scan.Suggested!=null && File.Exists(scan.Suggested)){
+                    dlg.InitialDirectory=Path.GetDirectoryName(scan.Suggested);
+                    dlg.FileName=Path.GetFileName(scan.Suggested);
+                }
+                if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+                if(!String.Equals(Path.GetFileName(dlg.FileName),"terminal64.exe",StringComparison.OrdinalIgnoreCase))throw new IOException("Select terminal64.exe.");
+                Save("terminal",dlg.FileName);selected=dlg.FileName;
+            }
+        }finally{selecting=false;UpdateControls();}
+        if(waiting)StartHost();
     }
     static bool Busy(int port) {
         // A refused Windows TCP connect can take a full second. Probe the bind directly.
@@ -170,18 +185,18 @@ class Centre : Form {
         }else Warn(message);
     }
     void StartHost(){
-        if(worker!=null || remoteMode || preparing || installing)return;
+        if(worker!=null || remoteMode || preparing || installing || selecting)return;
         waiting=false;
         if(Aurum.OldStarts().Length>0 || Busy(8765)||Busy(8790)) {
             health.Text="Another launch may be active";detail.Text="Check for conflicts. Close any old session before starting this one.";UpdateControls();return;
         }
-        var paths=new Dictionary<int,string>();
-        foreach(var p in Process.GetProcessesByName("terminal64"))using(p){
-            try{if(p.SessionId==Process.GetCurrentProcess().SessionId && (selected=="" || String.Equals(p.MainModule.FileName,selected,StringComparison.OrdinalIgnoreCase)))paths[p.Id]=p.MainModule.FileName;}catch{}
-        }
+        var scan=TerminalSelection.Scan(selected);
+        var paths=scan.Matches;
         if(paths.Count!=1){
-            waiting=paths.Count==0;health.ForeColor=Gold;health.Text=waiting?"Waiting for MT5":"Select one MT5 terminal";
-            detail.Text=waiting?"Open MT5 and sign in. Aurum will connect when it detects the terminal. Stop cancels waiting.":"Use Select MT5 terminal to choose your broker.";
+            waiting=paths.Count==0;health.ForeColor=Gold;
+            health.Text=waiting?"Waiting for MT5":"Select one MT5 terminal";
+            detail.Text=scan.Message();
+            link.Text="Dashboards offline  /  Waiting for a matching terminal";
             UpdateControls();return;
         }
         foreach(var entry in paths) {
@@ -199,10 +214,28 @@ class Centre : Form {
         }
     }
     void Send(object msg){worker.StandardInput.WriteLine(json.Serialize(msg));worker.StandardInput.Flush();}
+    void OpenDashboard(string target){
+        if(!ready || stopping || preparing || installing || opening!=null || worker==null || worker.HasExited)return;
+        Send(new {open_dashboard=target});
+        opening=target;openingSince=DateTime.UtcNow;UpdateControls();
+    }
+    void DashboardResult(string target,bool ok){
+        if(opening==null || target!=opening)return;
+        opening=null;UpdateControls();
+        if(stopping || preparing || installing || worker==null || worker.HasExited)return;
+        string port=target=="trading"?"8765":"8790";
+        if(!ok || !ready){
+            Warn("Aurum could not verify the dashboard on 127.0.0.1 port "+port+". Wait for the host to be ready, then try again. If it persists, use Check for conflicts and Open logs and local data. Leave this window open.");
+            return;
+        }
+        try{Aurum.Open("http://127.0.0.1:"+port+"/");}catch(Exception e){Warn(e.Message);}
+    }
     void Report(string line){
         Dictionary<string,object> x;
         try{x=json.Deserialize<Dictionary<string,object>>(line);}catch{return;}
         if(x==null)return;
+        if(x.ContainsKey("dashboard_ready")){DashboardResult((string)x["dashboard_ready"],true);return;}
+        if(x.ContainsKey("dashboard_failed")){DashboardResult((string)x["dashboard_failed"],false);return;}
         if(x.ContainsKey("update_check")){CheckUpdate(true);return;}
         if(x.ContainsKey("update_deferred") && preparing){
             preparing=false;pending=null;nextCheck=DateTime.UtcNow.AddMinutes(10);
@@ -229,7 +262,7 @@ class Centre : Form {
     }
     void StopHost(bool exit){
         waiting=false;
-        if(worker==null){health.Text="Host stopped";health.ForeColor=White;detail.Text="No background session started.";UpdateControls();return;}
+        if(worker==null){link.Text="Member portal  /  Stopped";health.Text="Host stopped";health.ForeColor=White;detail.Text="No background session started.";UpdateControls();return;}
         if(MessageBox.Show(this,"Stop the local dashboards, connector and trading workers? MT5 stays open. Existing positions remain with the broker and Aurum will no longer manage them.","Stop host",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning)!=DialogResult.OK)return;
         closing=exit;stopping=true;health.Text="Stopping local services";started=DateTime.UtcNow;
         try{Send(new {stop=true});worker.StandardInput.Close();}catch(IOException){}catch(InvalidOperationException){}
@@ -264,18 +297,20 @@ class Centre : Form {
         }
     }
     void Tick(){
+        if(selecting)return;
         if(autoUpdate.Checked && DateTime.UtcNow>=nextCheck)CheckUpdate(false);
         if(waiting){StartHost();return;}
         if(worker==null)return;
         if(worker.HasExited){
             bool clean=stopping && worker.ExitCode==0;
-            worker.Dispose();worker=null;ready=false;stopping=false;
+            worker.Dispose();worker=null;opening=null;ready=false;stopping=false;
             if(installing && clean){ApplyUpdate();return;}
             if(preparing||installing){preparing=false;installing=false;pending=null;nextCheck=DateTime.UtcNow.AddMinutes(10);updateStatus.Text="Update cancelled: unexpected host exit.";}
             health.Text=clean?"Host stopped":"Host exited";health.ForeColor=clean?White:Gold;
-            detail.Text=clean?"Local workers have exited.":"Check desktop.log under Open logs and local data, and check port conflicts.";
+            detail.Text=clean?"Local dashboards are offline. Use Start host before opening the dashboard.":"Host offline. Check desktop.log under Open logs and local data and use Check for conflicts.";
             link.Text="Member portal  /  Stopped";UpdateControls();if(closing)Close();return;
         }
+        if(opening!=null && (DateTime.UtcNow-openingSince).TotalSeconds>7){DashboardResult(opening,false);return;}
         if(stopping && installing){if((DateTime.UtcNow-started).TotalSeconds>20)updateStatus.Text="Waiting for safe host shutdown (not forcing it).";}
         else if(stopping && (DateTime.UtcNow-started).TotalSeconds>20){
             started=DateTime.UtcNow;

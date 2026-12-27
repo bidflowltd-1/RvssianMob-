@@ -5,6 +5,21 @@ using System.Web.Script.Serialization;
 static class UpdateTests {
     static void Assert(bool ok){if(!ok)throw new Exception("Updater test failed.");}
     static int Main(){
+        var selection=new TerminalSelection(@"C:\chosen\terminal64.exe");
+        Assert(selection.Matches.Count==0 && selection.Message().Contains("offline"));
+        selection.Observe(1,false,null);
+        Assert(selection.Matches.Count==0 && selection.Message().Contains("session"));
+        selection.Observe(2,true,@"C:\other\terminal64.exe");
+        Assert(selection.Matches.Count==0 && selection.Suggested!=null && selection.Message().Contains("different"));
+        selection.Observe(3,true,@"C:\second\terminal64.exe");
+        Assert(selection.Suggested==null && selection.Matches.Count==0);
+        selection.Observe(4,true,null);
+        Assert(selection.Matches.Count==0 && selection.Message().Contains("permission"));
+        selection.Observe(5,true,@"C:\CHOSEN\terminal64.exe");
+        Assert(selection.Matches.Count==1 && selection.Matches.ContainsKey(5));
+        selection.Observe(6,true,@"C:\chosen\terminal64.exe");
+        Assert(selection.Matches.Count==2 && selection.Message().Contains("Multiple"));
+        Console.WriteLine("PASS: MT5 waiting, wrong path, session, permissions, explicit selection and duplicate detection.");
         string tag="desktop-12-123456789abc";
         string url="https://github.com/bidflowltd-1/RvssianMob-/releases/download/"+tag+"/Aurum-Desktop-x64.exe";
         byte[] bytes={77,90,1,2,3};

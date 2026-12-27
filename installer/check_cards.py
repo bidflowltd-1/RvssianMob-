@@ -1,0 +1,55 @@
+"""Exercise the packaged position card markup with mock data in an isolated Chromium profile."""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+
+def check_cards(app):
+    browsers=[Path(os.environ.get(root,''))/vendor/'Application'/exe
+              for root in ('ProgramFiles','ProgramFiles(x86)')
+              for vendor,exe in (('Google/Chrome','chrome.exe'),('Microsoft/Edge','msedge.exe'))]
+    browser=next((str(p) for p in browsers if p.is_file()),None) or shutil.which('chrome')
+    if not browser:
+        print('SKIP: Chrome and Edge unavailable for layout check')
+        return
+    source=(app/'dashboard.js').read_text(encoding='utf8')
+    template=source[source.index("const instantPanel=document.createElement('article')"):source.index('let instantPending=')]
+    paint=source[source.index('function renderInstantPositions()'):source.index('function drawInstant(data)')]
+    css=''.join(re.findall(r'<style>(.*?)</style>',(app/'dashboard.html').read_text(encoding='utf8'),re.S))
+    fixture="""<!doctype html><meta charset="utf-8"><style>"""+css+"""</style><body><script>
+    const $=id=>document.getElementById(id), setText=(id,v)=>$(id).textContent=v,
+      liveClock=()=>1000,priceText=(s,v)=>v.toFixed(2),instantControlReady=()=>true,quoteFresh=()=>true,
+      instantCurrent=true,expectedAccount={account:42,server:'Demo'},liveData={},
+      instantData={demo:{account:'Demo:42',triangle:true},holds:{
+        XAUUSDm:{strategy:'normal',side:'Buy',count:2,opened:971,as_of:998,limit:120,
+          reason:'All six entry checks passed, including trend, impulse and spread.'},
+        BTCUSDm:{strategy:'triangle',side:'Sell',count:1,opened:938,as_of:998,limit:90,
+          reason:'Price reversed at M2 resistance with aligned live momentum and spread checks.',
+          levels:{closed:900,lower:49183.95,upper:49331.57}}}};
+    """+template+paint+"""
+    document.body.append(instantPanel);
+    renderInstantPositions();
+    const cards=[...document.querySelectorAll('.isc')];
+    if(cards.length===2 && cards.every(e=>e.offsetHeight>70 && e.scrollWidth<=e.clientWidth &&
+        e.offsetWidth<=innerWidth && e.querySelector('progress').offsetWidth>0) &&
+        $('instantGoldRemaining').innerText==='01:31 left' &&
+        $('instantBtcRemaining').innerText==='00:28 left' &&
+        $('instantBtcSupport').innerText==='49183.95' &&
+        $('instantBtcStrategy').innerText==='M2 triangle' &&
+        $('instantGoldStrategy').innerText==='Normal Instant')
+      document.body.dataset.verified=String(innerWidth);
+    </script>"""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        page=Path(tmp)/'cards.html'
+        page.write_text(fixture,encoding='utf8')
+        for width in (375,1100):
+            result=subprocess.run([browser,'--headless','--disable-gpu','--disable-background-networking',
+                '--no-first-run','--no-default-browser-check','--force-device-scale-factor=1',
+                '--user-data-dir='+str(Path(tmp)/str(width)),f'--window-size={width},850',
+                '--dump-dom',page.as_uri()],capture_output=True,timeout=40,check=True)
+            match=re.search(rb'<body data-verified="(\d+)"',result.stdout)
+            assert match and (int(match[1])<600)==(width<600), ('Card layout check failed',width,result.stderr[-240:])
+            print('PASS: packaged Instant strategy cards at',int(match[1]),'px')
