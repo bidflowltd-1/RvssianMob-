@@ -7,7 +7,7 @@ from core import Bar, inspect
 H1_HISTORY = 43848
 
 
-def closed_rates(mt5, symbol, timeframe, requested):
+def closed_rates(mt5, symbol, timeframe, requested, checkpoint=None):
     terminal = mt5.terminal_info()
     limit = min(requested, max(0, int(getattr(terminal, 'maxbars', 5000))-1))
     rows = []
@@ -20,6 +20,7 @@ def closed_rates(mt5, symbol, timeframe, requested):
                 raise RuntimeError(f'Cannot load {symbol} history from MT5. {mt5.last_error()}')
             break
         rows.extend(batch)
+        if checkpoint:checkpoint()
         if len(batch) < count:
             break
     return sorted({int(row['time']): row for row in rows}.values(), key=lambda row: row['time'])

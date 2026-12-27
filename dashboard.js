@@ -2124,6 +2124,21 @@ function intelLabel(r){
   return [intelTime(r.stamp),r.side,r.profile==='off'?'Disarmed':r.profile==='superficial'?'Superficial':'Standard',
           r.hold?r.hold+'s max':''].filter(Boolean).join(' · ');
 }
+function intelLatency(r){
+  // These are measured host timestamps, not an estimated network ping.
+  const elapsed=(a,b,label)=>Number.isFinite(a)&&Number.isFinite(b)&&b>=a?
+    label+' '+Math.round((b-a)*1000)+' ms':null;
+  return [elapsed(r.stamp,r.published_at,'Quote to signal'),
+    elapsed(r.published_at,r.worker_at,'Signal to first check'),
+    elapsed(r.stamp,r.worker_at,'Quote age at first check'),
+    elapsed(r.stamp,r.intent_at,'Quote to order intent'),
+    elapsed(r.intent_at,r.accepted_at,'Intent to broker accepted'),
+    !r.intent_at?elapsed(r.worker_at,r.finished_at,'First check duration'):null].filter(Boolean).join(' · ');
+}
+function intelDetail(r){
+  const latency=intelLatency(r);
+  return intelLabel(r)+' — '+r.reason+(latency?'\n'+latency:'');
+}
 function showGreen(prefix,events,second){
   const box=$(prefix+'Result'),reset=$(prefix+'Latest');
   if(second!==undefined){box._second=second;box._pinned=null;}
@@ -2139,8 +2154,8 @@ function showGreen(prefix,events,second){
   reset.onclick=()=>showGreen(prefix,events,null);
   const label=latest?(historical?'Historical 6/6 outcome · ':['ready','checking'].includes(latest.state)?'Latest 6/6 · ':'Previous 6/6 outcome · ')+intelStates[latest.state]:'';
   setText(prefix+'Outcome',pinned.length?'Selected 6/6 · '+pinned.length+(pinned.length===1?' signal':' signals')+(historical?' · historical':''):label);
-  setText(prefix+'Reason',pinned.length?pinned.map(r=>intelStates[r.state]+' · '+intelLabel(r)+' — '+r.reason).join('\n'):
-    latest?intelLabel(latest)+' — '+latest.reason:'');
+  setText(prefix+'Reason',pinned.length?pinned.map(r=>intelStates[r.state]+' · '+intelDetail(r)).join('\n'):
+    latest?intelDetail(latest):'');
 }
 function drawIntelligence(prefix,study,events,hold,report,available,armed,superficial,confirmed){
   const id=prefix.replace('instant','intel');

@@ -9,6 +9,7 @@ import json
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -30,7 +31,7 @@ from outcome_model import MIN_TARGET_PROBABILITY
 
 import demo_execution as demo
 import instant_demo
-from instant_intelligence import SignalJournal
+from instant_intelligence import SignalJournal, PriorityCycle
 from instant_scalp import choose_candidate, PROFILES
 signal_journal=SignalJournal()
 instant_demo_arm={}
@@ -566,14 +567,15 @@ def run_update(pull=False):
     finally:
         update_lock.release()
 
-def refresh_market_reports(mt5, force=False):
+def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
     def load_candles(symbol, frame, requested, point):
-        rates = closed_rates(mt5,symbol,frame,requested)
+        rates = closed_rates(mt5,symbol,frame,requested,checkpoint=checkpoint)
         return [Candle(int(r['time']), float(r['open']), float(r['high']),
                        float(r['low']), float(r['close']), float(r['spread'])*point)
                 for r in sorted(rates, key=lambda row: row['time'])]
 
     for symbol in SUPPORTED_SYMBOLS:
+        if checkpoint:checkpoint()
         try:
             report_account=mt5.account_info()
             if not report_account:
@@ -592,7 +594,8 @@ def refresh_market_reports(mt5, force=False):
                 candles = load_candles(symbol, mt5.TIMEFRAME_M15, 175392, info.point)
                 hourly = load_candles(symbol, mt5.TIMEFRAME_H1, 43848, info.point)
                 four_hourly = load_candles(symbol, mt5.TIMEFRAME_H4, 11040, info.point)
-                report = analyze(candles, hourly, four_hourly,symbol=symbol)
+                report = (compute(analyze,candles,hourly,four_hourly,symbol=symbol) if compute
+                          else analyze(candles,hourly,four_hourly,symbol=symbol))
                 report['broker_history_coverage']={
                     'terminal_maxbars':getattr(mt5.terminal_info(),'maxbars',None),
                     'requested_m15':175392,'loaded_m15':len(candles),
@@ -679,6 +682,7 @@ def refresh_market_reports(mt5, force=False):
             report = {'error': str(exc)}
         with lock:
             market_reports[symbol] = report
+        if checkpoint:checkpoint()
 
 def history_ready(pair):
     account=snapshot.get('account') or {}
@@ -765,39 +769,57 @@ def run_training(mt5):
                                message='Some training failed. Review each market below.' if failures
                                else 'Training completed using available Exness candles.')
 
-def worker(symbol):
+def service_instant_cycle():
+    """One broker owner for all engines, including urgent Instant entry/exit checks."""
+    status=broker.status()
+    if not status['connected']:raise RuntimeError('MT5 terminal is disconnected.')
+    with lock:
+        pair=(status['account'],status['server'])
+        if state.get('hub_receipts',{}).get(instant_demo.identity(pair)) and status.get('is_demo') and status['trade_allowed']:
+            hub_wait(broker,pair)
+        process_instant(pair)
+    return status
+
+
+def worker(symbol,stop=None):
     global broker
     cached_key=None
     bars=[]
     model={}
     readings=[]
     account_poll=0
-    while True:
+    cpu=ThreadPoolExecutor(max_workers=1,thread_name_prefix='aurum-analysis')
+    priority=PriorityCycle(signal_journal.wake,service_instant_cycle)
+    def compute(fn,*args,**kwargs):return priority.compute(cpu,fn,*args,**kwargs)
+    while stop is None or not stop.is_set():
         try:
             if broker is None:broker=MT5Broker(symbol)
             broker.entry_gate=hub_gate
-            status=broker.status()
-            if not status['connected']:
-                raise RuntimeError('MT5 terminal is disconnected.')
+            # Always give the broker's urgent lane the first check, including
+            # when a 90-day account history refresh is due.
+            status=priority.checkpoint(force=True)
             if live_feed is not None:
                 live_feed.capture_from_broker(broker.mt5,(status['account'],status['server']))
+            priority.checkpoint()
             if time.monotonic()-account_poll>10:
-                refresh_account_trades(broker.mt5)
+                refresh_account_trades(broker.mt5,checkpoint=priority.checkpoint)
                 account_poll=time.monotonic()
+            priority.checkpoint()
             with lock:
                 pair=(status['account'],status['server'])
-                if state.get('hub_receipts',{}).get(instant_demo.identity(pair)) and status.get('is_demo') and status['trade_allowed']:
-                    hub_wait(broker,pair)
-                process_instant(pair)
                 update_size_cache(pair)
+            priority.checkpoint()
             run_training(broker.mt5)
             status=broker.status()
             if not status['connected']:raise RuntimeError('MT5 disconnected during training.')
             recent=broker.mt5.copy_rates_from_pos(symbol,broker.mt5.TIMEFRAME_H1,1,1)
             key=(status['account'],status['server'],int(recent[0]['time']) if recent is not None and len(recent) else None)
             if key!=cached_key:
-                bars=broker.bars()
-                readings,model=inspect(bars)
+                bars=broker.bars(checkpoint=priority.checkpoint)
+                readings,model=compute(inspect,bars)
+                verified=broker.status()
+                if not verified['connected'] or (verified['account'],verified['server'])!=key[:2]:
+                    raise RuntimeError('MT5 account changed during H1 analysis.')
                 cached_key=key
             latest=readings[-1] if readings else None
             with lock:
@@ -852,9 +874,11 @@ def worker(symbol):
                             log('blocked',{**decision,'broker_reason':str(exc)})
                     else:
                         log('decision',{**decision,'armed':state['armed']})
-            refresh_market_reports(broker.mt5)
+            priority.checkpoint()
+            refresh_market_reports(broker.mt5,checkpoint=priority.checkpoint,compute=compute)
             if live_feed is not None:
                 live_feed.capture_from_broker(broker.mt5,(status['account'],status['server']))
+            priority.checkpoint()
             with lock:
                 strategy=strategy_book.active()
                 account=(status['account'],status['server'])
@@ -905,6 +929,9 @@ def worker(symbol):
                     if demo_arm:
                         demo_arm.clear()
                         log('scalp_demo_stopped',str(exc))
+            # The previous unconditional sleep could cost an entire second.
+            # Fresh 6/6 publications now wake this same broker owner immediately.
+            priority.idle(1.)
         except Exception as exc:
             if live_feed is not None:
                 live_feed.clear_fallback()
@@ -930,7 +957,8 @@ def worker(symbol):
                 try:broker.close()
                 except Exception:pass
                 broker=None
-        time.sleep(1)
+            time.sleep(1)
+    cpu.shutdown(wait=True,cancel_futures=True)
 
 def m15_selection(report,symbol,active,account,feedback,now=None):
     rules=active.get('rules',{})
@@ -945,15 +973,16 @@ def m15_selection(report,symbol,active,account,feedback,now=None):
     return dict(setup=chosen['name'] if chosen else None,reason=reason)
 
 
-def refresh_account_trades(mt5):
+def refresh_account_trades(mt5,checkpoint=None):
     global account_trades
     try:
         report=trade_snapshot(mt5,state['magic'])
     except Exception as exc:
         report={'error':str(exc)}
+    if checkpoint:checkpoint()
     if 'account' in report:
         try:
-            feedback=sync_feedback(mt5,LOG_FILE,report['account'],report['server'],report['currency'],int(time.time()))
+            feedback=sync_feedback(mt5,LOG_FILE,report['account'],report['server'],report['currency'],int(time.time()),checkpoint=checkpoint)
         except Exception as exc:
             previous=snapshot.get('feedback') or {}
             same=(previous.get('account'),previous.get('server'))==(report['account'],report['server'])
