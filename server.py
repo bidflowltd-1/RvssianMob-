@@ -313,20 +313,12 @@ def instant_modes(research):
         groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
         groups=list(groups)
         closed=(account_trades.get('review') or {}).get('positions',[]) if demo.get('performance') else []
-        # Show elapsed time only from a fresh broker inventory matched to a confirmed ticket.
         holds={}
         if demo.get('open'):
-            by_ticket={r['ticket']:g for g in groups for r in g.get('receipts',())
-                       if r.get('confirmed') and r.get('ticket')}
-            for pos in account_trades.get('positions',[]):
-                g=by_ticket.get(pos.get('ticket'))
-                if (g and pos.get('source')=='Aurum Instant Scalp' and pos.get('opened')
-                        and instant_demo.group_symbol(g)==pos.get('symbol')):
-                    age=max(0,int(account_trades['updated_at']-pos['opened']))
-                    hold=holds.setdefault(pos['symbol'],dict(profile=g.get('profile','standard'),
-                        limit=g.get('hold_seconds'),elapsed=age,oldest=age))
-                    hold['elapsed']=min(hold['elapsed'],age)
-                    hold['oldest']=max(hold['oldest'],age)
+            from instant_cards import describe
+            captured=account_trades.get('positions_updated_at',account_trades['updated_at'])
+            if 0<=time.time()-captured<=20:
+                holds=describe(groups,account_trades['positions'],captured)
     if closed:
         from instant_triangle import performance
         demo['performance']['by_setup']=performance(groups,closed)
@@ -549,7 +541,7 @@ def member_feed(data):
     result=dict(data,premium_tools=allowed,premium_access=access)
     if not allowed and data.get('scalp'):
         scalp=data['scalp']
-        result['scalp']=dict(scalp,markets={symbol:{k:v for k,v in item.items() if k!='trendline'}
+        result['scalp']=dict(scalp,markets={symbol:{k:v for k,v in item.items() if k not in ('trendline','triangle','triangle_levels')}
                              for symbol,item in scalp.get('markets',{}).items()})
     return result
 

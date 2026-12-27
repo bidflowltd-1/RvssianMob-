@@ -121,6 +121,8 @@ def build(repo, output, revision, sequence=0):
                 if (expanded/name).read_bytes()!=z.read(name):
                     raise RuntimeError("Extraction mismatch for "+name)
         subprocess.run([sys.executable,str(HERE/"verify_desktop.py"),str(expanded)],check=True,timeout=180)
+        from check_cards import check_cards
+        check_cards(expanded)
         print("Built", output, output.stat().st_size, "bytes from", rev)
 
 if __name__=="__main__":

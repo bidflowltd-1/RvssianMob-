@@ -635,7 +635,13 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
-    if candidate.get('triangle_close'):group['triangle_close']=candidate['triangle_close']
+    # Display metadata travels with the existing reservation, with no extra writes.
+    group['entry_side']='Buy' if buy else 'Sell'
+    if candidate.get('triangle_close'):
+        group['triangle_close']=candidate['triangle_close']
+        group['triangle_levels']=candidate.get('triangle_levels')
+    if profile=='superficial':
+        group['entry_trends']=[candidate.get('trend_120'),candidate.get('trend_180')]
     # Reserve the entire requested group, including unsubmitted children, on the first attempt.
     def reserve_group():
         group['time']=time.time() # conservative pace accounting through last reserved child

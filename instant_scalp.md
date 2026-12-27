@@ -24,6 +24,14 @@ The desktop host keeps its data outside the versioned application folder. Keep t
 
 Superficial keeps completed paths, the trained weights and review evidence in the market databases. It re-evaluates the same stored examples on the first fresh quote for the day. The last import summary and historical reviews are for display. Daily eligibility still uses the rolling 30-day window, so older examples can remain stored without contributing to a current decision. Partial quote paths are discarded across interruptions.
 
+### Open position cards
+
+Gold and Bitcoin each show the entry strategy, direction, count and reason once MT5 positions match confirmed Aurum receipts. Normal Instant and M2 triangle are entry methods. Superficial is a separate confirmation profile. A green signal or unconfirmed submission never counts as a verified open position.
+
+Triangle entries display the support and resistance captured at the signal. Before a trade, enabled triangle monitoring can show separately labelled reference levels from the latest completed two-minute candle. Older trades without a recorded boundary show that the level is unavailable. No chart reading can replace the original levels.
+
+The countdown uses the oldest verified open position in the batch. It shows the time to the planned maximum, with the protection check at 90 seconds for longer plans. An earlier exit is possible. At zero, wait for broker confirmation. The timer disappears if verification or quotes lapse. It never issues orders.
+
 ### Optional M2 triangle entries
 
 This experimental demo option starts off. A separate analysis worker forms closed two-minute bars from the latest M1 history. It looks for two or more confirmed highs forming falling resistance and two or more lows forming rising support. A candle must touch a boundary within tolerance and close back inside with a directional rejection. Breakouts and candles touching both edges are excluded.

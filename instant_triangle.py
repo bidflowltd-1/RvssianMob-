@@ -26,7 +26,7 @@ def _boundary(series,sign,tolerance):
     return best
 
 
-def detect(minutes,closed):
+def detect(minutes,closed,*,levels=None):
     """Return a completed upper rejection or lower bounce, never an extrapolated touch."""
     bars=aggregate([b for b in minutes[-400:] if b.time+60<=closed],2)[-WINDOW:]
     if len(bars)<40 or bars[-1].time+120!=closed:return None
@@ -46,6 +46,8 @@ def detect(minutes,closed):
     if width<2*typical or span<10 or (bottom[3]-top[3])*span<.15*width:return None
     b=bars[-1]
     if not lower<b.close<upper or b.high>upper+tol or b.low<lower-tol:return None
+    # Display boundaries of an intact formation even without an entry.
+    if levels is not None:levels.update(lower=lower,upper=upper,closed=closed)
     if b.high>=upper-tol and b.low<=lower+tol:return None
     if b.high>=upper-tol and b.close<b.open and b.high-b.close>=.5*typical:
         side=-1
@@ -88,7 +90,8 @@ def choose(research,analysis,key,profile,armed_at,now,groups):
             reason=f'{symbol} · Standard model veto.'
             continue
         c=dict(symbol=symbol,account=key,stamp=q['stamp'],direction=side,price=price,distance=d,
-               profile=profile,hold_seconds=HORIZON,runner=False,triangle_close=close)
+               profile=profile,hold_seconds=HORIZON,runner=False,triangle_close=close,
+               triangle_levels=dict(lower=plan['lower'],upper=plan['upper'],closed=close))
         if profile=='superficial':
             trends=q.get('trends')
             if not trends or not all(side*v>=.15 for v in trends):

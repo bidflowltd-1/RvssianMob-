@@ -248,6 +248,20 @@ html{scroll-padding-top:18px}
 .six-result[data-state=executed] b,.si-market li[data-state=executed] b,.si-windows small[data-valid=true]{color:var(--green)}
 .six-result[data-state=uncertain] b,.si-market li[data-state=uncertain] b{color:var(--red)}
 
+.isc{display:grid;gap:8px;margin:12px 0 10px;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-inset);font-size:12px;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
+.isc [hidden],.isc :empty:not(progress){display:none}
+.isc-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px}
+.isc-top b{font-size:13px;color:inherit}
+.isc[data-state=triangle] .isc-top:first-child>b,.isc[data-state=pending] b{color:var(--gold)}
+.isc[data-state=normal] .isc-top:first-child>b,.isc[data-state=triangle]>.isc-top span,.isc[data-state=normal]>.isc-top span{color:var(--green)}
+.isc[data-state=triangle],.isc[data-state=normal]{border-left:3px solid var(--green)}
+.isc[data-state=triangle]{border-left-color:var(--gold)}
+.isc-why,.isc-levels b,.isc .isc-clock b[role=timer]{color:var(--ink)}
+.isc-clock,.isc-levels{font-variant-numeric:tabular-nums}
+.isc-clock progress{display:block;accent-color:var(--green);height:6px;margin:6px 0;width:100%}
+.isc-levels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.isc-levels b{display:block;font-size:14px}
+.isc-context{border-top:1px solid var(--line);padding-top:7px;font-size:11px}
 .instant-readiness{padding:13px 0 4px}
 .instant-readiness-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .instant-readiness-score{color:var(--gold);font-size:29px;font-weight:700;letter-spacing:-1px;line-height:1.15}

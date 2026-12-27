@@ -35,6 +35,7 @@ class MarketFeed:
         self.latest = {}
         self.trendline = None
         self.triangle=None
+        self.triangle_levels={}
         self.review_day = None
 
 
@@ -89,9 +90,12 @@ class MarketFeed:
             # Optional Instant context, built here, never inside the fast quote reader.
             try:
                 from instant_triangle import detect
-                self.triangle=detect(bars,minute//120*120)
+                levels={}
+                self.triangle=detect(bars,minute//120*120,levels=levels)
+                self.triangle_levels=levels
             except Exception:
                 self.triangle=None
+                self.triangle_levels={}
             self.minute = minute
         signals, risky = {}, {}
         spread = quotes['ask']-quotes['bid']
@@ -112,7 +116,8 @@ class MarketFeed:
             else:
                 signals[key] = dict(plan, entry=entry, symbol=symbol)
         return dict(signals=signals,risky=risky,review=self.review,session=current_session,
-                    trendline=self.trendline,trendline_current=True,regime=self.regime,triangle=self.triangle)
+                    trendline=self.trendline,trendline_current=True,regime=self.regime,triangle=self.triangle,
+                    triangle_levels=self.triangle_levels)
 
 
 class ScalpFeed:

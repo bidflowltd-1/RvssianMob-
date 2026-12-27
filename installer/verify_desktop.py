@@ -80,9 +80,13 @@ with tempfile.TemporaryDirectory() as tmp:
                 out,err=q.communicate(b"",timeout=30)
                 assert q.returncode!=0 and (b"10048" in err or b"10013" in err or b"in use" in err),err
                 assert request(port)[0]==200
-            out,err=p.communicate(b'{"prepare_update":true}\n{"stop":true}\n' if explicit else b"",timeout=30)
+            checks=b'{"open_dashboard":"trading"}\n{"open_dashboard":"member"}\n'
+            out,err=p.communicate(checks+b'{"prepare_update":true}\n{"stop":true}\n' if explicit else b"",timeout=30)
             assert p.returncode==0,(p.returncode,err)
             assert any(json.loads(line).get("ready") for line in out.splitlines()),(out,err)
+            if explicit:
+                assert {json.loads(line).get("dashboard_ready") for line in out.splitlines()} >= {"trading","member"},(out,err)
+                print("PASS: trading and member dashboard checks before opening a browser")
             if explicit and len(sys.argv)==2:
                 assert any(json.loads(line).get("update_deferred") for line in out.splitlines()),out
                 assert not any(json.loads(line).get("update_allowed") for line in out.splitlines()),out

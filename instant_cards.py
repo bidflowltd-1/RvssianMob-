@@ -1,0 +1,61 @@
+"""Read-only view of current Instant positions. A quote or an order intent is never a fill."""
+from math import isfinite
+from instant_demo import group_symbol, CONTRACTS
+
+
+def describe(groups, positions, as_of):
+    # Use stable MT5 identifiers where present. Ticket matching is for older snapshots only.
+    index={}
+    for g in groups:
+        symbol=group_symbol(g)
+        for r in g.get('receipts',()):
+            if not r.get('confirmed') or r.get('closed'):continue
+            for field in ('position_id','ticket'):
+                value=r.get(field)
+                if value:
+                    k=(symbol,field,value)
+                    index[k]=None if k in index else g
+    found={}
+    ambiguous=set()
+    for p in positions:
+        symbol=p.get('symbol')
+        if symbol not in CONTRACTS or p.get('source')!='Aurum Instant Scalp':continue
+        field='position_id' if p.get('position_id') else 'ticket'
+        group=index.get((symbol,field,p.get(field)))
+        opened=p.get('opened')
+        side=p.get('side') or (group or {}).get('entry_side')
+        if (not group or not isinstance(opened,(int,float)) or not 0<opened<=as_of+2
+                or side not in ('Buy','Sell') or group.get('entry_side',side)!=side):
+            ambiguous.add(symbol)
+            continue
+        first,items=found.setdefault(symbol,(group,[]))
+        if group is not first or (items and items[0][0]!=side):ambiguous.add(symbol)
+        items.append((side,opened))
+    result={}
+    for symbol,(g,items) in found.items():
+        if symbol in ambiguous:continue
+        side=items[0][0]
+        triangle=bool(g.get('triangle_close'))
+        profile=g.get('profile','standard')
+        if triangle:
+            reason=('Price bounced from M2 support' if side=='Buy' else 'Price reversed at M2 resistance')
+            reason+=' with aligned live momentum and spread checks.'
+        else:
+            reason='All six entry checks passed, including trend, impulse and spread.'
+        if profile=='superficial':
+            trends=g.get('entry_trends')
+            if (isinstance(trends,list) and len(trends)==2 and
+                    all(isinstance(x,(float,int)) and isfinite(x) for x in trends)):
+                reason+=f' Superficial confirmed 2m {trends[0]:+.3f} and 3m {trends[1]:+.3f}.'
+            else:reason+=' Superficial confirmed the 2m and 3m trends.'
+        limit=g.get('hold_seconds')
+        if type(limit) is not int or limit not in (90,120,180):limit=None
+        oldest=min(t for _,t in items)
+        newest=max(t for _,t in items)
+        levels=g.get('triangle_levels')
+        if not triangle or not isinstance(levels,dict) or levels.get('closed')!=g.get('triangle_close'):
+            levels=None
+        result[symbol]=dict(profile=profile,limit=limit,elapsed=max(0,int(as_of-newest)),
+            oldest=max(0,int(as_of-oldest)),opened=oldest,as_of=as_of,count=len(items),
+            strategy='triangle' if triangle else 'normal',side=side,reason=reason,levels=levels)
+    return result
