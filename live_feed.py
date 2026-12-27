@@ -9,10 +9,13 @@ from account_trades import SYMBOLS
 
 
 def sample_market(mt5):
+    from terminal_guard import verify_process,verify_current
+    verify_process()
     account=mt5.account_info()
     terminal=mt5.terminal_info()
     if not account or not terminal or not terminal.connected:
         raise RuntimeError('MT5 is disconnected.')
+    verify_current(account,terminal)
     # Gather the slower inventory/contract metadata before reading prices. A
     # fresh tick must not sit behind the inventory read before publication.
     positions=mt5.positions_get()
@@ -35,6 +38,7 @@ def sample_market(mt5):
     after=mt5.account_info()
     if not after or (account.login,account.server)!=(after.login,after.server):
         raise RuntimeError('Account changed. Waiting for a fresh market snapshot.')
+    verify_current(after,terminal)
     return dict(sampled_at=time.time(),account=int(after.login),server=after.server,
                 currency=after.currency,equity=float(after.equity),quotes=quotes,
                 positions=None if positions is None else [
