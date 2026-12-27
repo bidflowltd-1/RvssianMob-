@@ -172,6 +172,13 @@ def main(stop=None):
                 if not info:
                     connected = False
                     raise ValueError("Waiting for MT5 account")
+                from terminal_guard import verify_current
+                try:
+                    verify_current(info,mt5.terminal_info())
+                except RuntimeError:
+                    mt5.shutdown()
+                    connected = False
+                    raise
                 if state["account"] is None:
                     state["account"] = [info.server, info.login]
                 if [info.server,info.login] != state["account"]:

@@ -54,7 +54,7 @@ class MT5Broker:
         import MetaTrader5 as mt5
         self.mt5=mt5
         from terminal_guard import attach
-        if not attach(mt5):
+        if not attach(mt5,register=True):
             raise RuntimeError(f'MT5 terminal connection failed: {mt5.last_error()}')
         info=mt5.symbol_info(symbol)
         if info is None:
@@ -85,8 +85,11 @@ class MT5Broker:
                 for r in sorted(rates,key=lambda r:r['time'])]
     def status(self):
         m=self.mt5
+        from terminal_guard import verify_process,verify_current
+        verify_process()
         account=m.account_info();terminal=m.terminal_info();symbol=m.symbol_info(self.symbol)
         if not account or not terminal or not symbol:raise RuntimeError('MT5 account, terminal or symbol info unavailable.')
+        verify_current(account,terminal)
         return dict(account=int(account.login),server=account.server,currency=account.currency,
                     is_demo=getattr(account,'trade_mode',None)==getattr(m,'ACCOUNT_TRADE_MODE_DEMO',0),
                     equity=float(account.equity),balance=float(account.balance),

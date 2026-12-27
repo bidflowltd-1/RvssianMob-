@@ -5,6 +5,7 @@ from pathlib import Path
 import socket
 import sys
 import threading
+import tempfile
 import time
 import traceback
 from http.server import ThreadingHTTPServer
@@ -46,6 +47,12 @@ def scope_children():
 
 def host():
     scope_children()
+    # Only the current managed engine opts in; a unique per-host binding is
+    # shared with its isolated readers, never reused across manual restarts.
+    recovery_directory = None
+    if ENGINE == BASE:
+        recovery_directory = tempfile.TemporaryDirectory(prefix='aurum-mt5-session-')
+        os.environ['AURUM_MT5_RECOVERY_IDENTITY'] = str(Path(recovery_directory.name) / 'identity.json')
     # Load native libraries before starting the stdin thread on Windows.
     # Loading NumPy in parallel with a blocking CRT pipe read can deadlock.
     os.environ["OPENBLAS_NUM_THREADS"]="1"
@@ -54,7 +61,7 @@ def host():
     sys.path.insert(0,str(BASE / "membership"))
     import portal
     import connector
-    from terminal_guard import terminals, choose
+    from terminal_guard import terminals, choose, attached_pid
     from urllib.request import ProxyHandler, build_opener
     connector.build_opener = lambda handler: build_opener(ProxyHandler({}), handler)
     connector.ROOT = DATA.parent
@@ -174,15 +181,25 @@ def host():
                 issue=str(data.get("last_error") or "")[:155]
                 try:
                     pid,_ = choose(terminals(), os.environ.get("AURUM_MT5_PATH"))
-                    if str(pid)!=os.environ.get("AURUM_MT5_PID"):
-                        issue="Terminal changed. Restart the host to reconnect."
+                    if str(pid)!=os.environ.get("AURUM_MT5_PID") and (ENGINE != BASE or pid != attached_pid()):
+                        issue=("Terminal changed. Restart the host to reconnect." if ENGINE != BASE else
+                               issue or "MT5 restarted. Reconnecting to the verified account automatically.")
+                        connection="error"
+                        account={}
                 except RuntimeError as exc:
                     issue=str(exc)
+                    connection="error"
+                    account={}
                 active=bool(server.state.get("armed") or server.state.get("live") or
-                            getattr(server,"demo_arm",{}) or getattr(server,"scalp_control",{}))
+                            getattr(server,"demo_arm",{}) or getattr(server,"instant_demo_arm",{}) or getattr(server,"scalp_control",{}))
+                if ENGINE == BASE:
+                    from live_feed import fresh_prices
+                    fresh = fresh_prices(health,time.time()) and (health.get("account"),health.get("server")) == (account.get("account"),account.get("server"))
+                else:
+                    fresh = bool(health.get("reader_running") and not health.get("stale") and not health.get("error") and any(q.get("bid") for q in health.get("quotes",{}).values()))
                 emit(ready=True,version=version,connection=connection,issue=issue,
                      broker=account.get("server",""),account=str(account.get("account",""))[-4:],
-                     fresh=bool(health.get("reader_running") and not health.get("stale") and not health.get("error") and any(q.get("bid") for q in health.get("quotes",{}).values())),
+                     fresh=bool(fresh),
                      training=server.training_status.get("status","waiting"),active=active,
                      link=link["status"])
                 stop.wait(2)
