@@ -236,6 +236,11 @@ function updateLiveViews(){
         'Price is inside the entry zone. Orders also depend on bot mode and broker checks.':reason.textContent);
       else node.entryReason.textContent=report.selection?.reason||'No setup has passed all the entry checks.';
     }
+    if(node.executionLine){
+      const execution=report.main_execution;
+      node.executionLine.textContent=delayedMarketReports.has(symbol)?'Main execution · Waiting for a current worker report.':
+        execution?'Main execution · '+execution.mode+' · '+execution.reason:'Main execution · Waiting for worker status.';
+    }
     quoteLine.textContent=quote?'Last quote '+stamp(quote.time_msc/1000):'Waiting for a quote from MT5.';
 
   }
@@ -545,10 +550,28 @@ function renderTraining(data){
       add(a.error?'M15 training · '+a.error:`M15 directional benchmark · ${a.candles.toLocaleString()} candles · Brier ${score(a.model?.brier)} · baseline ${score(a.model?.baseline_brier)}`);
       for(const outcome of a.outcomes||[]){
         add(`${outcome.name} target-before-stop · ${outcome.model.resolved} resolved setups · Brier ${score(outcome.model.brier)} · baseline ${score(outcome.model.baseline_brier)} · recent test ${outcome.holdout.trades} selected trades · ${score(outcome.holdout.net_r)} R`);
+        if(outcome.readiness)add(mainReadinessText(outcome.readiness));
       }
     }
     return section;
   }));
+}
+function mainReadinessText(r){
+  if(!r)return 'Waiting for training evidence.';
+  const checks=r.checks||{};
+  if(!checks.history)return `Training incomplete · ${r.resolved}/${r.required_resolved} resolved setups · ${r.scored}/${r.required_scored} scored forecasts. More matching broker history is needed.`;
+  const failures=[];
+  if(!checks.model_quality)failures.push('forecast has not beaten its baseline');
+  if(!checks.costs)failures.push('recent modeled return is not positive after costs');
+  return failures.length?'Model validation blocked · '+failures.join(' · '):
+    'Training and model checks passed · Individual entry probability and pattern checks still apply.';
+}
+function mainHistoryText(coverage){
+  if(!coverage)return '';
+  const reasons={older_unavailable:'MT5 has not returned older candles after bounded requests',
+    page_budget:'History retrieval page limit reached; further history will be checked',
+    terminal_cap:'MT5 chart-history cap reached',requested_complete:'Requested history loaded'};
+  return Object.entries(coverage.frames||{}).map(([frame,c])=>`${frame}: ${Number(c.loaded).toLocaleString()} / ${Number(c.limit).toLocaleString()} available under the terminal cap · ${reasons[c.stop]||'History status unavailable'}`).join('\n');
 }
 const strategyFields = [
   ['min_confidence', 'Minimum confidence (%)', 55, 80, 100],
@@ -1215,6 +1238,8 @@ function renderMarketReports(reports) {
     }
     const entryReason=add('p',report.selection?.reason||'Waiting for the active strategy decision.',decision);
     entryReason.className='market-reason';
+    const executionLine=add('p',report.main_execution?'Main execution · '+report.main_execution.mode+' · '+report.main_execution.reason:'Main execution · Waiting for worker status.',decision);
+    executionLine.className='market-reason';
     const directionGuide=add('details','',decision);
     add('summary','How to read this signal',directionGuide);
     add('p','Bullish means rising highs and lows. Bearish means falling highs and lows. Neutral means the direction is unclear. Aurum checks whether the 4-hour and 1-hour readings agree before looking for a 15-minute entry.',directionGuide);
@@ -1226,6 +1251,12 @@ function renderMarketReports(reports) {
       'Breakout retest':'Price returns to a broken level and holds it.'
     };
     add('h3','Setups being checked');
+    const coverage=report.broker_history_coverage;
+    if(coverage){
+      add('p',`Broker history · ${Number(coverage.loaded_m15).toLocaleString()} M15 loaded · ${Number(coverage.analyzed_m15).toLocaleString()} analyzed · ${Number(coverage.loaded_h1).toLocaleString()} H1 · ${Number(coverage.loaded_h4).toLocaleString()} H4`);
+      const historyStatus=mainHistoryText(coverage);
+      if(historyStatus){const d=add('details','');add('summary','Broker history coverage',d);for(const line of historyStatus.split('\n'))add('p',line,d);}
+    }
     for (const strategy of report.strategies) {
 
       const signal = strategy.signal;
@@ -1241,9 +1272,29 @@ function renderMarketReports(reports) {
       destination=setup;
 
       const retestMode=strategy.name==='Breakout retest'?add('small',''):null;
-      signalNodes.push({symbol,strategy,report,heading,reason,quoteLine,retestMode,entryTile,entryReason});
+      signalNodes.push({symbol,strategy,report,heading,reason,quoteLine,retestMode,entryTile,entryReason,executionLine});
       if(signal.zone)add('p',signal.side+' setup · Entry '+signal.zone.map(value=>priceText(symbol,value)).join(' – ')+
         ' · Stop '+priceText(symbol,signal.stop)+' · Target '+priceText(symbol,signal.target),setup);
+      const readiness=strategy.readiness;
+      if(readiness){
+        const checks=readiness.checks||{};
+        const evidence=add('div','',setup);
+        add('small',mainReadinessText(readiness),evidence);
+        if(!checks.history&&readiness.required_resolved>0&&readiness.required_scored>0){
+          const progress=add('progress','',evidence);
+          progress.max=100;
+          progress.value=Math.floor(100*Math.max(0,Math.min(1,readiness.resolved/readiness.required_resolved,readiness.scored/readiness.required_scored)));
+          progress.setAttribute('aria-label','Minimum training evidence completion');
+        }
+        if(Number.isFinite(readiness.raw_trades)&&Number.isFinite(readiness.selected_trades)){
+          const text=readiness.raw_trades+' structure-confirmed / '+readiness.selected_trades+' model-selected trades in the recent replay';
+          add('p',text,evidence);
+        }
+        const rejected=readiness.rejected||{};
+        const factors={history:'Training',model_quality:'Model quality',costs:'Costs',probability:'Probability',patterns:'Pattern match'};
+        const blockers=Object.entries(rejected).filter(([key,n])=>factors[key]&&n>0).map(([key,n])=>factors[key]+' '+n);
+        if(blockers.length)add('small','Recent independent rejections: '+blockers.join(' · '),evidence);
+      }
       destination=add('details','',setup);
       add('summary','Evidence and past results',destination);
       add('p','The model estimates whether price hits the target before the stop within six hours. Timeouts count as missed targets.');

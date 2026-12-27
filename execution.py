@@ -65,7 +65,8 @@ def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None
     chosen,reason=choose_pattern(report,account,now,rules.get('include_retests',False),feedback,revision,symbol,rules.get("motif_guards",{}).get(symbol))
     detail=dict(symbol=symbol,engine='patterns',bar=(report or {}).get('last'),
                 reason=reason,strategy_name=chosen['name'] if chosen else 'Pattern execution',
-                timeframe='M15',armed=settings['armed'],account=account[0],server=account[1])
+                timeframe='M15',armed=settings['armed'],account=account[0],server=account[1],
+                execution_mode='broker' if settings['live'] else 'paper')
     if not chosen or not settings['armed']:
         return detail
     signal=chosen['signal']
