@@ -5,6 +5,8 @@ import time
 from core import Bar, inspect
 
 H1_HISTORY = 43848
+MAIN_PAGE = 5000
+MAIN_HISTORY_RETRIES = 3
 
 
 def closed_rates(mt5, symbol, timeframe, requested, checkpoint=None):
@@ -26,17 +28,123 @@ def closed_rates(mt5, symbol, timeframe, requested, checkpoint=None):
     return sorted({int(row['time']): row for row in rows}.values(), key=lambda row: row['time'])
 
 
+def main_history_rates(mt5, symbol, timeframe, requested, checkpoint=None, expected=None):
+    """Fetch closed broker candles using a fixed UTC anchor, including older short pages.
+
+    A partial MT5 response is not proof that the broker has no older history.
+    Retry short requests, move by actual timestamp, and bound native requests.
+    No other market, external exchange, invented candle or live bar is substituted.
+    """
+    maxbars=int(getattr(mt5.terminal_info(),'maxbars',5000))
+    limit=min(requested,max(0,maxbars-1))
+    if limit<1:raise RuntimeError('MT5 Max bars in chart leaves no closed history.')
+    def cooperate():
+        if checkpoint:checkpoint()
+        if expected is not None:
+            a=mt5.account_info()
+            if not a or (a.login,a.server)!=expected:
+                raise RuntimeError('MT5 account changed while loading Main history.')
+    def ordered(batch,end=None):
+        if batch is None:return []
+        result=sorted((r for r in batch),key=lambda r:int(r['time']))
+        times=[int(r['time']) for r in result]
+        if len(times)!=len(set(times)) or any(t<=0 or (end is not None and t>end) for t in times):
+            raise RuntimeError('MT5 returned duplicate, invalid or newer candles during Main history download.')
+        return result
+    cooperate()
+    first=[]
+    requests=0
+    count=min(MAIN_PAGE,limit)
+    for _ in range(MAIN_HISTORY_RETRIES):
+        batch=mt5.copy_rates_from_pos(symbol,timeframe,1,count)
+        requests+=1
+        first=ordered(batch)
+        cooperate()
+        if first:break
+    if not first:raise RuntimeError(f'Cannot load closed {symbol} history from MT5. {mt5.last_error()}')
+    anchor=int(first[-1]['time'])
+    cursor=anchor
+    rows=[]
+    short_pages=0
+    reason='page_budget'
+    for page in range((limit+MAIN_PAGE-1)//MAIN_PAGE+8):
+        count=min(MAIN_PAGE,limit-len(rows))
+        best=first if page==0 else []
+        if len(best)<count:
+            for _ in range(MAIN_HISTORY_RETRIES):
+                # An integer epoch is an unambiguous UTC candle-open timestamp.
+                batch=mt5.copy_rates_from(symbol,timeframe,cursor,count)
+                requests+=1
+                candidate=ordered(batch,cursor)
+                if page==0 and candidate and int(candidate[-1]['time'])!=anchor:
+                    # Never replace the latest confirmed closed bar with older data.
+                    candidate=[]
+                cooperate()
+                if len(candidate)>len(best):best=candidate
+                if len(best)>=count:break
+        if page and not best:
+            # Some terminals return a short date-based history even when the same
+            # bars can be read by position. Use that path only with a stable anchor.
+            latest=ordered(mt5.copy_rates_from_pos(symbol,timeframe,1,1))
+            requests+=1
+            cooperate()
+            if not latest or int(latest[-1]['time'])!=anchor:
+                raise RuntimeError('The latest closed candle changed during Main history download.')
+            best=ordered(mt5.copy_rates_from_pos(symbol,timeframe,1+len(rows),count),cursor)
+            requests+=1
+            latest=ordered(mt5.copy_rates_from_pos(symbol,timeframe,1,1))
+            requests+=1
+            cooperate()
+            if not latest or int(latest[-1]['time'])!=anchor:
+                raise RuntimeError('The latest closed candle changed during Main history download.')
+        if not best:
+            reason='older_unavailable'
+            break
+        if len(best)<count:short_pages+=1
+        best=best[-count:]
+        rows.extend(best)
+        cursor=int(best[0]['time'])-1
+        if len(rows)>=limit:
+            reason='terminal_cap' if limit<requested else 'requested_complete'
+            break
+    result=sorted(rows,key=lambda r:int(r['time']))
+    coverage=dict(requested=requested,limit=limit,loaded=len(result),
+                  first=int(result[0]['time']),last=int(result[-1]['time']),
+                  requests=requests,short_pages=short_pages,stop=reason)
+    return result,coverage
+
+
+def main_history_has_older(mt5,symbol,frames,expected,checkpoint=None):
+    """Probe only incomplete frames; expensive retraining needs new history."""
+    for name,frame in (('M15',mt5.TIMEFRAME_M15),('H1',mt5.TIMEFRAME_H1),('H4',mt5.TIMEFRAME_H4)):
+        item=frames.get(name) or {}
+        if item.get('stop') not in ('older_unavailable','page_budget') or not item.get('first'):continue
+        if checkpoint:checkpoint()
+        a=mt5.account_info()
+        if not a or (a.login,a.server)!=expected:raise RuntimeError('MT5 account changed during history probe.')
+        end=item['first']-1
+        batch=mt5.copy_rates_from(symbol,frame,end,1)
+        a=mt5.account_info()
+        if not a or (a.login,a.server)!=expected:raise RuntimeError('MT5 account changed during history probe.')
+        if batch is not None and any(0<int(row['time'])<=end for row in batch):return True
+    return False
+
+
 def train_hourly(mt5, symbol, folder):
     if not mt5.symbol_select(symbol, True):
         raise RuntimeError(f'{symbol} is unavailable in this MT5 account.')
-    rows = closed_rates(mt5, symbol, mt5.TIMEFRAME_H1, H1_HISTORY)
+    a=mt5.account_info()
+    if not a:raise RuntimeError('MT5 account is unavailable for Main training.')
+    rows,coverage = main_history_rates(mt5,symbol,mt5.TIMEFRAME_H1,H1_HISTORY,expected=(a.login,a.server))
     bars = [Bar(int(r['time']), float(r['open']), float(r['high']), float(r['low']), float(r['close']))
             for r in rows]
     if len(bars) < 200:
         raise RuntimeError(f'Only {len(bars)} H1 candles available for {symbol}; at least 200 are required.')
     _, model = inspect(bars)
+    after=mt5.account_info()
+    if not after or (after.login,after.server)!=(a.login,a.server):raise RuntimeError('MT5 account changed during Main training.')
     report = dict(symbol=symbol, timeframe='H1', candles=len(bars), requested=H1_HISTORY,
-                  first=bars[0].time, last=bars[-1].time, trained_at=time.time(), model=model)
+                  first=bars[0].time, last=bars[-1].time, trained_at=time.time(), model=model,history_coverage=coverage)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder/(symbol+'.json')
     if path.exists():

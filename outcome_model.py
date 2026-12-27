@@ -5,10 +5,35 @@ from patterns import PatternMemory,candle_shape,required_rate
 MAX_HOLD = 24
 EXTRA_COST_R = .02
 MIN_TARGET_PROBABILITY = .45
+MIN_RESOLVED = 100
+MIN_SCORED_FORECASTS = 40
 FEATURE_NAMES = ('Intercept', 'Directional candle body', 'Directional close location',
                  'Directional momentum', 'Spread relative to risk', 'Stop relative to range')
 RETEST_FEATURES = ('Breakout distance in ATR', 'Time to retest', 'Touch relative to level in ATR',
                    'Reclaim distance in ATR', 'Pre-break directional efficiency')
+
+
+def training_readiness(strategy):
+    """Report the existing evidence gates even when no live candle is a setup.
+
+    This is diagnostic only: historical selection does not authorize an entry,
+    and the probability and similar-pattern gates remain candidate-specific.
+    """
+    model=strategy.get('outcome_model') or {}
+    recent=model.get('recent') or {}
+    resolved=model.get('resolved',0)
+    scored=recent.get('scored',0)
+    brier,baseline=recent.get('brier'),recent.get('baseline_brier')
+    expectancy=recent.get('expectancy_r')
+    checks=dict(history=resolved>=MIN_RESOLVED and scored>=MIN_SCORED_FORECASTS,
+                model_quality=brier is not None and baseline is not None and brier<baseline,
+                costs=expectancy is not None and expectancy>0)
+    return dict(resolved=resolved,required_resolved=MIN_RESOLVED,scored=scored,
+                required_scored=MIN_SCORED_FORECASTS,brier=brier,baseline_brier=baseline,
+                expectancy_r=expectancy,checks=checks,model_ready=all(checks.values()),
+                selected_trades=(strategy.get('holdout') or {}).get('trades'),
+                raw_trades=(strategy.get('raw_holdout') or {}).get('trades'),
+                rejected=(strategy.get('diagnostics') or {}).get('independent_failures',{}))
 
 
 def trade_outcome(candles, index, setup, end, extra_cost_r=EXTRA_COST_R, *, period=900, max_hold=MAX_HOLD):
@@ -115,13 +140,13 @@ def learn_setups(candles, setups, lookback, retest=False, symbol=None):
         odds = log(baseline/(1-baseline))+sum(contributions)
         probability = 1/(1+exp(-max(-20, min(20, odds))))
         stats = score_rows(scored[-200:])
-        checks = dict(history=resolved>=100 and stats['scored']>=40,
+        checks = dict(history=resolved>=MIN_RESOLVED and stats['scored']>=MIN_SCORED_FORECASTS,
                       model_quality=stats['brier'] is not None and stats['brier']<stats['baseline_brier'],
                       costs=stats['expectancy_r'] is not None and stats['expectancy_r']>0,
                       probability=probability>=MIN_TARGET_PROBABILITY,patterns=pattern['qualified'])
         blocked_by=next((key for key,passed in checks.items() if not passed),None)
         reason = 'Target-before-stop model qualifies this setup.'
-        if resolved < 100 or stats['scored'] < 40:
+        if resolved < MIN_RESOLVED or stats['scored'] < MIN_SCORED_FORECASTS:
             reason = 'Target-before-stop training needs 100 resolved setups and 40 scored forecasts.'
         elif stats['brier'] >= stats['baseline_brier']:
             reason = 'Target-before-stop model has not beaten its recent baseline.'

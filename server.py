@@ -21,13 +21,13 @@ from analyzer import Candle, analyze
 from gold_trial import observe
 from compression_trial import compressed, observe_compression
 from code_updates import update_code
-from training import train_hourly,closed_rates
+from training import train_hourly,closed_rates,main_history_rates,main_history_has_older
 from account_trades import trade_snapshot, label_live_positions
 from live_feed import LiveFeed
 from execution import choose_pattern,run_pattern
 from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
-from outcome_model import MIN_TARGET_PROBABILITY
+from outcome_model import MIN_TARGET_PROBABILITY,training_readiness
 
 import demo_execution as demo
 import instant_demo
@@ -568,11 +568,12 @@ def run_update(pull=False):
         update_lock.release()
 
 def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
-    def load_candles(symbol, frame, requested, point):
-        rates = closed_rates(mt5,symbol,frame,requested,checkpoint=checkpoint)
+    def convert_candles(rates,point):
         return [Candle(int(r['time']), float(r['open']), float(r['high']),
                        float(r['low']), float(r['close']), float(r['spread'])*point)
                 for r in sorted(rates, key=lambda row: row['time'])]
+    def load_candles(symbol, frame, requested, point):
+        return convert_candles(closed_rates(mt5,symbol,frame,requested,checkpoint=checkpoint),point)
 
     for symbol in SUPPORTED_SYMBOLS:
         if checkpoint:checkpoint()
@@ -587,13 +588,25 @@ def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
             last=clock['closed_open']
             previous = market_reports.get(symbol, {})
             rebuilt=False
-            if (not force and previous.get('last') == last
-                    and previous.get('account')==report_account.login and previous.get('server')==report_account.server):
+            pair=(report_account.login,report_account.server)
+            same=(not force and previous.get('last') == last
+                  and (previous.get('account'),previous.get('server'))==pair)
+            probe_due=same and time.time()>=previous.get('history_probe_after',0)
+            more=False
+            if probe_due:
+                frames=(previous.get('broker_history_coverage') or {}).get('frames',{})
+                more=main_history_has_older(mt5,symbol,frames,pair,checkpoint)
+            if same and not more:
                 report = previous.copy()
+                if probe_due:report['history_probe_after']=time.time()+300
             else:
-                candles = load_candles(symbol, mt5.TIMEFRAME_M15, 175392, info.point)
-                hourly = load_candles(symbol, mt5.TIMEFRAME_H1, 43848, info.point)
-                four_hourly = load_candles(symbol, mt5.TIMEFRAME_H4, 11040, info.point)
+                frames={}
+                def deep_candles(name,frame,requested):
+                    rates,frames[name]=main_history_rates(mt5,symbol,frame,requested,checkpoint,pair)
+                    return convert_candles(rates,info.point)
+                candles = deep_candles('M15',mt5.TIMEFRAME_M15,175392)
+                hourly = deep_candles('H1',mt5.TIMEFRAME_H1,43848)
+                four_hourly = deep_candles('H4',mt5.TIMEFRAME_H4,11040)
                 report = (compute(analyze,candles,hourly,four_hourly,symbol=symbol) if compute
                           else analyze(candles,hourly,four_hourly,symbol=symbol))
                 report['broker_history_coverage']={
@@ -601,7 +614,8 @@ def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
                     'requested_m15':175392,'loaded_m15':len(candles),
                     'analyzed_m15':report['candles'],
                     'loaded_m15_first':candles[0].time if candles else None,
-                    'loaded_h1':len(hourly),'loaded_h4':len(four_hourly)}
+                    'loaded_h1':len(hourly),'loaded_h4':len(four_hourly),'frames':frames}
+                report['history_probe_after']=time.time()+300
                 report.update(account=int(report_account.login),server=report_account.server)
                 report['built_at'] = time.time()
                 rebuilt=True
@@ -755,19 +769,26 @@ def run_training(mt5):
         training_status['message']='Rebuilding M15 models with H1 and H4 context.'
     refresh_market_reports(mt5,force=True)
     with lock:
+        unqualified=[]
         for symbol, report in market_reports.items():
             training_status['results'][symbol]['analyzer']={
-                key:report.get(key) for key in ('error','candles','first','last','model')
+                key:report.get(key) for key in ('error','candles','first','last','model','broker_history_coverage')
             }
             training_status['results'][symbol]['analyzer']['outcomes']=[
-                {'name':s['name'], 'model':s['outcome_model'], 'holdout':s['holdout']}
+                {'name':s['name'], 'model':s['outcome_model'], 'holdout':s['holdout'],'readiness':training_readiness(s)}
                 for s in report.get('strategies',[])
             ]
             if report.get('error') and symbol not in failures:
                 failures.append(symbol)
-        training_status.update(status='partial' if failures else 'completed',finished_at=time.time(),
-                               message='Some training failed. Review each market below.' if failures
-                               else 'Training completed using available Exness candles.')
+            rules=strategy_book.active()['rules'] if strategy_book else {}
+            if rules.get('engine')=='patterns' and symbol in rules.get('symbols',SUPPORTED_SYMBOLS):
+                eligible=[s for s in report.get('strategies',[]) if s['name']!='Breakout retest' or rules.get('include_retests')]
+                if eligible and not any(training_readiness(s)['model_ready'] and s.get('holdout',{}).get('trades',0)>0 for s in eligible):
+                    unqualified.append(symbol)
+        message=('Some training failed. Review each market below.' if failures else
+                 'Training processed; no validated recent Main entries for '+', '.join(unqualified)+'. Review Signals.' if unqualified else
+                 'Training completed using available Exness candles.')
+        training_status.update(status='partial' if failures or unqualified else 'completed',finished_at=time.time(),message=message)
 
 def service_instant_cycle():
     """One broker owner for all engines, including urgent Instant entry/exit checks."""
@@ -973,6 +994,29 @@ def m15_selection(report,symbol,active,account,feedback,now=None):
     return dict(setup=chosen['name'] if chosen else None,reason=reason)
 
 
+def main_execution_status(report,symbol,active):
+    """Join only the matching account, strategy revision and candle to Main's worker decision."""
+    a=snapshot.get('account') or {}
+    pair=(a.get('account'),a.get('server'))
+    if not a.get('connected') or snapshot.get('connection')!='connected' or pair!=(report.get('account'),report.get('server')):
+        return dict(mode='Unavailable',reason='Waiting for verified MT5 account and current analysis.')
+    rules=active.get('rules',{})
+    if rules.get('engine')!='patterns' or symbol not in rules.get('symbols',SUPPORTED_SYMBOLS):
+        return dict(mode='Research only',reason='This market is not enabled in the active M15 strategy.')
+    armed=bool(state.get('armed') or (not state.get('live') and paired_controls(a).get('main')))
+    if not armed:return dict(mode='Disarmed',reason='Main is monitoring signals only. No broker entries are authorized.')
+    mode=('MT5 Demo' if state.get('hub_demo')==instant_demo.identity(pair) else 'MT5 broker') if state.get('live') else 'Paper'
+    decision=next((d for d in snapshot.get('pattern_decisions',[]) if d.get('symbol')==symbol
+                   and d.get('bar')==report.get('last') and d.get('strategy_id')==active.get('id')
+                   and (d.get('account'),d.get('server'))==pair and d.get('armed')==armed
+                   and d.get('execution_mode')==('broker' if state.get('live') else 'paper')),None)
+    if not decision:return dict(mode=mode,reason='Waiting for the order worker to evaluate this M15 candle.')
+    reason=decision.get('reason','Waiting for an entry decision.')
+    if decision.get('mode')=='paper':reason='Paper order evaluated. No MT5 order was submitted.'
+    elif decision.get('mode')=='live':reason='MT5 accepted an order request. Check Trades for confirmed executions.'
+    return dict(mode=mode,reason=reason,blocked=bool(decision.get('blocked')),bar=decision['bar'])
+
+
 def refresh_account_trades(mt5,checkpoint=None):
     global account_trades
     try:
@@ -1111,9 +1155,11 @@ class Handler(BaseHTTPRequestHandler):
                         side=int(setup['signal'].get('direction')==-1)
                         group=entry_feedback(snapshot.get('feedback'),(report.get('account'),report.get('server')),
                                              active.get('id'),symbol,setup['name'],side)
-                        strategies.append(dict(setup,entry_floor=MIN_TARGET_PROBABILITY+group.get('penalty',0.)))
+                        strategies.append(dict(setup,entry_floor=MIN_TARGET_PROBABILITY+group.get('penalty',0.),
+                                               readiness=training_readiness(setup)))
                     selection=m15_selection(report,symbol,active,snapshot.get('account'),snapshot.get('feedback'))
-                    reports[symbol]=dict(report,strategies=strategies,selection=selection)
+                    reports[symbol]=dict(report,strategies=strategies,selection=selection,
+                                         main_execution=main_execution_status(report,symbol,active))
                     if prospective_observer is not None:
                         try:reports[symbol]['prospective']=prospective_observer.read(report.get('account'),report.get('server'),symbol)
                         except Exception:pass

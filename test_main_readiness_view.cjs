@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const code=fs.readFileSync(require('node:path').join(__dirname,'dashboard.js'),'utf8');
+const env={};
+vm.runInNewContext(code.slice(code.indexOf('function mainReadinessText('),code.indexOf('const strategyFields')),env);
+const weak={resolved:20,required_resolved:100,scored:0,required_scored:40,checks:{history:false}};
+assert.match(env.mainReadinessText(weak),/20\/100 resolved setups.*0\/40 scored forecasts/);
+assert.match(env.mainReadinessText({...weak,checks:{history:true,model_quality:false,costs:true}}),/has not beaten its baseline/);
+assert.match(env.mainReadinessText({...weak,checks:{history:true,model_quality:true,costs:true}}),/Individual entry probability and pattern checks still apply/);
+assert.match(env.mainHistoryText({frames:{M15:{loaded:6707,limit:99999,stop:'older_unavailable'}}}),/6,707.*99,999.*not returned older candles/);
+console.log('Main history coverage and validation diagnostics passed');
