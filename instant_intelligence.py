@@ -1,4 +1,4 @@
-"""Read-only, host-session diagnostics. No broker calls or order queue."""
+"""Account-scoped diagnostics. No broker calls or order queue."""
 from collections import deque
 from concurrent.futures import wait
 from threading import Event, Lock
@@ -49,7 +49,8 @@ class PriorityCycle:
 
 class SignalJournal:
     """Join each observed 6/6 quote to its own worker outcome, even between UI polls."""
-    def __init__(self):
+    def __init__(self,archive=None):
+        self.archive=archive
         self.lock=Lock()
         self.history={s:deque(maxlen=180) for s in SYMBOLS}
         self.last={}
@@ -69,7 +70,7 @@ class SignalJournal:
             self.receipt_wait=None
             for rows in self.history.values():
                 if rows and rows[0]['state']=='ready':
-                    rows[0].update(state='blocked',reason=reason)
+                    self._record(rows[0],state='blocked',reason=reason)
 
     def receipt(self,key,reason=None):
         with self.lock:
@@ -77,7 +78,7 @@ class SignalJournal:
             if reason:
                 for rows in self.history.values():
                     if rows and rows[0]['account']==key and rows[0]['state']=='ready':
-                        rows[0].update(state='blocked',reason=reason)
+                        self._record(rows[0],state='blocked',reason=reason)
 
     def publish(self,market):
         """Called under the observer's publication lock, before the quote becomes selectable."""
@@ -92,7 +93,7 @@ class SignalJournal:
                     (key,t)!=(rows[0]['account'],rows[0]['stamp'])):
                 reason=('Quote feed became unavailable before the order worker checked this signal.'
                         if not ready['available'] else 'A newer quote replaced this signal before the order worker checked it.')
-                rows[0].update(state='skipped',reason=reason)
+                self._record(rows[0],state='skipped',reason=reason)
             if not key or not t or not ready['available'] or self.last.get(symbol)==(key,t):return
             self.last[symbol]=(key,t)
             if ready['passed']!=6:return
@@ -129,6 +130,11 @@ class SignalJournal:
                                  profile=profile,hold=hold,state=status,reason=reason,published_at=published,
                                  captured_at=captured,received_at=received))
             if status=='ready':self.wake.set()
+            self._record(rows[0])
+
+    def _record(self,row,**changes):
+        row.update(changes)
+        if self.archive:self.archive.record(row)
 
     def select(self,key,research,profile,chosen,now):
         """Match only the snapshot actually read by the worker, never a newer quote."""
@@ -147,15 +153,15 @@ class SignalJournal:
                 if chosen and (symbol,row['stamp'])==(chosen.get('symbol'),chosen.get('stamp')):
                     if row['state']=='blocked':row['previous']=row['reason']
                     row.setdefault('worker_at',now)
-                    row.update(state='checking',reason='Order worker checking broker safeguards.')
+                    self._record(row,state='checking',reason='Order worker checking broker safeguards.')
                 elif row['state']=='skipped':
                     continue
                 elif now-c['stamp']>3:
-                    row.update(state='skipped',reason=f"Signal expired at {now-c['stamp']:.2f}s old. Maximum age is 3s.",worker_at=now)
+                    self._record(row,state='skipped',reason=f"Signal expired at {now-c['stamp']:.2f}s old. Maximum age is 3s.",worker_at=now)
                 elif now-c['stamp']< -1:
-                    row.update(state='skipped',reason='Quote timestamp was more than 1s ahead of the host.')
+                    self._record(row,state='skipped',reason='Quote timestamp was more than 1s ahead of the host.')
                 elif chosen:
-                    row.update(state='skipped',reason=f"Both markets qualified. {chosen['symbol']} took this order cycle.")
+                    self._record(row,state='skipped',reason=f"Both markets qualified. {chosen['symbol']} took this order cycle.")
 
     def finish(self,key,candidate,reason):
         if not candidate:return
@@ -166,13 +172,22 @@ class SignalJournal:
                         previous=row.pop('previous',None)
                         if previous and reason=='Candidate already attempted.':reason=previous
                         row.setdefault('finished_at',time.time())
-                        row.update(state='blocked',reason=reason)
+                        self._record(row,state='blocked',reason=reason)
                     return
 
-    def read(self,key,groups,now):
+    def read(self,key,groups,now,*,symbol=None,before=float('inf'),limit=180):
         if not key:return {}
         with self.lock:
-            result={s:[dict(r) for r in rows if r['account']==key] for s,rows in self.history.items()}
+            result={s:[dict(r) for r in rows if r['account']==key and r['stamp']<before][:limit]
+                    for s,rows in self.history.items() if symbol is None or s==symbol}
+        if self.archive:
+            for s,current in result.items():
+                saved=self.archive.page(key,s,before,limit)
+                merged={r['stamp']:r for r in saved}
+                for r in current:
+                    # A repeated MT5 tick on startup cannot replace a historical decision.
+                    if not merged.get(r['stamp'],{}).get('restored'):merged[r['stamp']]=r
+                result[s]=sorted(merged.values(),key=lambda r:r['stamp'],reverse=True)[:limit]
         # The durable receipt ledger outranks transient worker messages, including late confirmations.
         indexed={(g.get('symbol'),g.get('stamp'),g.get('profile','standard')):g for g in groups}
         for symbol,rows in result.items():

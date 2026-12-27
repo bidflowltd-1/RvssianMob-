@@ -635,6 +635,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
+    if candidate.get('triangle_close'):group['triangle_close']=candidate['triangle_close']
     # Reserve the entire requested group, including unsubmitted children, on the first attempt.
     def reserve_group():
         group['time']=time.time() # conservative pace accounting through last reserved child
@@ -790,8 +791,16 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                 if len(match)!=1 or abs(match[0].volume-p.volume)>1e-8 or any(getattr(o,"position_id",0)==p.ticket for o in pending):
                     raise RuntimeError("Instant exit inventory changed.")
             result=checked_send(adapter,account,request,reserve,verify)
+            if not runner:reason="90s time limit"
+            elif now-p.time>=limit:reason=f"{limit}s time limit"
+            elif p.sl<=0 or p.tp<=0:reason="Extension ended because broker protection was missing"
+            elif direction*(p.sl-p.price_open)<.09*cost_distance:reason="Extension ended because the stop locked less than 0.09R"
+            else:reason="Extension ended because price gained less than 0.39R"
+            detail=dict(symbol=adapter.symbol,position=int(ticket),deal=int(result.deal),
+                        time=now,seconds=int(now-p.time),reason=reason)
+            if group:group.setdefault('timed_exits',[]).append(detail)
             book["exits"][ticket]="complete";save()
-            log("instant_demo_exit",dict(symbol=adapter.symbol,position=int(ticket),deal=int(result.deal)))
+            log("instant_demo_exit",detail)
         elif p.sl>0 and p.tp>0:
             # Trail only when it tightens the broker stop and remains outside freeze/stops levels.
             if cost_distance>0 and movement>=.24*cost_distance:

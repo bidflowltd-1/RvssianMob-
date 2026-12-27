@@ -245,3 +245,30 @@ assert.equal(formGet('intelBtcDetails').open,false);
 assert.equal(formGet('intelBtcRows').children.length,1);
 assert.match(formGet('intelBtcRows').children[0].textContent,/No green signals/);
 console.log('Signal history, same-second inspection, review gates, hold evidence and isolation passed');
+
+(async()=>{
+  formEnv.token='demo';
+  run('instantCurrent=true');
+  const archived={...journal,demo:{...journal.demo,armed:true,triangle:true,recent:[
+    {time:900,symbol:'BTCUSDm',sent:1,count:1,status:'complete',triangle_close:900,
+      timed_exits:[{symbol:'BTCUSDm',time:991,seconds:91,reason:'90s time limit'}]}]},
+    decisions:{BTCUSDm:Array.from({length:180},(_,i)=>({...decision,stamp:999-i}))}};
+  formEnv.api=async path=>{
+    assert.equal(path,'instant-decisions?symbol=BTCUSDm&before=820');
+    return {account:decision.account,symbol:decision.symbol,more:false,
+      rows:[{...decision,stamp:819,reason:'Saved on prior launch'}]};
+  };
+  formEnv.drawInstant(archived);
+  assert.equal(formGet('instantTriangle').value,'on');
+  assert.equal(formGet('instantTriangle').disabled,true);
+  assert.match(formGet('instantTimedExit').textContent,/BTCUSDm.*91s held.*90s time limit/);
+  assert.equal(formGet('intelBtcOlder').hidden,false);
+  await formGet('intelBtcOlder').onclick();
+  formEnv.drawInstant(archived);
+  assert.equal(formGet('intelBtcRows').children.length,1);
+  assert.equal(formGet('intelBtcRows').children[0].children[1].textContent,'Saved on prior launch');
+  assert.equal(formGet('intelBtcOlder').hidden,true);
+  formGet('intelBtcLatest').onclick();
+  assert.equal(formGet('intelBtcRows').children.length,180);
+  console.log('Saved pages survive refresh, time exits are visible and armed triangle settings are locked');
+})().catch(error=>{console.error(error);process.exitCode=1});

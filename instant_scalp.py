@@ -223,6 +223,7 @@ class SuperficialStudy:
         self.account=account
         self.models={}
         self.evidence='Waiting for fresh quotes.'
+        self.review_day=None
         self.count=self.eligible=self.days=0
         self.path=None
         self.next_start=0
@@ -247,6 +248,17 @@ class SuperficialStudy:
         latest=self.db.execute("SELECT MAX(moment) FROM superficial_v1 WHERE account=? AND symbol=?",
                                (self.account,self.symbol)).fetchone()[0]
         if latest is not None:self.next_start=max(self.next_start,latest+RUNNER_HOLD+MAX_GAP)
+        # Persist each daily assessment. Active weights are always re-derived from
+        # the local labelled paths, never blindly loaded from yesterday's review.
+        self.review_day=day
+        with self.db:
+            self.db.execute('''CREATE TABLE IF NOT EXISTS superficial_reviews_v1
+                (account TEXT, symbol TEXT, day INTEGER, models TEXT, summary TEXT,
+                 PRIMARY KEY(account,symbol,day))''')
+            summary={k:v for k,v in self.snapshot().items() if k in
+                     ('account','eligible','days','comparisons','required','validated','evidence','review_day')}
+            self.db.execute('INSERT OR REPLACE INTO superficial_reviews_v1 VALUES(?,?,?,?,?)',
+                (self.account,self.symbol,day,json.dumps(self.models),json.dumps(summary)))
 
     def observe(self,stamp,bid,ask):
         p=self.path
@@ -290,7 +302,7 @@ class SuperficialStudy:
         self.reason=f'2m and 3m confirmed · {hold}s maximum hold.'
 
     def snapshot(self):
-        return dict(account=self.account,trend_120=self.trends[0] if self.trends else None,
+        return dict(account=self.account,review_day=self.review_day,trend_120=self.trends[0] if self.trends else None,
                     trend_180=self.trends[1] if self.trends else None,comparisons=self.count,
                     eligible=self.eligible,days=self.days,required=MIN_ROWS,validated={k:bool(self.models.get(k)) for k in ('entry','medium','long')},
                     evidence=self.evidence,reason=self.reason,
@@ -454,6 +466,7 @@ class Engine:
         self.last_now=now
         q=quote(report,now,self.symbol)
         self.quote_available=q is not None
+        if not q:self.triangle_quote=None
         account="%s:%s"%(report.get("server"),report.get("account"))
         if not q:
             self.superficial.clear_signal()
@@ -485,6 +498,7 @@ class Engine:
         if self.last_tick is not None and stamp<=self.last_tick:
             return
         self.last_tick=stamp
+        self.triangle_quote=None
         # Timestamp the original native capture, never refresh a stale tick's
         # broker timestamp just because the reader returned it again.
         self.quote_captured_at=report.get('quotes',{}).get(self.symbol,{}).get('captured_at')
@@ -553,6 +567,9 @@ class Engine:
         self.decision="Wait"
         self.probability=None
         if not all(self.factors.values()):
+            if not direction:
+                self.triangle_quote=dict(account=account,stamp=stamp,bid=bid,ask=ask,features=f,model=self.model,
+                    trends=None if self.study_error else self.superficial.trends,entry=self.superficial.models.get('entry'))
             self.status="Waiting: "+", ".join(k for k,v in self.factors.items() if not v)+"."
             return
         self.decision="Buy" if direction==1 else "Sell"
@@ -696,6 +713,9 @@ class SymbolObserver:
                 read=self.feed.read_quotes if getattr(type(self.feed),'read_quotes',None) else self.feed.read
                 engine.advance(read(),time.time(),enabled,count)
                 execution=engine.signal_snapshot(enabled,count)
+                # Keep optional context out of public snapshots. Never load analysis here.
+                if getattr(engine,'triangle_quote',None) and execution['readiness']['available']:
+                    execution['triangle_quote']=engine.triangle_quote
                 with self.lock:
                     self.execution=execution
                     if self.journal:self.journal.publish(execution)
