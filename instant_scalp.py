@@ -231,6 +231,7 @@ class SuperficialStudy:
 
     def clear_signal(self):
         self.trends=None
+        self.shadow_input=None
         self.candidate=None
         self.reason='Waiting for all six entry checks.'
 
@@ -279,6 +280,7 @@ class SuperficialStudy:
             return
         x=continuation_vector(f,side)+[side*v for v in self.trends]
         stamp=base['stamp']
+        self.shadow_input=dict(stamp=stamp,x=x)
         # Collect before the new learned veto so rejection cannot censor future labels.
         if not self.path and stamp>=self.next_start:
             self.path=dict(start=stamp,side=side,entry=base['price'],distance=base['distance'],
@@ -302,7 +304,7 @@ class SuperficialStudy:
         self.reason=f'2m and 3m confirmed · {hold}s maximum hold.'
 
     def snapshot(self):
-        return dict(account=self.account,review_day=self.review_day,trend_120=self.trends[0] if self.trends else None,
+        return dict(account=self.account,shadow_input=self.shadow_input,review_day=self.review_day,trend_120=self.trends[0] if self.trends else None,
                     trend_180=self.trends[1] if self.trends else None,comparisons=self.count,
                     eligible=self.eligible,days=self.days,required=MIN_ROWS,validated={k:bool(self.models.get(k)) for k in ('entry','medium','long')},
                     evidence=self.evidence,reason=self.reason,
@@ -695,9 +697,15 @@ class SymbolObserver:
     def run(self):
         db=None
         engine=None
+        scanner=None
         try:
             db=sqlite3.connect(self.path,timeout=2)
             engine=Engine(db,self.symbol)
+            try:
+                from opportunity_scan import Scanner
+                scanner=Scanner(str(self.path)+'.forward.sqlite')
+            except Exception:
+                scanner=None
             while not self.stop.is_set():
                 with self.lock:
                     enabled,count=self.enabled,self.count
@@ -711,7 +719,9 @@ class SymbolObserver:
                 # The independent Scalp analysis file can be large or delayed.
                 # Instant needs only the quote channel, with the original cadence.
                 read=self.feed.read_quotes if getattr(type(self.feed),'read_quotes',None) else self.feed.read
-                engine.advance(read(),time.time(),enabled,count)
+                feed_report=read()
+                observed_at=time.time()
+                engine.advance(feed_report,observed_at,enabled,count)
                 execution=engine.signal_snapshot(enabled,count)
                 # Keep optional context out of public snapshots. Never load analysis here.
                 if getattr(engine,'triangle_quote',None) and execution['readiness']['available']:
@@ -720,6 +730,17 @@ class SymbolObserver:
                     self.execution=execution
                     if self.journal:self.journal.publish(execution)
                 report=engine.snapshot(enabled,count)
+                # Research only, after execution publication. Never feed results to order logic.
+                if scanner is not None:
+                    try:
+                        point=quote(feed_report,observed_at,self.symbol)
+                        if point and observed_at-point[0]<=3:
+                            scanner.step(engine.account,point)
+                            report['opportunities']=scanner.snapshot()
+                    except Exception:
+                        report['opportunities']=None
+                        try:scanner.interrupt()
+                        except Exception:pass
                 with self.lock:
                     self.report=report
                 self.stop.wait(.5)
@@ -729,6 +750,9 @@ class SymbolObserver:
                 self.report=dict(symbol=self.symbol,status="Research stopped: "+str(exc)[:160],decision="Wait")
                 self.execution=dict(self.report)
         finally:
+            if scanner is not None:
+                try:scanner.close()
+                except Exception:pass
             if engine:
                 engine.close(time.time(),None,"Host stopped; simulated outcome unknown.")
             if db:

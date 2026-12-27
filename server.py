@@ -334,7 +334,14 @@ def instant_modes(research):
         if isinstance(instant_observer,InstantObserver):
             for symbol,worker in instant_observer.markets.items():
                 item=research.get('markets',{}).get(symbol,{})
-                if (item.get('superficial') or {}).get('account')==key:continue
+                study=item.get('superficial') or {}
+                try:
+                    from predictive import shadow
+                    signal=study.get('shadow_input') if study.get('account')==key else None
+                    item['predictive']=shadow(worker.path,key,symbol,signal)
+                except Exception:
+                    item['predictive']=dict(status='Predictive review unavailable')
+                if study.get('account')==key:continue
                 try:
                     from contextlib import closing
                     with closing(sqlite3.connect(worker.path,timeout=.05)) as db:
