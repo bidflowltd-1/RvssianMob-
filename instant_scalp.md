@@ -16,7 +16,21 @@ The first fresh quotes each UTC day trigger review of up to 3,000 eligible compa
 
 The 6/6 outcome shows measured quote-to-signal, signal-to-first-check and quote age at that check in milliseconds when the timestamps are available. If an order was attempted, it can also show quote-to-persisted-intent and intent-to-broker-acceptance time; these include host processing and are not network ping or a guaranteed fill time. These diagnostics never extend the three-second candidate deadline or allow old signals to be queued for submission. A skipped 3.06s candidate is still correctly rejected.
 
-A green 6/6 records six passing quote checks. Select a green bar to inspect all recorded signals from that second. Use **Back to latest** to unpin it. **Superficial Intelligence → 6/6 history** lists the latest 180 passing quotes per market for the current account in the running host session. Timestamps use UTC with milliseconds. Dashboard refreshes retain the history. Restarting the host clears this diagnostic history. Earlier builds cannot supply reasons for past green bars.
+A green 6/6 records six passing quote checks. Select a green bar to inspect that second. Open **Superficial Intelligence → 6/6 history → Older decisions** for older pages, 180 signals per market at a time. Times use UTC with milliseconds. Armed decisions and their timing are archived locally. Disarmed observations retain the most recent 180 per account and symbol. Prior builds cannot reconstruct earlier in-memory skips.
+
+### Restarts and updates
+
+The desktop host keeps its data outside the versioned application folder. Keep the same Windows user, data folder, host engine and MT5 server/login. The archive writer saves decisions in the background and drains on normal shutdown. A sudden power loss can lose queued writes. If storage fails, check the local storage warning and free space. No archived signal can be executed. Unfinished order checks require MT5 verification and receipt reconciliation. Restarting does not arm trading.
+
+Superficial keeps completed paths, the trained weights and review evidence in the market databases. It re-evaluates the same stored examples on the first fresh quote for the day. The last import summary and historical reviews are for display. Daily eligibility still uses the rolling 30-day window, so older examples can remain stored without contributing to a current decision. Partial quote paths are discarded across interruptions.
+
+### Optional M2 triangle entries
+
+This experimental demo option starts off. A separate analysis worker forms closed two-minute bars from the latest M1 history. It looks for two or more confirmed highs forming falling resistance and two or more lows forming rising support. A candle must touch a boundary within tolerance and close back inside with a directional rejection. Breakouts and candles touching both edges are excluded.
+
+Normal Instant candidates have first priority across both markets. The fallback can replace missing multi-window direction with a confirmed rejection, while retaining short-term impulse, pressure, efficiency, location, spread, freshness, original model veto and broker safeguards. Superficial also requires its 2m and 3m agreement and entry model checks. The first qualifying batch consumes the same approval and risk budget. A position can occupy capacity that would otherwise be free. Triangle entries use the ordinary 90-second maximum. They do not teach the existing models that a different entry pattern is equivalent.
+
+**Last automatic time exit** records confirmed host timeouts and why an extension ended. Stops and targets can close trades sooner. **MT5 broker performance** compares the net results of matched, confirmed Instant positions in the most recent 100 closed account reviews. Results include recorded costs. The sample can differ by position size and market conditions and does not establish future profitability.
 
 The profile badge shows the saved or armed profile. Both markets display the current two- and three-minute direction, the validated extensions, and evidence progress. The percentage tracks the lower of the two minimums met, 240 eligible reviewed paths and three UTC dates, capped at 100%. Only the validation labels establish which extensions can be selected. A planned maximum is distinct from elapsed time. Open positions show elapsed seconds at the latest matching broker inventory alongside the maximum. Check Trades for completed durations.
 

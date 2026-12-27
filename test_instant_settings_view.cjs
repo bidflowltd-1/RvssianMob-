@@ -3,12 +3,12 @@ const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const code=fs.readFileSync(path.join(__dirname,'dashboard.js'),'utf8');
 assert.equal(code.split('id="instantTrainHistory"').length,2);
 assert.equal(code.split('id="instantHistory"').length,2);
-const ids=['instantTrainHistory','instantProfile','instantProfileNote','instantLot','instantCount','instantGroupLots','instantAutoGroup','instantAutoGroupLabel','instantGroupRisk','instantDailyRisk','instantLotMath','instantRiskPolicy','instantSizing','instantDailyLimit','instantLotLabel','sizeGold','sizeBTC','sizeGoldRisk','sizeBTCRisk','sizeGoldReason','sizeBTCReason','sizeNote','instantMatchGroup','instantSave','instantMode'];
+const ids=['instantTriangle','instantTrainHistory','instantProfile','instantProfileNote','instantLot','instantCount','instantGroupLots','instantAutoGroup','instantAutoGroupLabel','instantGroupRisk','instantDailyRisk','instantLotMath','instantRiskPolicy','instantSizing','instantDailyLimit','instantLotLabel','sizeGold','sizeBTC','sizeGoldRisk','sizeBTCRisk','sizeGoldReason','sizeBTCReason','sizeNote','instantMatchGroup','instantSave','instantMode'];
 const nodes=Object.fromEntries(ids.map(id=>[id,{value:'',addEventListener(){}}]));
 for(const id of ['instantNextBatch','instantEndSession'])nodes[id]={value:'',addEventListener(){}};
 const account={server:'Demo',account:42};
 Object.assign(nodes.instantLot,{value:'0.2'});nodes.instantCount.value='3';nodes.instantGroupLots.value='0.1';
-nodes.instantProfile.value='superficial';nodes.instantSizing.value='fixed';nodes.instantDailyLimit.value='240';nodes.instantMode.value='demo';nodes.instantGroupRisk.value='0.25';nodes.instantDailyRisk.value='0.75';
+nodes.instantTriangle.value='on';nodes.instantProfile.value='superficial';nodes.instantSizing.value='fixed';nodes.instantDailyLimit.value='240';nodes.instantMode.value='demo';nodes.instantGroupRisk.value='0.25';nodes.instantDailyRisk.value='0.75';
 let requests=[],notices=[];
 const env={$:id=>nodes[id],instantPanel:{querySelector:s=>nodes[s.slice(1)]},instantData:{demo:{
   account:'Demo:42',armed:false,max_position_lots:1,max_group_lots:1,max_day_limit:1200,
@@ -52,6 +52,7 @@ vm.runInNewContext(code.slice(code.indexOf("instantPanel.querySelector('#instant
  assert.equal(requests[0].body.max_lot,.2);
  assert.equal(requests[0].body.group_lots,.6);
  assert.equal(requests[0].body.auto_group,true);
+ assert.equal(requests[0].body.triangle,true);
  assert.equal(requests[0].body.group_risk_percent,.25);
  assert.equal(requests[0].body.daily_risk_percent,.75);
  assert.equal(requests[0].body.armed,undefined);

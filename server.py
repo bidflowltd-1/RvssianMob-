@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse,parse_qs
 from uuid import uuid4
 from core import inspect,trade_candidate
 from broker import MT5Broker,SUPPORTED_SYMBOLS
@@ -205,6 +205,9 @@ def instant_settings(body, account):
     profile=body.get('profile',preferences.get('profile','standard'))
     if profile not in PROFILES:raise ValueError('Choose Standard or Superficial Mode.')
     options['profile']=profile
+    triangle=body.get('triangle',preferences.get('triangle',False))
+    if type(triangle) is not bool:raise ValueError('Choose whether to use M2 triangle entries.')
+    options['triangle']=triangle
     options['day_limit']=instant_demo.validate_day_limit(
         body.get('day_limit',instant_demo.configured_day_limit(state,account)))
     return options
@@ -259,7 +262,8 @@ def instant_status():
         prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
         selected=instant_demo_arm if instant_demo_arm.get('account')==account else prefs
         report.update(count=selected.get('count',3),max_lot=selected.get('max_lot'),
-                      profile=selected.get('profile','standard'))
+                      profile=selected.get('profile','standard'),triangle=selected.get('triangle',False),
+                      triangle_status=selected.get('triangle_status') if report['armed'] else None)
         day_limit=instant_demo.configured_day_limit(state,account)
         report.update(group_lots=selected.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),
                       sizing=selected.get('sizing','auto'),auto_group=selected.get('auto_group',False),account=instant_demo.identity(account))
@@ -296,7 +300,7 @@ def instant_status():
         report['timing']=instant_timing(book,groups,now,report['count'],day_limit)
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=day_limit)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','triangle_close','timed_exits')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):
@@ -307,7 +311,8 @@ def instant_modes(research):
         history['busy']=training_status['status'] in ('queued','running')
         key=demo.get('account')
         groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
-        decisions=signal_journal.read(key,groups,time.time())
+        groups=list(groups)
+        closed=(account_trades.get('review') or {}).get('positions',[]) if demo.get('performance') else []
         # Show elapsed time only from a fresh broker inventory matched to a confirmed ticket.
         holds={}
         if demo.get('open'):
@@ -322,7 +327,27 @@ def instant_modes(research):
                         limit=g.get('hold_seconds'),elapsed=age,oldest=age))
                     hold['elapsed']=min(hold['elapsed'],age)
                     hold['oldest']=max(hold['oldest'],age)
+    if closed:
+        from instant_triangle import performance
+        demo['performance']['by_setup']=performance(groups,closed)
+    decisions=signal_journal.read(key,groups,time.time())
+    archive=signal_journal.archive
+    if archive and key:
+        if not history.get('status'):history.update(archive.review(key))
+        # Closed markets can show the previous review without reactivating a signal.
+        if isinstance(instant_observer,InstantObserver):
+            for symbol,worker in instant_observer.markets.items():
+                item=research.get('markets',{}).get(symbol,{})
+                if (item.get('superficial') or {}).get('account')==key:continue
+                try:
+                    from contextlib import closing
+                    with closing(sqlite3.connect(worker.path,timeout=.05)) as db:
+                        row=db.execute("""SELECT summary FROM superficial_reviews_v1
+                            WHERE account=? AND symbol=? ORDER BY day DESC LIMIT 1""",(key,symbol)).fetchone()
+                        if row:item['superficial']=dict(json.loads(row[0]),historical=True,candidate=None)
+                except (sqlite3.Error,ValueError,TypeError):pass
     return dict(research,demo=demo,history_training=history,decisions=decisions,holds=holds,
+                history_warning=archive.problem if archive else None,
                 live={'available':False,'reason':'MT5 Live is locked until demo execution is validated and live safeguards are implemented.'})
 
 def instant_fill_events():
@@ -408,6 +433,16 @@ def process_instant(account):
         selected_at=time.time()
         candidate=choose_candidate(research,account,instant_demo_arm['at'],selected_at,last_symbol,profile)
         signal_journal.select(key,research,profile,candidate,selected_at)
+        if not candidate and instant_demo_arm.get('triangle') is True:
+            # Use only the already-published background snapshot. Never drain
+            # the analysis channel, request candles or wait for another reader.
+            try:
+                from instant_triangle import choose
+                candidate,note=choose(research,live_feed.analysis.report,key,profile,
+                                      instant_demo_arm['at'],selected_at,groups)
+            except Exception:
+                candidate,note=None,'Triangle analysis unavailable. Normal signals remain active.'
+            instant_demo_arm['triangle_status']=note
         if not candidate:
             instant_demo_status['message']=('Waiting for a fresh signal with 2m and 3m confirmation.'
                 if profile=='superficial' else 'Waiting for a fresh Gold or Bitcoin signal.')
@@ -448,7 +483,9 @@ def process_instant(account):
             stop_instant(str(exc)[:200])
     finally:
         if candidate:
-            signal_journal.finish(key,candidate,instant_demo_status.get('message','Order check ended.'))
+            if candidate.get('triangle_close'):
+                if instant_demo_arm:instant_demo_arm['triangle_status']='M2 triangle · '+instant_demo_status['message']
+            else:signal_journal.finish(key,candidate,instant_demo_status.get('message','Order check ended.'))
 
 def process_demo(account):
     a=broker.mt5.account_info()
@@ -767,7 +804,9 @@ def history_ready(pair):
 
 def finish_history(status,message):
     with lock:
-        history_status.update(status=status,message=message)
+        history_status.update(status=status,message=message,finished_at=time.time())
+        if signal_journal.archive and status in ('completed','partial'):
+            signal_journal.archive.save_review(history_status)
         training_status.update(status=status,message=message,finished_at=time.time())
 
 
@@ -1139,6 +1178,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in ('/api/instant-scalp','/api/trendline-main') and not premium():
             self.reply(403,{'error':'Active Premium and a matching paired terminal are required.'})
+            return
+        if path=='/api/instant-decisions':
+            try:
+                args=parse_qs(urlparse(self.path).query)
+                symbol=args['symbol'][0]
+                before=float(args['before'][0])
+                if symbol not in instant_demo.CONTRACTS or not 0<before<float('inf'):raise ValueError
+            except (KeyError,ValueError,TypeError):
+                self.reply(400,{'error':'Invalid history cursor.'});return
+            with lock:
+                a=snapshot.get('account') or {}
+                pair=a.get('account'),a.get('server')
+                if not all(pair) or not premium(pair):
+                    self.reply(403,{'error':'Matching Premium account required.'});return
+                key=instant_demo.identity(pair)
+                groups=list(state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[]))
+            rows=signal_journal.read(key,groups,time.time(),symbol=symbol,before=before,limit=181)[symbol]
+            self.reply(200,dict(account=key,symbol=symbol,rows=rows[:180],more=len(rows)>180))
             return
         if path=='/api/instant-scalp':
             research=instant_observer.read() if instant_observer else {'status':'Research unavailable.','enabled':False,'count':3}
@@ -1616,7 +1673,7 @@ class AurumHTTPServer(ThreadingHTTPServer):
 
 
 def main():
-    global live_feed,uno_process,prospective_observer,instant_observer,flow_observer
+    global live_feed,uno_process,prospective_observer,instant_observer,flow_observer,signal_journal
     import multiprocessing
     multiprocessing.freeze_support()
     parser=argparse.ArgumentParser()
@@ -1626,6 +1683,8 @@ def main():
     args=parser.parse_args()
     if len(TOKEN)<24:raise SystemExit('Set AURUM_ADMIN_TOKEN to a unique value of at least 24 characters.')
     with AurumHTTPServer((args.host,args.port),Handler) as http:
+        from instant_archive import Archive
+        signal_journal=SignalJournal(Archive(DATA/'instant-decisions.sqlite'))
         load_market(args.symbol)
         live_feed=LiveFeed()
         from native_worker import NativeWorker
@@ -1664,6 +1723,7 @@ def main():
                 if not uno_process.is_alive():uno_process.close()
             if flow_observer is not None:flow_observer.close()
             if instant_observer is not None:instant_observer.close()
+            signal_journal.archive.close()
             if prospective_observer is not None:prospective_observer.close()
             live_feed.close()
 if __name__=='__main__':main()

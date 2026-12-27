@@ -34,6 +34,7 @@ class MarketFeed:
         self.review = None
         self.latest = {}
         self.trendline = None
+        self.triangle=None
         self.review_day = None
 
 
@@ -85,6 +86,12 @@ class MarketFeed:
                     archive(account,symbol,bars)
             except Exception:
                 pass  # Research data is optional and never gates signals.
+            # Optional Instant context, built here, never inside the fast quote reader.
+            try:
+                from instant_triangle import detect
+                self.triangle=detect(bars,minute//120*120)
+            except Exception:
+                self.triangle=None
             self.minute = minute
         signals, risky = {}, {}
         spread = quotes['ask']-quotes['bid']
@@ -105,7 +112,7 @@ class MarketFeed:
             else:
                 signals[key] = dict(plan, entry=entry, symbol=symbol)
         return dict(signals=signals,risky=risky,review=self.review,session=current_session,
-                    trendline=self.trendline,trendline_current=True,regime=self.regime)
+                    trendline=self.trendline,trendline_current=True,regime=self.regime,triangle=self.triangle)
 
 
 class ScalpFeed:
