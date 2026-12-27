@@ -86,8 +86,12 @@ def owned(position):
 
 def quote(adapter, now):
     tick=adapter.mt5.symbol_info_tick(adapter.symbol)
+    # MT5's integer seconds truncate up to 999ms of genuine quote freshness.
+    # The candidate and the executing tick must use the same millisecond clock.
+    stamp=(getattr(tick,'time_msc',0) or 0)/1000 if tick else 0
+    if tick and not stamp:stamp=tick.time
     if (not tick or not all(isfinite(float(v)) for v in (tick.bid,tick.ask,tick.time))
-            or not 0<tick.bid<=tick.ask or not -2<=now-tick.time<=MAX_AGE):
+            or not isfinite(stamp) or not 0<tick.bid<=tick.ask or not -2<=now-stamp<=MAX_AGE):
         raise QuoteUnavailable("Fresh broker quotes required.")
     return tick
 
