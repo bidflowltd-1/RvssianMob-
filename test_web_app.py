@@ -98,6 +98,30 @@ class WebAppTests(unittest.TestCase):
             post('settings',armed=False)
             self.assertFalse(server.instant_demo_arm)
 
+    @patch.object(server,'premium',return_value=True)
+    def test_next_batch_endpoint_requires_local_origin_and_matching_single_use_approval(self,paid):
+        account=dict(account=42,server='Demo',is_demo=True,connected=True,trade_allowed=True)
+        group=dict(symbol='BTCUSDm',stamp=1,time=1,count=3,sent=3,status='complete',outstanding=False,receipts=[])
+        state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':dict(groups=[group])})
+        arm=dict(account=(42,'Demo'),at=0,count=3,batch_review=dict(id='consent',symbol='BTCUSDm',stamp=1))
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
+        body=dict(account='Demo:42',approval='consent',confirm='DEMO')
+        def post(data=body,extra=None):
+            request=Request(self.url+'/api/instant-next-batch',json.dumps(data).encode(),{**headers,**(extra or {})})
+            with urlopen(request) as response:return json.load(response)
+        with patch.multiple(server,state=state,snapshot=dict(connection='connected',account=account),
+                 instant_demo_arm=arm,instant_demo_status={},demo_arm={},training_status={'status':'completed'},
+                 signal_journal=Mock(),restart_required=False,write_state=Mock(),log=Mock()):
+            with self.assertRaises(HTTPError) as error:post(extra={'X-Forwarded-For':'192.0.2.1'})
+            self.assertEqual(error.exception.code,403)
+            with self.assertRaises(HTTPError):post(dict(body,account='Demo:999'))
+            group['outstanding']=True
+            with self.assertRaises(HTTPError):post()
+            group['outstanding']=False
+            self.assertTrue(post()['armed'])
+            self.assertNotIn('batch_review',arm)
+            with self.assertRaises(HTTPError):post()
+
     def test_hub_pattern_order_gate_propagates_and_rechecks_demo(self):
         from test_execution import FakeMT5
         from broker import MT5Broker

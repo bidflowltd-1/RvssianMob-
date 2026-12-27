@@ -485,6 +485,10 @@ class Engine:
         if self.last_tick is not None and stamp<=self.last_tick:
             return
         self.last_tick=stamp
+        # Timestamp the original native capture, never refresh a stale tick's
+        # broker timestamp just because the reader returned it again.
+        self.quote_captured_at=report.get('quotes',{}).get(self.symbol,{}).get('captured_at')
+        self.quote_read_at=now
         self.superficial.clear_signal()
         self.study_step(self.superficial.observe,stamp,bid,ask)
         self.runner_score=None
@@ -616,20 +620,25 @@ class Engine:
                     as_of=self.last_now, trace=trace,
                     peak_60s=max((x['passed'] for x in trace),default=None))
 
+    def signal_snapshot(self,enabled,count):
+        """Small, database-free execution snapshot before dashboard statistics."""
+        return dict(symbol=self.symbol,enabled=enabled,count=count,decision=self.decision,status=self.status,
+                    pressure=self.flow,probability=self.probability,evidence=self.evidence,
+                    factors=dict(self.factors),readiness=self.readiness(),superficial=self.study_snapshot(),
+                    size_sample=getattr(self,'size_sample',None) if self.factors else None,
+                    candidate=dict(self.candidate) if self.candidate else None,
+                    batch=dict(self.batch) if self.batch else None,
+                    quote_captured_at=getattr(self,'quote_captured_at',None),
+                    quote_read_at=getattr(self,'quote_read_at',None))
+
     def snapshot(self, enabled, count):
         rows=self.db.execute("SELECT opened,count,side,result,reason FROM batches "
                              "WHERE account=? ORDER BY id DESC LIMIT 10",(self.account,)).fetchall()
         observations=self.db.execute("SELECT COUNT(*) FROM observations WHERE account=?",(self.account,)).fetchone()[0]
-        return dict(symbol=self.symbol,enabled=enabled,count=count,decision=self.decision,status=self.status,
-                    pressure=self.flow,probability=self.probability,evidence=self.evidence,
-                    factors=dict(self.factors),readiness=self.readiness(),budget=self.budget(self.last_now),
-                    superficial=self.study_snapshot(),
+        return dict(self.signal_snapshot(enabled,count),budget=self.budget(self.last_now),
                     continuation=dict(pairs=self.runner_count,evidence=self.runner_evidence,validated=bool(self.runner_model),
                                       score=self.runner_score if self.candidate else None,extended=bool(self.candidate and self.candidate.get('runner'))),
-                    size_sample=getattr(self,'size_sample',None) if self.factors else None,
-                    candidate=dict(self.candidate) if self.candidate else None,
                     observations=observations,model="Validated" if self.model else "Rule-based research",
-                    batch=dict(self.batch) if self.batch else None,
                     recent=[dict(opened=t,count=c,side=s,result=r,reason=reason) for t,c,s,r,reason in rows])
 
 class SymbolObserver:
@@ -643,12 +652,16 @@ class SymbolObserver:
         self.enabled=False
         self.count=3
         self.report=dict(symbol=symbol,status=f"Starting {symbol} research.",enabled=False,count=3)
+        self.execution=dict(self.report)
         self.thread=threading.Thread(target=self.run,daemon=True)
     def start(self):
         self.thread.start()
     def read(self):
         with self.lock:
             return dict(self.report,enabled=self.enabled,count=self.count)
+    def read_execution(self):
+        with self.lock:
+            return dict(self.execution,enabled=self.enabled,count=self.count)
     def control(self,enabled,count):
         if type(enabled) is not bool or type(count) is not int or not 1<=count<=10:
             raise ValueError("Use a valid paper mode and 1–10 simulated positions.")
@@ -678,16 +691,23 @@ class SymbolObserver:
                         engine.study_day=None
                         engine.study_retry_at=0
                         engine.review_superficial(time.time())
-                engine.advance(self.feed.read(),time.time(),enabled,count)
+                # The independent Scalp analysis file can be large or delayed.
+                # Instant needs only the quote channel, with the original cadence.
+                read=self.feed.read_quotes if getattr(type(self.feed),'read_quotes',None) else self.feed.read
+                engine.advance(read(),time.time(),enabled,count)
+                execution=engine.signal_snapshot(enabled,count)
+                with self.lock:
+                    self.execution=execution
+                    if self.journal:self.journal.publish(execution)
                 report=engine.snapshot(enabled,count)
                 with self.lock:
-                    if self.journal:self.journal.publish(report)
                     self.report=report
                 self.stop.wait(.5)
         except Exception as exc:
             with self.lock:
                 self.enabled=False
                 self.report=dict(symbol=self.symbol,status="Research stopped: "+str(exc)[:160],decision="Wait")
+                self.execution=dict(self.report)
         finally:
             if engine:
                 engine.close(time.time(),None,"Host stopped; simulated outcome unknown.")
@@ -707,6 +727,10 @@ class Observer:
         for observer in self.markets.values():observer.start()
     def read(self):
         markets={symbol:worker.read() for symbol,worker in self.markets.items()}
+        return self.assemble(markets)
+    def read_execution(self):
+        return self.assemble({symbol:worker.read_execution() for symbol,worker in self.markets.items()})
+    def assemble(self,markets):
         return dict(markets=markets,candidates={symbol:r['candidate'] for symbol,r in markets.items()
                                                 if r.get('candidate')},
                     model='Independent market research',enabled=any(r.get('enabled') for r in markets.values()),

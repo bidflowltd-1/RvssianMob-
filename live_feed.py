@@ -13,19 +13,25 @@ def sample_market(mt5):
     terminal=mt5.terminal_info()
     if not account or not terminal or not terminal.connected:
         raise RuntimeError('MT5 is disconnected.')
+    # Gather the slower inventory/contract metadata before reading prices. A
+    # fresh tick must not sit behind the inventory read before publication.
+    positions=mt5.positions_get()
     quotes={}
+    contracts={}
     for symbol in SYMBOLS:
         info=mt5.symbol_info(symbol)
         if not info or not mt5.symbol_select(symbol,True):
             quotes[symbol]={'error':'Symbol unavailable on this account.'}
             continue
+        contracts[symbol]=info
+    for symbol,info in contracts.items():
         tick=mt5.symbol_info_tick(symbol)
+        captured_at=time.time()
         if not tick or not all(isfinite(v) for v in (tick.bid,tick.ask)) or tick.bid<=0 or tick.ask<tick.bid:
             quotes[symbol]={'error':'Waiting for a valid MT5 quote.'}
             continue
         quotes[symbol]=dict(bid=float(tick.bid),ask=float(tick.ask),digits=int(info.digits),
-                            time_msc=int(tick.time_msc) or int(tick.time)*1000)
-    positions=mt5.positions_get()
+                            time_msc=int(tick.time_msc) or int(tick.time)*1000,captured_at=captured_at)
     after=mt5.account_info()
     if not after or (account.login,account.server)!=(after.login,after.server):
         raise RuntimeError('Account changed. Waiting for a fresh market snapshot.')
@@ -85,7 +91,7 @@ def _worker(channel,stop,analysis=False):
                 if connected:
                     mt5.shutdown()
                     connected=False
-            stop.wait(.5 if connected else 2)
+            stop.wait((.5 if analysis else .25) if connected else 2)
     finally:
         if connected:mt5.shutdown()
 
@@ -281,7 +287,7 @@ class LiveFeed:
         with self.fallback_lock:
             self.fallback={}
 
-    def read(self):
+    def read_quotes(self):
         quote=self.quotes.read()
         now=time.time()
         quote['quote_source']='independent_reader'
@@ -291,7 +297,10 @@ class LiveFeed:
             if fresh_prices(fallback,now):
                 quote={**fallback,'reader_restarts':quote.get('reader_restarts',0),
                        'independent_reader_error':quote.get('error') or 'Independent reader delayed.'}
-        return {**combine(quote,self.analysis.read()),'server_time':time.time()}
+        return quote
+
+    def read(self):
+        return {**combine(self.read_quotes(),self.analysis.read()),'server_time':time.time()}
 
     def close(self):
         self.stop.set()
@@ -299,3 +308,4 @@ class LiveFeed:
             self.supervisor.join()
         self.quotes.close()
         self.analysis.close()
+

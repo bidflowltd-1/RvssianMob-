@@ -117,8 +117,17 @@ class SignalJournal:
                     reason=self.receipt_wait[1]
                 else:
                     status,reason='ready','Six checks passed. Waiting for the order worker.'
+            published=time.time()
+            captured=market.get('quote_captured_at')
+            received=market.get('quote_read_at')
+            # Distinguish an already-old broker quote from reader/analysis delay.
+            # Never queue or retimestamp a stale candidate.
+            if status=='ready' and captured is not None and published-t>3:
+                status='skipped'
+                reason=f'Signal expired before publication at {published-t:.2f}s old. Maximum age is 3s.'
             rows.appendleft(dict(account=key,symbol=symbol,stamp=t,side='Buy' if side==1 else 'Sell',
-                                 profile=profile,hold=hold,state=status,reason=reason,published_at=time.time()))
+                                 profile=profile,hold=hold,state=status,reason=reason,published_at=published,
+                                 captured_at=captured,received_at=received))
             if status=='ready':self.wake.set()
 
     def select(self,key,research,profile,chosen,now):

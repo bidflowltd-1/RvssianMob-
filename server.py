@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 from core import inspect,trade_candidate
 from broker import MT5Broker,SUPPORTED_SYMBOLS
 from strategies import StrategyBook
@@ -32,7 +33,7 @@ from outcome_model import MIN_TARGET_PROBABILITY,training_readiness
 import demo_execution as demo
 import instant_demo
 from instant_intelligence import SignalJournal, PriorityCycle
-from instant_scalp import choose_candidate, PROFILES
+from instant_scalp import choose_candidate, PROFILES, Observer as InstantObserver
 signal_journal=SignalJournal()
 instant_demo_arm={}
 instant_demo_status={'armed':False,'message':'Demo entries off.','open':0,'stop_reason':None,'stopped_at':None,'last_entry_wait':None,'last_entry_wait_at':None}
@@ -218,6 +219,37 @@ def save_instant_settings(account,options):
         else:state['instant_demo_preferences']=previous
         raise
 
+def instant_batch_review(account,groups):
+    """Session-scoped permission; never authorize a batch after restart."""
+    if instant_demo_arm.get('account')!=account:return None
+    review=instant_demo_arm.get('batch_review')
+    if not review:return None
+    group=next((g for g in reversed(groups) if (instant_demo.group_symbol(g),g.get('stamp'))==
+                (review['symbol'],review['stamp'])),None)
+    flat=bool(group and group.get('sent') and all(g.get('status')=='complete' and not g.get('outstanding')
+                      and not g.get('pending_send') for g in groups))
+    return dict(id=review['id'],symbol=review['symbol'],sent=group.get('sent',0) if group else 0,
+                count=group.get('count',0) if group else 0,
+                phase='awaiting_approval' if flat else 'managing')
+
+def approve_instant_batch(account,approval):
+    key=instant_demo.identity(account)
+    groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
+    review=instant_batch_review(account,groups)
+    if not review or review['id']!=approval or review['phase']!='awaiting_approval':
+        raise ValueError('No matching completed batch is awaiting approval.')
+    a=snapshot.get('account') or {}
+    if ((a.get('account'),a.get('server'))!=account or snapshot.get('connection')!='connected'
+            or not a.get('connected') or not a.get('is_demo') or not a.get('trade_allowed')
+            or not premium(account) or instant_conflict() or restart_required or update_lock.locked()
+            or training_status['status'] in ('queued','running')):
+        raise ValueError('Matching trade-enabled Premium demo account and idle host required.')
+    instant_demo_arm.pop('batch_review')
+    instant_demo_arm['at']=time.time()
+    signal_journal.arm(key,instant_demo_arm.get('profile','standard'),instant_demo_arm['at'])
+    instant_demo_status.update(message='Next batch approved. Waiting for a new qualifying signal.',last_entry_wait=None,last_entry_wait_at=None)
+    log('instant_demo_next_batch',dict(account=key,approval=approval))
+
 def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
@@ -258,6 +290,7 @@ def instant_status():
         report['receipt_wait']=dict(count=len(receipts),seconds=max(0,int(time.time()-min(r.get('accepted_at',r.get('time',time.time())) for r in receipts))),limit=instant_demo.RECEIPT_WAIT_LIMIT,reason=receipts[0].get('waiting_for','Broker position or deal history')) if receipts else None
         # A stable read of already persisted/reserved attempts; no native broker calls in HTTP.
         groups=[dict(g) for g in book.get('groups',[])]
+        report['batch_confirmation']=instant_batch_review(account,groups)
         now=time.time()
         minute,day=instant_demo.budget({'groups':groups},now)
         report['timing']=instant_timing(book,groups,now,report['count'],day_limit)
@@ -354,13 +387,20 @@ def process_instant(account):
             instant_demo_status['message']='Broker accepted an Instant order. Armed, waiting for verified receipt; new entries temporarily held.'
             signal_journal.receipt(key,instant_demo_status['message'])
             return
-        signal_journal.receipt(key)
         conflict=instant_conflict()
         if conflict:raise RuntimeError(conflict)
         if training_status['status'] in ('queued','running') or restart_required or update_lock.locked():
             raise RuntimeError('Training or restart active; Instant demo disarmed.')
         instant_demo.guard(broker,account)
-        research=instant_observer.read() if instant_observer else {}
+        review=instant_batch_review(account,groups)
+        if review:
+            instant_demo_status['message']=('Batch complete. Instant remains armed; approve the next batch to resume entries.'
+                if review['phase']=='awaiting_approval' else 'Batch submitted. Managing Instant positions; next batch requires your approval.')
+            signal_journal.receipt(key,instant_demo_status['message'])
+            return
+        signal_journal.receipt(key)
+        research=(instant_observer.read_execution() if isinstance(instant_observer,InstantObserver)
+                  else instant_observer.read() if instant_observer else {})
         if research.get('enabled') or research.get('batch'):
             raise RuntimeError('Paper batch active; Instant demo disarmed.')
         last_symbol=instant_demo.group_symbol(groups[-1]) if groups else None
@@ -381,8 +421,20 @@ def process_instant(account):
               group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'),
               auto_group=instant_demo_arm.get('auto_group',False),**instant_risk_settings({},instant_demo_arm))
         groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{}).get('groups',[])
+        # A successful (even partial) group consumes one explicitly authorized
+        # batch. A skipped signal or zero-fill attempt does not consume it.
+        group=next((g for g in reversed(groups) if g.get('sent',0)>0 and
+                    (instant_demo.group_symbol(g),g.get('stamp'))==(candidate['symbol'],candidate.get('stamp'))),None)
+        if group and not instant_demo_arm.get('batch_review'):
+            instant_demo_arm['batch_review']=dict(id=uuid4().hex,symbol=candidate['symbol'],stamp=group['stamp'])
+            signal_journal.receipt(key,'Batch submitted; next batch requires your approval.')
         if groups and groups[-1].get('outstanding'):
             instant_demo_status['open']=groups[-1].get('sent',0)
+    except instant_demo.QuoteUnavailable as exc:
+        # A momentary quote gap during exit management is not a reason to disarm.
+        # Broker SL/TP stay in place; retry verified management before any entry.
+        instant_demo_status['message']='Instant armed; waiting for fresh quotes to manage positions. '+str(exc)
+        signal_journal.receipt(instant_demo.identity(account),instant_demo_status['message'])
     except instant_demo.EntryWait as exc:
         message='Waiting for a new signal: '+str(exc)[:180]
         if instant_demo_status.get('last_entry_wait')!=message:
@@ -1227,16 +1279,25 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get('enabled') is not False:raise ValueError('Instant Scalp supports MT5 Demo and locked MT5 Live only. Internal research runs automatically.')
                     self.reply(200,instant_modes(instant_observer.control(False,body.get('count'))))
                 return
-            if self.path in ('/api/instant-demo','/api/hub-main','/api/instant-settings','/api/instant-history'):
+            if self.path in ('/api/instant-demo','/api/hub-main','/api/instant-settings','/api/instant-history','/api/instant-next-batch'):
                 # Only local admin can arm; authenticated remote clients may disarm.
                 port=self.server.server_address[1]
                 local_hosts=(f'127.0.0.1:{port}',f'localhost:{port}')
-                if (self.path in ('/api/instant-settings','/api/instant-history') or body.get('armed') is True) and (self.client_address[0] not in ('127.0.0.1','::1')
+                if (self.path in ('/api/instant-settings','/api/instant-history','/api/instant-next-batch') or body.get('armed') is True) and (self.client_address[0] not in ('127.0.0.1','::1')
                         or self.headers.get('Host') not in local_hosts
                         or self.headers.get('Origin') not in tuple('http://'+h for h in local_hosts)
                         or any(self.headers.get(h) for h in ('X-Forwarded-For','Forwarded','X-Forwarded-Host'))):
                     self.reply(403,{'error':'Use the local trading dashboard on the MT5 PC.'});return
                 with lock:
+                    if self.path=='/api/instant-next-batch':
+                        a=snapshot.get('account') or {}
+                        account=(a.get('account'),a.get('server'))
+                        if (not all(account) or body.get('account')!=instant_demo.identity(account)
+                                or body.get('confirm')!='DEMO' or not isinstance(body.get('approval'),str)):
+                            raise ValueError('Confirm the matching demo account and completed batch.')
+                        approve_instant_batch(account,body['approval'])
+                        self.reply(200,instant_status())
+                        return
                     if self.path in ('/api/instant-settings','/api/instant-history'):
                         a=snapshot.get('account') or {}
                         account=(a.get('account'),a.get('server'))
