@@ -697,9 +697,15 @@ class SymbolObserver:
     def run(self):
         db=None
         engine=None
+        scanner=None
         try:
             db=sqlite3.connect(self.path,timeout=2)
             engine=Engine(db,self.symbol)
+            try:
+                from opportunity_scan import Scanner
+                scanner=Scanner(str(self.path)+'.forward.sqlite')
+            except Exception:
+                scanner=None
             while not self.stop.is_set():
                 with self.lock:
                     enabled,count=self.enabled,self.count
@@ -713,7 +719,9 @@ class SymbolObserver:
                 # The independent Scalp analysis file can be large or delayed.
                 # Instant needs only the quote channel, with the original cadence.
                 read=self.feed.read_quotes if getattr(type(self.feed),'read_quotes',None) else self.feed.read
-                engine.advance(read(),time.time(),enabled,count)
+                feed_report=read()
+                observed_at=time.time()
+                engine.advance(feed_report,observed_at,enabled,count)
                 execution=engine.signal_snapshot(enabled,count)
                 # Keep optional context out of public snapshots. Never load analysis here.
                 if getattr(engine,'triangle_quote',None) and execution['readiness']['available']:
@@ -722,6 +730,17 @@ class SymbolObserver:
                     self.execution=execution
                     if self.journal:self.journal.publish(execution)
                 report=engine.snapshot(enabled,count)
+                # Research only, after execution publication. Never feed results to order logic.
+                if scanner is not None:
+                    try:
+                        point=quote(feed_report,observed_at,self.symbol)
+                        if point and observed_at-point[0]<=3:
+                            scanner.step(engine.account,point)
+                            report['opportunities']=scanner.snapshot()
+                    except Exception:
+                        report['opportunities']=None
+                        try:scanner.interrupt()
+                        except Exception:pass
                 with self.lock:
                     self.report=report
                 self.stop.wait(.5)
@@ -731,6 +750,9 @@ class SymbolObserver:
                 self.report=dict(symbol=self.symbol,status="Research stopped: "+str(exc)[:160],decision="Wait")
                 self.execution=dict(self.report)
         finally:
+            if scanner is not None:
+                try:scanner.close()
+                except Exception:pass
             if engine:
                 engine.close(time.time(),None,"Host stopped; simulated outcome unknown.")
             if db:
