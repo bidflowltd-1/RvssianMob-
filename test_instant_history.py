@@ -193,5 +193,14 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(report['status'],'completed',report)
             self.assertEqual(report['results'][SYMBOL]['eligible'],288)
             self.assertFalse(report['busy'] or state['armed'] or server.instant_demo_arm)
+            self.assertEqual(post(kind='adaptive_exit'),202)
+            self.assertEqual(server.history_status['kind'],'adaptive_exit')
+            with patch('adaptive_exit.train_market',return_value={'ticks':1000,'failed_hours':0,'signals':5}):
+                server.run_training(self.mt)
+            result=server.instant_modes({})
+            self.assertEqual(result['adaptive_exit_review']['status'],'completed')
+            self.assertEqual(result['adaptive_exit_review']['results'][SYMBOL]['signals'],5)
+            self.assertNotIn('results',result['history_training'])
             a['account']=123
             self.assertNotIn('results',server.instant_modes({})['history_training'])
+            self.assertNotIn('results',server.instant_modes({})['adaptive_exit_review'])

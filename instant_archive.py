@@ -26,6 +26,8 @@ class Archive:
                         WHERE inactive=1;
                     CREATE TABLE IF NOT EXISTS imports_v1(
                         account TEXT PRIMARY KEY, payload TEXT);
+                    CREATE TABLE IF NOT EXISTS adaptive_reviews_v1(
+                        account TEXT PRIMARY KEY, payload TEXT);
                 """)
             self.worker=Thread(target=self._write,daemon=True)
             self.worker.start()
@@ -112,18 +114,21 @@ class Archive:
 
     def save_review(self,report):
         if not report.get('account'):return
-        data={k:report[k] for k in ('status','message','finished_at','results') if k in report}
+        kind=report.get('kind','superficial')
+        table='adaptive_reviews_v1' if kind=='adaptive_exit' else 'imports_v1'
+        data={k:report[k] for k in ('status','message','finished_at','results','kind') if k in report}
         try:
             with closing(sqlite3.connect(self.path)) as db,db:
-                db.execute('INSERT OR REPLACE INTO imports_v1 VALUES(?,?)',
+                db.execute(f'INSERT OR REPLACE INTO {table} VALUES(?,?)',
                            (report['account'],json.dumps(data)))
         except sqlite3.Error:self._failed()
 
-    def review(self,key):
+    def review(self,key,kind='superficial'):
         if not key:return {}
+        table='adaptive_reviews_v1' if kind=='adaptive_exit' else 'imports_v1'
         try:
             with closing(sqlite3.connect(self.path,timeout=.1)) as db:
-                row=db.execute('SELECT payload FROM imports_v1 WHERE account=?',(key,)).fetchone()
+                row=db.execute(f'SELECT payload FROM {table} WHERE account=?',(key,)).fetchone()
                 return dict(json.loads(row[0]),restored=True) if row else {}
         except (sqlite3.Error,ValueError,TypeError):
             self._failed()
