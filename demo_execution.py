@@ -1,5 +1,6 @@
 """Optional, session-only demo execution of existing admitted M1 signals."""
 import time
+from broker import ScalpQuoteWait
 from scalp import STRATEGIES, COMPRESSION, DAILY_LIMIT
 
 MAGIC=526042
@@ -11,20 +12,34 @@ SYMBOLS=('XAUUSDm','BTCUSDm')
 def route(broker,account,feed,variant,armed_at,state,save,log):
     """Try at most one eligible market. Alternate priority after a reservation."""
     identity=f'{account[1]}:{account[0]}'
-    markets=(feed.get('scalp') or {}).get('markets',{})
+    analysis=feed.get('scalp') or {}
+    markets=analysis.get('markets',{})
+    if not markets:return analysis.get('status') or 'Waiting for matching candle analysis.'
+    if variant=='daily' and not any((r.get('review') or {}).get('preferred') for r in markets.values()):
+        return 'Daily review has no qualified strategy yet. Check each market below.'
+    reason=None
     last=state.get('scalp_last_market',{}).get(identity)
     for symbol in (SYMBOLS[::-1] if last==SYMBOLS[0] else SYMBOLS):
         report=markets.get(symbol) or {}
         key=(report.get('review') or {}).get('preferred') if variant=='daily' else variant
         plan=report.get('signals',{}).get(key)
-        if not plan or plan.get('symbol')!=symbol or plan.get('time',0)+60<=armed_at:
+        if not plan or plan.get('symbol')!=symbol:continue
+        if plan.get('time',0)+60<=armed_at:
+            reason=f'{symbol} · Setup predates arming. Waiting for the next M1 close.'
             continue
         if not plan['time']+60<=time.time()<plan['time']+120:
+            reason=f'{symbol} · Outside the one-minute entry window.'
             continue
-        result=run(broker.for_symbol(symbol),account,dict(feed,scalp=report),
-                   variant,armed_at,state,save,log)
+        try:
+            result=run(broker.for_symbol(symbol),account,dict(feed,scalp=report),
+                       variant,armed_at,state,save,log)
+        except ScalpQuoteWait as exc:
+            reason=f'{symbol} · No order sent. {exc}'
+            continue
         return f'{symbol} · {result}'
-    return 'Waiting for a fresh Gold or Bitcoin setup for the selected strategy.'
+    if reason:return reason
+    if analysis.get('daily_count',0)>=DAILY_LIMIT:return 'Daily signal limit reached. Resets at 00:00 UTC.'
+    return 'No eligible order yet. See the checks for each market.'
 
 
 def run(adapter,account,feed,variant,armed_at,state,save,log):
@@ -47,10 +62,17 @@ def run(adapter,account,feed,variant,armed_at,state,save,log):
     def reserve(request):
         seen[identifier]=plan['time']
         state.setdefault('scalp_last_market',{})[identifier]=adapter.symbol
+        state.setdefault('scalp_last_attempt',{})[identifier]=dict(symbol=adapter.symbol,variant=key,
+            at=time.time(),bar=plan['time'],status='Reserved for broker checks. Submission unconfirmed.')
         save()
         log('scalp_demo_intent',dict(strategy=key,symbol=adapter.symbol,bar=plan['time'],request=request))
     result=adapter.execute(plan['direction'],abs(plan['entry']-plan['stop']),
         state['risk_percent'],state['daily_limit'],state['max_lots'],MAGIC,
         dry_run=False,plan=plan,expected_account=account,before_submit=reserve,scalp_demo=True)
+    attempt=state.get('scalp_last_attempt',{}).get(identifier)
+    if attempt:
+        attempt.update(status='MT5 deal recorded.' if result.get('deal') else 'Order submitted. Fill unconfirmed.',
+                       order=result.get('order'),deal=result.get('deal'))
+        save()
     log('scalp_demo_result',dict(strategy=key,**result))
     return 'Demo order submitted.'

@@ -175,6 +175,7 @@ class MT5Broker:
         if plan:
             final_tick=m.symbol_info_tick(self.symbol)
             if not final_tick:raise RuntimeError('Quote unavailable after broker checking.')
+            if scalp_demo:validate_scalp_tick(final_tick,plan,direction,worst_entry)
             final_price=final_tick.ask if buy else final_tick.bid
             if not -2<=time.time()-final_tick.time<=10 or not plan['zone'][0]<=final_price<=plan['zone'][1]:
                 raise RuntimeError('Price left the entry zone during order checking.')
@@ -254,14 +255,18 @@ class MT5Broker:
                                 retcode=int(result.retcode),request=request,reason=f'{count} completed M{period//60} candles elapsed.'))
         return results
 
+class ScalpQuoteWait(RuntimeError):
+    """The executable quote changed before submission."""
+
+
 def validate_scalp_tick(tick,plan,direction,worst=None):
     now=time.time()
     stamp=(getattr(tick,'time_msc',0) or tick.time*1000)/1000 if tick else 0
     if not tick or not -2<=now-stamp<=10 or not plan['time']+60<=stamp<plan['time']+120 or not plan['time']+60<=now<plan['time']+120:
-        raise RuntimeError('Waiting for a current M1 entry tick.')
+        raise ScalpQuoteWait('Waiting for a current M1 entry tick.')
     price=tick.ask if direction==1 else tick.bid
     risk=direction*(price-plan['stop'])
     if (not 0<tick.bid<=tick.ask or not plan['zone'][0]<=price<=plan['zone'][1]
         or risk<=0 or tick.ask-tick.bid>.10*risk or direction*(plan['target']-price)<=0
         or (worst is not None and direction*(price-worst)>0)):
-        raise RuntimeError('Scalp quote outside the original signal limits.')
+        raise ScalpQuoteWait('Scalp quote outside the original signal limits.')

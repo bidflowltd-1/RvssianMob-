@@ -1569,6 +1569,9 @@ async function refresh(background=false){
   scalpVariant.disabled=Boolean(r.demo_variant);
   if(r.demo_variant)scalpVariant.value=r.demo_variant;
   explainScalp();
+  const attempt=s.scalp_last_attempt?.[r.account?.server+':'+r.account?.account];
+  setText('scalpAttempt',attempt?'Last Scalp attempt · '+stamp(attempt.at)+' · '+attempt.symbol+' · '+attempt.status+
+    (attempt.deal?' Deal #'+attempt.deal:attempt.order?' Order #'+attempt.order:''):'No Scalp attempt recorded for this account since tracking began.');
   $('demoState').textContent=(r.demo_variant?'Demo on. ':'Demo off. ')+(r.demo_status||'Uses the selected strategy and existing risk limits.');
   db.onclick=async()=>{
     if(!r.demo_variant&&!confirm('Arm regular Scalp on MT5 DEMO for Gold and Bitcoin? Orders may be sent automatically.'))return;
@@ -1864,18 +1867,29 @@ scalpPanel.append(scalpControls('scalpDetail'));
 let scalpEnabled=false;
 const scalpNames={'fib-balanced':'Balanced Fib · 50–78.6%','fib-deep':'Deep Fib · 61.8–78.6%','compression-retest':'Compression breakout retest'};
 scalpPanel.insertAdjacentHTML('beforeend',`
-  <h2>Gold and Bitcoin scalp signals</h2>
-  <p>The 3- and 5-minute charts set direction. A closed 2-minute candle and a 1-minute break confirm the entry.</p>
+  <h2>Entry strategy</h2>
   <label>Strategy<select id="scalpVariant">
     <option value="daily">Daily review recommendation</option>
     <option value="fib-balanced">Balanced Fib · 50–78.6%</option>
     <option value="fib-deep">Deep Fib · 61.8–78.6%</option>
     <option value="compression-retest">Compression breakout retest</option>
   </select></label>
-  <div class="quote-grid">
-    <div><strong>Gold · XAUUSDm</strong><p id="scalpSignal" role="status"></p></div>
-    <div><strong>Bitcoin · BTCUSDm</strong><p id="btcScalpSignal" role="status"></p></div>
+  <div id="scalpBoard">
+    <div class="sc-head"><h2>Live setup checks</h2><span id="scHealth"></span></div>
+    <div class="sc-pair">
+      ${[['Gold','XAUUSDm','scalpSignal'],['Bitcoin','BTCUSDm','btcScalpSignal']].map(([name,sym,id])=>`
+        <section class="sc-market" id="${id}Box">
+          <div class="sc-head"><h3>${name} <small>${sym}</small></h3><b id="${id}State"></b></div>
+          <small id="${id}Context"></small>
+          <p id="${id}" role="status"></p>
+          <div class="sc-steps">${[0,1,2,3,4,5].map(i=>`<div id="${id}Step${i}"><span></span><b></b></div>`).join('')}</div>
+          <p id="${id}Levels"></p><small id="${id}Time"></small>
+        </section>`).join('')}
+    </div>
+    <details><summary>How Scalp decides to enter</summary><p>Both the 3-minute and 5-minute swing trends must agree. Fibonacci entries need a recent 5-minute swing, a pullback into the selected band, a 2-minute candle in the trend direction and a 1-minute close beyond the previous high or low. There must be room for at least 1.25 times the initial risk. Compression uses a breakout and first retest instead.</p>
+    <p>Only setups confirmed after arming can enter. The entry window lasts one minute. Price must remain in the zone and spread must be at most 10% of the stop distance. A session with at least eight historical trades and a negative net result is filtered out. The engine checks shared exposure and account limits before submission.</p></details>
   </div>
+  <p id="scalpAttempt"></p>
   <button type="button" id="demoScalp" disabled>Arm MT5 demo entries</button>
   <p id="demoState" role="status"></p>
   <p id="scalpQuota"></p>
@@ -1892,32 +1906,70 @@ scalpVariant.onchange=()=>{
 let scalpReviewSignature='',scalpReviewKey=null,scalpReviewHistory={};
 let scalpResearchLoaded=false;
 let scalpResearchPending=false;
+function scalpSteps(report,key){
+  const t=report?.trace||{},side=n=>n===1?'Bullish':n===-1?'Bearish':'Unconfirmed';
+  const checked=v=>v==null?'Pending':v?'Passed':'Waiting';
+  const compression=key==='compression-retest',setup=report?.setups?.[key],ready=!!report?.signals?.[key];
+  const retrace=t.retrace,within=Number.isFinite(retrace)?retrace>=(key==='fib-deep' ? .618 : .5)&&retrace<=.786:null;
+  return [
+    ['M5 swing',side(t.trends?.[1]),t.side?true:null],
+    ['M3 swing',side(t.trends?.[0]),t.side?true:null],
+    compression?['First retest',setup?'Confirmed':'Waiting',!!setup]:
+      ['Pullback',Number.isFinite(retrace)?(100*retrace).toFixed(1)+'%':'Pending',within],
+    ['M2 candle',checked(compression?(setup?true:null):t.m2),compression?(setup?true:null):t.m2],
+    ['M1 break',checked(compression?(setup?true:null):t.m1),compression?(setup?true:null):t.m1],
+    ['Entry checks',ready?'Passed':setup?'Blocked':'Pending',ready?true:setup?false:null]
+  ];
+}
+function drawScalpChecks(id,symbol,report,key,valid,plan){
+  const t=valid?report.trace:null,setup=valid&&report.setups?.[key];
+  const state=!valid?'No analysis':!key?'No selection':plan?'Signal ready':report.blocked?.[key]?'Filtered':'Watching';
+  $(id+'Box').dataset.ready=String(Boolean(valid&&plan));
+  setText(id+'State',state);
+  setText(id+'Context',valid?[scalpNames[key]||'Daily review',report.session,report.regime?.trend,report.regime?.pace].filter(Boolean).join(' · '):'Checks paused');
+  scalpSteps(valid&&key?report:null,key).forEach(([name,value,ok],i)=>{
+    const el=$(id+'Step'+i);
+    el.dataset.pass=ok==null?'unknown':String(ok);
+    el.firstElementChild.textContent=name;
+    el.lastElementChild.textContent=valid&&key?value:'—';
+  });
+  const fmt=n=>priceText(symbol,n);
+  setText(id+'Levels',setup?'Zone '+setup.zone.map(fmt).join(' – ')+' · SL '+fmt(setup.stop)+' · TP '+fmt(setup.target):
+    key&&key!=='compression-retest'&&Number.isFinite(t?.level)?'M1 break threshold · '+(t.side===1?'above ':'below ')+fmt(t.level):'');
+  setText(id+'Time',t?.closed?'Last M1 close · '+stamp(t.closed):'');
+}
 function renderScalpSignal(){
   if(!$('scalpSignal'))return;
   const data=feedFresh()?liveData?.scalp:null;
   const reviews=[],risks=[];
+  const age=liveClock()-liveData?.scalp_sampled_at;
+  const synced=Boolean(data?.markets&&age>=-2&&age<=3);
+  setText('scHealth',!scalpEnabled?'Scalp off':!data?'Waiting for current MT5 prices':(synced?'Analysis synced · '+Math.max(0,age).toFixed(1)+'s ago':
+    'Analysis '+(liveData?.scalp_reader_state||'unavailable'))+' · Reader restarts '+(liveData?.scalp_reader_restarts??'—'));
   for(const [symbol,id] of [['XAUUSDm','scalpSignal'],['BTCUSDm','btcScalpSignal']]){
     const report=data?.markets?.[symbol];
     const review=report?.review;
-    if(review)reviews.push([symbol,review]);
+    if(synced&&review)reviews.push([symbol,review]);
     const key=scalpVariant.value==='daily'?review?.preferred:scalpVariant.value;
-    const plan=report?.signals?.[key];
+    const candidate=report?.signals?.[key];
+    const plan=candidate?.symbol===symbol?candidate:null;
     let message;
     if(!scalpEnabled)message='Enable Scalp to see fresh signals.';
     else if(!data)message='Waiting for the MT5 feed.';
     else if(!quoteFresh(symbol))message=marketState(symbol)==='closed'?'Market closed · waiting for reopening.':'Waiting for a fresh '+symbol+' quote.';
-    else if(!report?.session)message=report?.status||data.status||'Waiting for analysis.';
-    else if(!key)message='Daily review · No strategy qualified for this market.';
-    else if(plan?.symbol===symbol)message=(plan.direction===1?'BUY':'SELL')+' · '+priceText(symbol,plan.entry)
-      +' · Stop '+priceText(symbol,plan.stop)+' · Target '+priceText(symbol,plan.target)
-      +' · Entry zone '+plan.zone.map(v=>priceText(symbol,v)).join('–')+' · Paper signal';
-    else message='WAIT · '+(report.status==='Confirmed paper setup.'?'Selected strategy is waiting for a qualifying setup.':report.status);
+    else if(!synced||!report?.session)message=data.status||report?.status||'Waiting for fresh, matching candle analysis.';
+    else if(!key)message='Daily review found no qualifying strategy. No entry can be submitted.';
+    else if(plan&&liveClock()>=plan.time+120)message='Entry window closed. Waiting for updated M1 analysis.';
+    else if(plan)message=(plan.direction===1?'Buy':'Sell')+' setup at '+priceText(symbol,plan.entry)+' · Broker checks still apply.';
+    else message=report.blocked?.[key]||(data.daily_count>=data.daily_limit?'Daily signal limit reached.':
+      (key==='compression-retest'?report.trace?.compression:report.trace?.wait))||'Waiting for a qualifying setup.';
+    drawScalpChecks(id,symbol,report,key,Boolean(scalpEnabled&&synced&&report?.session&&quoteFresh(symbol)&&(!plan||liveClock()<plan.time+120)),plan);
     if($(id).textContent!==message)setText(id,message);
-    if(scalpEnabled&&quoteFresh(symbol))for(const [variant,idea] of Object.entries(report?.risky||{}))
-      risks.push(symbol+' · '+scalpNames[variant]+' · '+(idea.direction===1?'BUY':'SELL')+' · '+idea.reasons.join(' '));
+    if(scalpEnabled&&synced&&quoteFresh(symbol))for(const [variant,idea] of Object.entries(report?.risky||{}))
+      if(variant===key)risks.push(symbol+' · '+scalpNames[variant]+' · '+(idea.direction===1?'BUY':'SELL')+' · '+idea.reasons.join(' '));
   }
   const quota=scalpEnabled&&data?.daily_count!=null
-    ? data.daily_count+' / '+data.daily_limit+' signal minutes today (UTC) · Shared across both markets' : '';
+    ? data.daily_count+' / '+data.daily_limit+' signal minutes used today (UTC) · Both markets and all strategies share this count, including signals without an order.' : '';
   if($('scalpQuota').textContent!==quota)setText('scalpQuota',quota);
   const riskMessage=risks.length?'Risky · '+risks.join(' / '):'';
   if($('scalpRisk').textContent!==riskMessage)setText('scalpRisk',riskMessage);
@@ -2808,7 +2860,7 @@ async function instantBatchAction(symbol){
   instantGeneration++;instantPending=true;drawInstantMode();
   try{
     await api(symbol?'instant-next-batch':'instant-demo',symbol?{account:d.account,approval:b.id,batches,confirm:'DEMO'}:{armed:false});
-    notice(symbol?symbol+' · '+batches+' approved. Waiting for a fresh signal.':'Instant entries stopped. Existing owned positions remain protected.');
+    notice(symbol?'Instant Scalp · '+symbol+' · '+batches+' approved. Waiting for a fresh signal.':'Instant entries stopped. Existing owned positions remain protected.');
   }catch(error){notice(error.message);}
   finally{instantPending=false;await pollInstant(true);}
 }
@@ -3315,7 +3367,7 @@ function selectView(){
   const key=['strategies','updates','riskPanel'].includes(requested)?'settings':requested;
   if(key==='engines' && token)pollHub();
   if(key==='trendline'){renderTrendline();drawHigher();pollHigher()}
-  if(key==='scalp' && token)renderScalpResearch();
+  if(key==='scalp'){if($('notice').textContent.includes('approved. Waiting for a fresh signal.'))notice('');if(token)renderScalpResearch();}
   if(key==='instant' && token)pollInstant(true);
   if(key==='flow' && token)pollFlow();
   const active=appViews.find(view=>view.key===key)||appViews[0];
@@ -3346,10 +3398,19 @@ explainScalp();
 const scalpView=$('view-scalp');
 const scalpAccess=scalpPanel.firstElementChild;
 const accessCard=document.createElement('article');
-accessCard.append(scalpAccess,$('demoScalp'),$('demoState'));
+accessCard.append(scalpAccess,$('demoScalp'),$('demoState'),$('scalpAttempt'));
 scalpView.append(accessCard);
+const board=document.createElement('article');
+board.className='sc-wide';
+board.append($('scalpBoard'),$('scalpRisk'));
+scalpView.append(board);
 const studies=document.createElement('article');
-studies.append($('scalpReview'),$('scalpResearch'));
+studies.className='sc-wide';
+studies.innerHTML='<h2>Historical simulations</h2><p>These are replayed setups. Daily Review requires at least 12 trades, a 57% win rate and positive net R in the previous 20 days. Observe applies to automatic selection only.</p>';
+const older=document.createElement('details');
+older.innerHTML='<summary>Previous Gold backtests</summary>';
+older.append($('scalpResearch'));
+studies.append($('scalpReviewStatus'),$('scalpReview'),older);
 scalpView.append(studies);
 const learning=$('view-learning');
 const comparisonCard=document.createElement('article');
