@@ -25,6 +25,9 @@ RECEIPT_WAIT_LIMIT = 120
 class EntryWait(RuntimeError):
     """Expected entry invalidation; no unconfirmed order may be retried."""
 
+class PositionGone(RuntimeError):
+    """A management request found no position. Require independent broker proof."""
+
 class QuoteUnavailable(RuntimeError):
     pass
 
@@ -109,6 +112,12 @@ def checked_send(adapter, account, request, reserve, verify, entry=False, before
     guard(adapter,account)
     check=m.order_check(request)
     if check is None or check.retcode not in (0,m.TRADE_RETCODE_DONE):
+        if not entry and check is not None and request.get("position"):
+            if check.retcode==getattr(m,"TRADE_RETCODE_POSITION_CLOSED",10036):
+                raise PositionGone()
+            # A stop/target can trigger between the initial snapshot and preflight.
+            # Only a missing ticket can enter reconciliation. Other errors stay hard.
+            verify()
         transient={getattr(m,k,None) for k in ("TRADE_RETCODE_REQUOTE","TRADE_RETCODE_PRICE_CHANGED",
                    "TRADE_RETCODE_PRICE_OFF","TRADE_RETCODE_INVALID_STOPS","TRADE_RETCODE_MARKET_CLOSED")}
         if entry and check is not None and check.retcode in transient-{None}:
@@ -125,6 +134,14 @@ def checked_send(adapter, account, request, reserve, verify, entry=False, before
     if before_send:before_send()
     guard(adapter,account)
     result=m.order_send(request)
+    if (not entry and request.get("position") and result is not None
+            and result.retcode==getattr(m,"TRADE_RETCODE_POSITION_CLOSED",10036)
+            and not getattr(result,"deal",0) and not getattr(result,"order",0)):
+        raise PositionGone()
+    if (not entry and request.get("position") and result is not None
+            and result.retcode==getattr(m,"TRADE_RETCODE_INVALID_STOPS",10016)
+            and not getattr(result,"deal",0) and not getattr(result,"order",0)):
+        verify()  # An unchanged, still-open ticket retains the normal hard stop below.
     if (result is None or result.retcode!=m.TRADE_RETCODE_DONE
             or (request['action']==m.TRADE_ACTION_DEAL and not result.deal)):
         code=f" MT5 code {result.retcode}." if result is not None else " No MT5 response."
@@ -807,6 +824,52 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     save()
     return f"Submitted {group['sent']} individual protected {adapter.symbol} demo positions."
 
+def wait_for_close(group,p,book,now,save):
+    if (not group.get('outstanding') or group.get('pending_send')
+            or group.get('status') not in ('complete','verifying_close')):
+        raise RuntimeError("Cannot identify closing Instant batch. Inspect MT5.")
+    matches=[r for r in group['receipts'] if r.get('confirmed') and not r.get('closed')
+             and r.get('position_id')==position_id(p) and r.get('ticket')==p.ticket
+             and r['side']==p.type and abs(r['volume']-p.volume)<=1e-8]
+    if len(matches)!=1:raise RuntimeError("Instant closing receipt mismatch. Inspect MT5.")
+    matches[0]['close_check_at']=now
+    group['status']='verifying_close'
+    book['exits'][str(p.ticket)]='verifying_close'
+    save()
+
+def verify_closes(adapter,account,book,group,now,save,log):
+    """A missing ticket alone never proves a fill or authorizes a replacement order."""
+    guard(adapter,account)
+    waiting=[r for r in group['receipts'] if 'close_check_at' in r]
+    if not waiting:raise RuntimeError("Missing Instant closure journal. Inspect MT5.")
+    for r in waiting:
+        pid=r['position_id']
+        rows=adapter.mt5.history_deals_get(position=pid) or ()
+        deal=entry_deal(adapter.mt5,adapter.symbol,r,rows)
+        if (not deal or int(deal.position_id)!=pid or deal.type!=r['side']
+                or not position_closed(adapter.mt5,adapter.symbol,r,deal,rows)):
+            if now-r['close_check_at']>RECEIPT_WAIT_LIMIT:
+                raise RuntimeError(f"{adapter.symbol} #{r['ticket']} closure unverified after 120s. Inspect MT5.")
+            return
+    positions,orders=inventory(adapter)
+    guard(adapter,account)
+    for r in waiting:
+        ids=(r['position_id'],r['ticket'])
+        if any(p.ticket in ids or position_id(p) in ids for p in positions):
+            raise RuntimeError("Closed Instant ticket still in MT5 inventory. Inspect MT5.")
+        if any(getattr(o,'position_id',0) in ids for o in orders):
+            raise RuntimeError("Pending order still references closing Instant position. Inspect MT5.")
+    for r in waiting:
+        r.pop('close_check_at')
+        r['closed']=True
+        book['exits'][str(r['ticket'])]='complete'
+    group['status']='complete'
+    if not positions and not pending_blockers(adapter.mt5,orders,account,tuple(r['order'] for r in group['receipts'])):
+        group['outstanding']=False
+        mark_flat(book,adapter.symbol,now)
+    save()
+    log('instant_close_verified',dict(symbol=adapter.symbol,tickets=[r['ticket'] for r in waiting]))
+
 def manage(adapter,account,state,save,log,now=None,legacy_events=None):
     """Only own demo tickets. Broker SL/TP survive a host interruption."""
     now=time.time() if now is None else now
@@ -818,6 +881,11 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
     protected={r["order"] for g in groups for r in g.get("receipts",[])}
     blockers=pending_blockers(adapter.mt5,orders,account,protected)
     for group in groups:
+        if group["status"]=="verifying_close":
+            verify_closes(adapter,account,book,group,now,save,log)
+            positions,orders=inventory(adapter)
+            blockers=pending_blockers(adapter.mt5,orders,account,protected)
+            continue
         if group["status"]=="complete":continue
         was_outstanding=group.get("outstanding")
         if "receipts" in group:
@@ -836,7 +904,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         raise RuntimeError("Unrecognized Instant position; inspect MT5. No new entries or automatic management.")
     if not own:
         # Persist closure once, so restarts cannot bypass a group cooldown.
-        if groups and groups[-1].get("outstanding") and not blockers:
+        if groups and groups[-1]["status"]=="complete" and groups[-1].get("outstanding") and not blockers:
             groups[-1]["outstanding"]=False
             mark_flat(book,adapter.symbol,now)
             save()
@@ -845,6 +913,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
     info=m.symbol_info(adapter.symbol)
     if not info:
         raise RuntimeError("Instant contract unavailable for exit.")
+    closed_during_check=set()
     for p in own:
         ticket=str(p.ticket)
         if ticket in book["exits"] or any(getattr(o,"position_id",0)==p.ticket for o in orders):
@@ -887,9 +956,15 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
             def verify():
                 actual,pending=inventory(adapter)
                 match=[q for q in actual if int(q.ticket)==int(ticket) and owned(q) and position_id(q)==position_id(p)]
+                if not match and not any(q.ticket==p.ticket or position_id(q)==position_id(p) for q in actual):
+                    raise PositionGone()
                 if len(match)!=1 or abs(match[0].volume-p.volume)>1e-8 or any(getattr(o,"position_id",0)==p.ticket for o in pending):
                     raise RuntimeError("Instant exit inventory changed.")
-            result=checked_send(adapter,account,request,reserve,verify)
+            try:result=checked_send(adapter,account,request,reserve,verify)
+            except PositionGone:
+                wait_for_close(group,p,book,now,save)
+                closed_during_check.add(ticket)
+                continue
             if not adaptive:
                 if not runner:reason="90s time limit"
                 elif now-p.time>=limit:reason=f"{limit}s time limit"
@@ -916,8 +991,18 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                     def verify_trail():
                         actual,_=inventory(adapter)
                         match=[q for q in actual if int(q.ticket)==int(ticket) and owned(q) and position_id(q)==position_id(p)]
+                        if not match and not any(q.ticket==p.ticket or position_id(q)==position_id(p) for q in actual):
+                            raise PositionGone()
                         if len(match)!=1 or direction*(proposed-match[0].sl)<=0:
                             raise RuntimeError("Position changed before trailing update.")
-                    checked_send(adapter,account,request,lambda:None,verify_trail)
+                    try:checked_send(adapter,account,request,lambda:None,verify_trail)
+                    except PositionGone:
+                        wait_for_close(group,p,book,now,save)
+                        closed_during_check.add(ticket)
+                        continue
                     log("instant_demo_trail",dict(symbol=adapter.symbol,position=int(ticket),stop=proposed))
-    return len(own)
+    if closed_during_check:
+        for group in groups:
+            if group['status']=='verifying_close':
+                verify_closes(adapter,account,book,group,now,save,log)
+    return len(own)-sum(book['exits'][ticket]=='complete' for ticket in closed_during_check)
