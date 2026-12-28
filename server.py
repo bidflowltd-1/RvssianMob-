@@ -1,6 +1,7 @@
 """Local MT5 worker and mobile admin dashboard. Run on the same Windows PC as MT5."""
 from __future__ import annotations
 import argparse
+import mobile_controls
 from math import ceil
 import sqlite3
 import socket
@@ -1138,7 +1139,9 @@ def refresh_account_trades(mt5,checkpoint=None):
 class Handler(BaseHTTPRequestHandler):
     def reply(self,status,payload):
         body=json.dumps(payload,default=str).encode()
-        self.send_response(status);self.send_header('Content-Type','application/json; charset=utf-8')
+        self.send_response(status)
+        if getattr(self,'phone_access',False):self.send_header('X-Aurum-Controls','private')
+        self.send_header('Content-Type','application/json; charset=utf-8')
         self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)))
         self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(body)
     def authorized(self):
@@ -1173,6 +1176,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
             self.end_headers();self.wfile.write(body);return
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
+        self.phone_access=mobile_controls.private_owner(self,write=False)
         if path=='/api/flow':
             self.reply(200,flow_observer.read() if flow_observer else dict(enabled=False,status='Flow research unavailable.'))
             return
@@ -1310,14 +1314,21 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         try:
             body=self.json_body()
+            # Admin token is checked above. Verify the mobile identity again on every write.
+            protected = self.path in ('/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
+            protected |= self.path in ('/api/instant-demo','/api/hub-main') and body.get('armed') is True
+            protected |= self.path=='/api/scalp-demo' and body.get('variant') is not None
+            # The membership connector is machine-to-machine and never a browser feature.
+            proxied=any(k.lower().startswith(('tailscale-','forwarded','x-forwarded-')) for k in self.headers)
+            if proxied and self.path in ('/api/member-control','/api/member-permit'):
+                self.reply(403,{'error':'Local connector required.'});return
+            stop_only=(self.path in ('/api/instant-demo','/api/hub-main','/api/settings') and
+                       set(body)=={'armed'} and body['armed'] is False) or (
+                       self.path=='/api/scalp-demo' and body.get('variant') is None)
+            if (protected or (proxied and not stop_only)) and not (
+                    mobile_controls.desktop(self) or mobile_controls.private_owner(self,write=True)):
+                self.reply(403,{'error':'Use the host dashboard or its private HTTPS link with the host owner’s Tailscale account.'});return
             if self.path=='/api/flow':
-                port=self.server.server_address[1]
-                local_hosts=(f'127.0.0.1:{port}',f'localhost:{port}')
-                if (self.client_address[0] not in ('127.0.0.1','::1')
-                        or self.headers.get('Host') not in local_hosts
-                        or self.headers.get('Origin') not in tuple('http://'+h for h in local_hosts)
-                        or any(self.headers.get(h) for h in ('X-Forwarded-For','Forwarded','X-Forwarded-Host'))):
-                    self.reply(403,{'error':'Enable research from the local Aurum host.'});return
                 if not flow_observer:raise ValueError('Flow research unavailable.')
                 if set(body)!={'enabled'}:raise ValueError('Expected only enabled.')
                 self.reply(200,flow_observer.control(body['enabled']));return
@@ -1344,14 +1355,6 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(200,instant_modes(instant_observer.control(False,body.get('count'))))
                 return
             if self.path in ('/api/instant-demo','/api/hub-main','/api/instant-settings','/api/instant-history','/api/instant-next-batch'):
-                # Only local admin can arm; authenticated remote clients may disarm.
-                port=self.server.server_address[1]
-                local_hosts=(f'127.0.0.1:{port}',f'localhost:{port}')
-                if (self.path in ('/api/instant-settings','/api/instant-history','/api/instant-next-batch') or body.get('armed') is True) and (self.client_address[0] not in ('127.0.0.1','::1')
-                        or self.headers.get('Host') not in local_hosts
-                        or self.headers.get('Origin') not in tuple('http://'+h for h in local_hosts)
-                        or any(self.headers.get(h) for h in ('X-Forwarded-For','Forwarded','X-Forwarded-Host'))):
-                    self.reply(403,{'error':'Use the local trading dashboard on the MT5 PC.'});return
                 with lock:
                     if self.path=='/api/instant-next-batch':
                         a=snapshot.get('account') or {}
@@ -1481,8 +1484,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(200,{'main':member_lease['main'],'scalp':member_lease['scalp']})
                 return
             if self.path=='/api/scalp-demo':
-                if self.client_address[0] not in ('127.0.0.1','::1'):
-                    self.reply(403,{'error':'Local control only.'});return
+                # Arming checked above. Admin disarm remains available remotely.
                 with lock:
                     variant=body.get('variant')
                     if variant is None:
