@@ -255,7 +255,7 @@ class DemoTests(unittest.TestCase):
             server.save_instant_settings(ACCOUNT,server.instant_settings(dict(count=1,profile='superficial'),ACCOUNT))
             options=server.instant_settings(dict(count=1),ACCOUNT)
             self.assertEqual(options['profile'],'superficial')
-            server.instant_demo_arm.update(account=ACCOUNT,at=NOW-1,**options)
+            server.instant_demo_arm.update(permissions=server.market_permissions(dict(XAUUSDm=1,BTCUSDm=1),NOW-1),account=ACCOUNT,at=NOW-1,**options)
             for i in range(311):
                 t=NOW-310+i
                 bid=2000+(i-310)*.02

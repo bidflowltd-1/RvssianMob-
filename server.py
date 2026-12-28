@@ -231,7 +231,7 @@ def batch_count(value):
 def market_permissions(counts,at):
     if not isinstance(counts,dict) or set(counts)!=set(instant_demo.CONTRACTS):
         raise ValueError('Refresh Instant Scalp and confirm both market allowances.')
-    return {symbol:dict(remaining=batch_count(count),at=at) for symbol,count in counts.items()}
+    return {symbol:dict(remaining=batch_count(count),at=at,token=uuid4().hex) for symbol,count in counts.items()}
 
 def batch_markets(account,groups):
     if instant_demo_arm.get('account')!=account:return {}
@@ -243,7 +243,7 @@ def batch_markets(account,groups):
                  or g.get('outstanding') or g.get('pending_send')) for g in groups)
         phase='managing' if busy else 'ready' if lane['remaining'] else 'awaiting_approval'
         result[symbol]=dict(symbol=symbol,remaining=lane['remaining'],phase=phase,
-            id=lane.get('id') if group else None,sent=group['sent'] if group else 0,
+            token=lane.get('token'),id=lane.get('id') if group or lane.get('paused') else None,sent=group['sent'] if group else 0,
             count=group['count'] if group else 0)
     return result
 
@@ -262,7 +262,7 @@ def approve_instant_batch(account,approval,batches=1):
             or training_status['status'] in ('queued','running')):
         raise ValueError('Matching trade-enabled Premium demo account and idle host required.')
     symbol=review['symbol']
-    instant_demo_arm['permissions'][symbol]=dict(remaining=batches,at=time.time())
+    instant_demo_arm['permissions'][symbol]=dict(remaining=batches,at=time.time(),token=uuid4().hex)
     instant_demo_status.update(message=f'{symbol} · {batches} approved. Waiting for a new signal.',last_entry_wait=None,last_entry_wait_at=None)
     log('instant_demo_next_batch',dict(account=key,symbol=symbol,batches=batches,approval=approval))
 
@@ -308,7 +308,7 @@ def instant_status():
         # A stable read of already persisted/reserved attempts; no native broker calls in HTTP.
         groups=[dict(g) for g in book.get('groups',[])]
         markets=report['batch_markets']=batch_markets(account,groups)
-        report['batch_confirmation']=next((r for r in markets.values() if r['id']),None)
+        report['batch_confirmation']=next((r for r in markets.values() if r['id'] and r['sent']),None)
         now=time.time()
         minute,day=instant_demo.budget({'groups':groups},now)
         report['timing']=instant_timing(book,groups,now,report['count'],day_limit)
@@ -473,7 +473,7 @@ def process_instant(account):
             armed=max(instant_demo_arm['at'],lane['at'])
             candidate=choose_candidate(scoped,account,armed,selected_at,last_symbol,profile)
             signal_journal.select(key,scoped,profile,candidate,selected_at)
-            if not candidate and instant_demo_arm.get('triangle') is True:
+            if not candidate and scoped['markets'] and instant_demo_arm.get('triangle') is True:
                 try:
                     from instant_triangle import choose
                     candidate,note=choose(scoped,live_feed.analysis.report,key,profile,armed,selected_at,groups)
@@ -1371,7 +1371,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body=self.json_body()
             # Admin token is checked above. Verify the mobile identity again on every write.
-            protected = self.path in ('/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
+            protected = self.path in ('/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
             protected |= self.path in ('/api/instant-demo','/api/hub-main') and body.get('armed') is True
             protected |= self.path=='/api/scalp-demo' and body.get('variant') is not None
             # The membership connector is machine-to-machine and never a browser feature.
@@ -1384,6 +1384,18 @@ class Handler(BaseHTTPRequestHandler):
             if (protected or (proxied and not stop_only)) and not (
                     mobile_controls.desktop(self) or mobile_controls.private_owner(self,write=True)):
                 self.reply(403,{'error':'Use the host dashboard or its private HTTPS link with the host owner’s Tailscale account.'});return
+            if self.path=='/api/instant-pause-market':
+                with lock:
+                    symbol=body.get('symbol')
+                    account=instant_demo_arm.get('account')
+                    lane=instant_demo_arm.get('permissions',{}).get(symbol) if isinstance(symbol,str) else None
+                    if (not account or body.get('account')!=instant_demo.identity(account) or not lane
+                            or not lane.get('token') or lane['token']!=body.get('token')):
+                        raise ValueError('Refresh the current Instant market controls.')
+                    lane.update(remaining=0,paused=True,id=uuid4().hex,token=uuid4().hex)
+                    log('instant_market_paused',dict(symbol=symbol,account=body['account']))
+                    self.reply(200,instant_status())
+                return
             if self.path=='/api/flow':
                 if not flow_observer:raise ValueError('Flow research unavailable.')
                 if set(body)!={'enabled'}:raise ValueError('Expected only enabled.')
@@ -1463,7 +1475,9 @@ class Handler(BaseHTTPRequestHandler):
                                 raise ValueError('Use a connected, trade-enabled MT5 demo account with Main broker orders off.')
                             if member_lease:member_lease['main']=False
                             state.update(armed=True,live=True,hub_demo=key)
-                        else:state.update(armed=False,live=False,hub_demo=None)
+                        else:
+                            state.update(armed=False,live=False,hub_demo=None)
+                            if member_lease:member_lease['main']=False
                         try:write_state()
                         except Exception:
                             state.update(armed=False,live=False,hub_demo=None)

@@ -77,14 +77,25 @@ class WebAppTests(unittest.TestCase):
             post('member-permit',account='Demo:42')
             self.assertEqual(post('member-control',account='Demo:42',main=True,scalp=True,premium=True),dict(main=False,scalp=True))
             post('scalp-demo',account='Demo:42',variant='daily')
-            post('instant-demo',count=3,**body)
+            post('instant-demo',batches=dict(XAUUSDm=1,BTCUSDm=1),count=3,**body)
             with urlopen(Request(self.url+'/api/engine-hub',headers=headers)) as resp:hub=json.load(resp)
             self.assertTrue(hub['main_demo'] and hub['instant']['armed'] and hub['scalp'])
             self.assertEqual(hub['daily'],.5)
+            pause=dict(account='Demo:42',symbol='BTCUSDm',token=hub['instant']['batch_markets']['BTCUSDm']['token'])
+            lanes=post('instant-pause-market',**pause)['batch_markets']
+            self.assertEqual(lanes['BTCUSDm']['remaining'],0)
+            self.assertEqual(lanes['XAUUSDm']['remaining'],1)
+            self.assertTrue(state['armed'] and server.demo_arm)
+            with self.assertRaises(HTTPError):post('instant-pause-market',**pause)
+            lanes=post('instant-next-batch',account='Demo:42',approval=lanes['BTCUSDm']['id'],confirm='DEMO',batches=5)['batch_markets']
+            self.assertEqual(lanes['BTCUSDm']['remaining'],5)
+            self.assertEqual(lanes['XAUUSDm']['remaining'],1)
             post('instant-demo',armed=False)
+            self.assertTrue(state['armed'] and state['live'] and server.demo_arm)
+            self.assertFalse(server.instant_demo_arm)
             post('instant-settings',account='Demo:42',count=10,max_lot=.1,sizing='fixed',auto_group=True,
                  group_lots=.1,group_risk_percent=.25,daily_risk_percent=.75)
-            post('instant-demo',count=10,max_lot=.1,sizing='fixed',auto_group=True,group_lots=1,**body)
+            post('instant-demo',batches=dict(XAUUSDm=1,BTCUSDm=1),count=10,max_lot=.1,sizing='fixed',auto_group=True,group_lots=1,**body)
             with urlopen(Request(self.url+'/api/engine-hub',headers=headers)) as resp:hub=json.load(resp)
             self.assertEqual(hub['daily'],.75)
             self.assertEqual(hub['instant']['group_risk_percent'],.25)
@@ -103,7 +114,7 @@ class WebAppTests(unittest.TestCase):
         account=dict(account=42,server='Demo',is_demo=True,connected=True,trade_allowed=True)
         group=dict(symbol='BTCUSDm',stamp=1,time=1,count=3,sent=3,status='complete',outstanding=False,receipts=[])
         state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':dict(groups=[group])})
-        arm=dict(account=(42,'Demo'),at=0,count=3,batch_review=dict(id='consent',symbol='BTCUSDm',stamp=1))
+        arm=dict(account=(42,'Demo'),at=0,count=3,permissions=dict(XAUUSDm=dict(remaining=1,at=0),BTCUSDm=dict(id='consent',remaining=0,at=0,stamp=1)))
         headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
         body=dict(account='Demo:42',approval='consent',confirm='DEMO')
         def post(data=body,extra=None):
@@ -119,7 +130,7 @@ class WebAppTests(unittest.TestCase):
             with self.assertRaises(HTTPError):post()
             group['outstanding']=False
             self.assertTrue(post()['armed'])
-            self.assertNotIn('batch_review',arm)
+            self.assertEqual(arm['permissions']['BTCUSDm']['remaining'],1)
             with self.assertRaises(HTTPError):post()
 
     def test_hub_pattern_order_gate_propagates_and_rechecks_demo(self):
@@ -255,7 +266,7 @@ class WebAppTests(unittest.TestCase):
         receipt=dict(time=1,accepted_at=1,confirmed=False)
         group=dict(symbol='BTCUSDm',time=1,stamp=1,count=3,sent=1,status='awaiting_confirmation',outstanding=True,tickets=[],receipts=[receipt])
         state=dict(server.DEFAULT,instant_demo_ledger={'Demo:42':dict(groups=[group],exits={},last_flat=0)})
-        arm=dict(account=account,count=3,at=1)
+        arm=dict(permissions=server.market_permissions(dict(XAUUSDm=1,BTCUSDm=1),1),account=account,count=3,at=1)
         observer=Mock()
         observer.read.return_value={}
         with patch.multiple(server,state=state,instant_demo_arm=arm,instant_demo_status={},legacy_recovery={},
@@ -269,7 +280,7 @@ class WebAppTests(unittest.TestCase):
             receipt['confirmed']=True
             server.process_instant(account)
             self.assertTrue(server.instant_demo_arm)
-            choose.assert_called_once()
+            self.assertEqual(choose.call_count,2)
             run.assert_not_called()
 
     def test_disarmed_worker_reports_receipt_recovered_without_rearming(self):
@@ -309,7 +320,7 @@ class WebAppTests(unittest.TestCase):
         observer=Mock()
         observer.read.return_value={'enabled':False}
         headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
-        body=dict(armed=True,count=3,confirm='DEMO',account='Demo:42',max_lot=.02)
+        body=dict(armed=True,batches=dict(XAUUSDm=1,BTCUSDm=1),count=3,confirm='DEMO',account='Demo:42',max_lot=.02)
         def post(route,body):
             req=Request(self.url+'/api/'+route,json.dumps(body).encode(),headers)
             with urlopen(req) as response:return json.load(response)
@@ -403,14 +414,14 @@ class WebAppTests(unittest.TestCase):
     @patch.object(server,'premium',return_value=True)
     def test_instant_wait_keeps_armed_and_hard_stop_persists(self,paid_access):
         pair=(42,'Demo')
-        arm=dict(account=pair,count=3,at=1)
+        arm=dict(permissions=server.market_permissions(dict(XAUUSDm=1,BTCUSDm=1),1),account=pair,count=3,at=1)
         state=dict(server.DEFAULT,armed=True,live=False,instant_demo_ledger={'Demo:42':{'groups':[]}})
         observer=Mock()
         observer.read.return_value={}
         with patch.multiple(server,state=state,instant_demo_arm=arm,instant_demo_status={},
                             demo_arm={},broker=Mock(),instant_observer=observer,
                             training_status={'status':'completed'},restart_required=False), patch.object(server,'log'), \
-             patch.object(server.instant_demo,'guard'), patch.object(server,'choose_candidate',return_value={'symbol':'BTCUSDm'}), \
+             patch.object(server.instant_demo,'guard'), patch.object(server,'choose_candidate',side_effect=[None,{'symbol':'BTCUSDm'},None,{'symbol':'BTCUSDm'}]), \
              patch.object(server.instant_demo,'run',side_effect=[server.instant_demo.EntryWait('Price moved'),RuntimeError('Broker outcome uncertain')]):
             server.process_instant(pair)
             self.assertTrue(arm)
