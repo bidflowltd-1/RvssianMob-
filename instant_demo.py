@@ -466,11 +466,13 @@ def reconcile_legacy_history(adapter,account,state,save,log,now=None):
             "position_ids":sorted(matches),"order_ids":sorted(verified[pid]["order"] for pid in matches)}
         g.update(status="complete",outstanding=False,legacy_reconciled=True)
     book["last_flat"]=now
+    old_times=book.pop("flat_by_symbol",None)
     try:save()
     except Exception:
         for g,previous in prior:
             g.clear();g.update(previous)
         book["last_flat"]=old_flat
+        if old_times is not None:book["flat_by_symbol"]=old_times
         raise
     log("instant_demo_legacy_history_reconciled",dict(account=identity(account),groups=len(plan),
                                                     closed_positions=len(claimed)))
@@ -540,6 +542,7 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
             if not isfinite(effective) or effective<=0:raise RuntimeError("Account daily loss limit unavailable.")
             risk=inputs['equity']*(group_risk_percent/100)
             remaining=(inputs['balance']-inputs['realized'])*(effective/100)+inputs['realized']
+            remaining-=inputs.get("reserved_risk",0)
             result.update(effective_daily_risk_percent=effective,currency=inputs.get('currency'))
         else:
             # Legacy/test inputs already carry calculated monetary budgets.
@@ -564,8 +567,46 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
     if volume+1e-10<raw:reason+=' · rounded down to broker step'
     return dict(result,volume=volume,total=round(volume*count,8),estimated_stop_loss=loss*volume,reason=reason)
 
+def mark_flat(book,symbol,now):
+    times=book.setdefault("flat_by_symbol",{s:book.get("last_flat",0) for s in CONTRACTS})
+    times[symbol]=book["last_flat"]=now
+
+def flat_time(book,symbol):
+    return book.get("flat_by_symbol",{}).get(symbol,book.get("last_flat",0))
+
+def companion_exposure(book,symbol,positions):
+    """Only confirmed, protected peer tickets can coexist. Reserve full group downside."""
+    peers=[g for g in book["groups"] if group_symbol(g)!=symbol and g.get("outstanding")]
+    if not peers:return positions,0,()
+    if len(peers)!=1:raise EntryWait("Verify other Instant groups before entry.")
+    peer=peers[0]
+    risk=peer.get("sized",{}).get("estimated_stop_loss",0)
+    receipts=peer.get("receipts",[])
+    if (peer.get("status")!="complete" or peer.get("pending_send") or not receipts
+            or len(receipts)!=peer.get("sent") or not all(r.get("confirmed") for r in receipts)
+            or not isfinite(risk) or risk<=0):
+        raise EntryWait("Waiting for verified protection on the other market.")
+    remaining=[]
+    verified=[]
+    for pos in positions:
+        if pos.symbol!=group_symbol(peer) or not owned(pos):
+            remaining.append(pos)
+            continue
+        r=next((x for x in receipts if not x.get("closed") and x["position_id"]==position_id(pos)
+                and x["ticket"]==pos.ticket),None)
+        direction=1 if pos.type==0 else -1
+        if (not r or pos.type!=r["side"] or not all(isfinite(v) and v>0 for v in
+                (pos.volume,pos.sl,pos.tp,pos.price_open)) or abs(pos.volume-r["volume"])>1e-8
+                or direction*(pos.sl-r["sl"]) < -r["tick_size"]/2
+                or direction*(pos.price_open-r["worst"])>r["tick_size"]/2
+                or abs(pos.tp-r["tp"])>r["tick_size"]/2):
+            raise EntryWait("Other Instant position or protection changed. Verify MT5.")
+        verified.append(pos.ticket)
+    if not verified:raise EntryWait("Waiting for other market closure verification.")
+    return remaining,risk,tuple(sorted(verified))
+
 def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',entry_allowed=None,profile='standard',auto_group=False,
-        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT):
+        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,independent=False):
     now=time.time() if now is None else now
     if adapter.symbol not in CONTRACTS:raise RuntimeError("Unsupported Instant symbol.")
     a=guard(adapter,account)
@@ -578,9 +619,14 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     except ValueError as exc:raise RuntimeError(str(exc)) from exc
     book=ledger(state,account)
     positions,orders=entry_portfolio(adapter,account)
+    reserved=0
+    peer_tickets=()
+    if independent:
+        positions,reserved,peer_tickets=companion_exposure(book,adapter.symbol,positions)
     if positions or orders:
         return exposure_message(positions,orders,state.get("magic",526041))
-    if any(g["status"]!="complete" or g.get("outstanding") for g in book["groups"]):
+    if any(g["status"]!="complete" or g.get("pending_send") or
+           (g.get("outstanding") and (not independent or group_symbol(g)==adapter.symbol)) for g in book["groups"]):
         raise RuntimeError("Unresolved or outstanding Instant group; wait for reconciliation before further entries.")
     if not candidate or not -1<=now-candidate.get("stamp",0)<=MAX_AGE:
         return "Waiting for a fresh six-factor candidate."
@@ -596,8 +642,9 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             return "Waiting for both 2m and 3m confirmations."
     if any(group_symbol(g)==adapter.symbol and g["stamp"]>=candidate["stamp"] for g in book["groups"]):
         return "Candidate already attempted."
-    if now-book.get("last_flat",0)<COOLDOWN:
-        return f"Re-entry cooldown. {COOLDOWN-(now-book.get('last_flat',0)):.1f}s left."
+    last_flat=flat_time(book,adapter.symbol)
+    if now-last_flat<COOLDOWN:
+        return f"Re-entry cooldown. {COOLDOWN-(now-last_flat):.1f}s left."
     minute,day=budget(book,now)
     daily=configured_day_limit(state,account)
     limits=[]
@@ -630,7 +677,9 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     deviation=10
     worst=entry+direction*(deviation*float(info.point)+.10*distance)
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,adapter.day_net())
+    inputs["reserved_risk"]=reserved
     sized=size_result(inputs,**options,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
+    if reserved and sized.get("daily_exhausted"):return "Daily loss budget reserved by other market."
     if sized.get('daily_exhausted'):raise RuntimeError("Daily demo loss budget exhausted.")
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
@@ -662,6 +711,9 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             def verify():
                 entry_tick(adapter,candidate,time.time())
                 existing,pending=entry_portfolio(adapter,account)
+                if peer_tickets:
+                    existing,_,current_peer=companion_exposure(book,adapter.symbol,existing)
+                    if peer_tickets!=current_peer:raise EntryWait("Other market changed. Recheck daily risk.")
                 actual={int(p.ticket) for p in existing}
                 unexpected=[p for p in existing if p.symbol!=adapter.symbol or not owned(p) or int(p.ticket) not in known]
                 if unexpected and not pending and all(manual_position(p) for p in unexpected):
@@ -702,7 +754,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             if found["closed"]:
                 group["status"]="complete"
                 group["outstanding"]=bool(existing or pending)
-                if not group["outstanding"]:book["last_flat"]=time.time()
+                if not group["outstanding"]:mark_flat(book,adapter.symbol,time.time())
                 save()
                 if price_stop(group):raise RuntimeError(price_stop(group))
                 return f"Broker confirmed {group['sent']}/{count} positions; a position closed before confirmation. Remaining entries skipped."
@@ -746,7 +798,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         elif not reconcile_legacy_closed(adapter,account,group,legacy_events,positions,blockers,save,log):
             raise RuntimeError("Legacy Instant group cannot be verified yet. Inspect MT5; blocked until confirmed flat.")
         if was_outstanding and not group.get("outstanding"):
-            book["last_flat"]=now
+            mark_flat(book,adapter.symbol,now)
             save()
         if price_stop(group):raise RuntimeError(price_stop(group))
     tickets={t for g in groups for t in g.get("tickets",[])}
@@ -758,7 +810,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         # Persist closure once, so restarts cannot bypass a group cooldown.
         if groups and groups[-1].get("outstanding") and not blockers:
             groups[-1]["outstanding"]=False
-            book["last_flat"]=now
+            mark_flat(book,adapter.symbol,now)
             save()
         return 0
     m=adapter.mt5

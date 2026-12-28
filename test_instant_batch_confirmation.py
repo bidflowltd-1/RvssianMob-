@@ -19,6 +19,7 @@ class BatchTests(unittest.TestCase):
         self.adapter=Adapter()
         self.adapter.for_symbol=lambda s:self.adapter
         self.arm=dict(account=ACCOUNT,at=NOW-1,count=2,profile='standard')
+        self.arm['permissions']=server.market_permissions(dict(XAUUSDm=1,BTCUSDm=1),NOW-1)
         self.state=dict(server.DEFAULT,instant_demo_ledger={})
         self.observer=Mock()
         self.journal=SignalJournal()
@@ -93,6 +94,91 @@ class BatchTests(unittest.TestCase):
         self.assertFalse(self.adapter.mt5.sent)
         with patch('time.time',return_value=NOW+1):server.process_instant((999,'Other'))
         self.assertFalse(self.arm)
+
+
+    def both(self,t):
+        a=Adapter()
+        a.mt5=self.adapter.mt5
+        a.symbol='BTCUSDm'
+        self.adapter.for_symbol=lambda symbol:a if symbol==a.symbol else self.adapter
+        c=self.candidate(t)
+        self.observer.read.return_value['candidates'][a.symbol]=dict(c,symbol=a.symbol,price=30000.01)
+        a.mt5.tick.time=a.mt5.btc_tick.time=t
+        return a.mt5
+
+    def test_dual_signal_and_independent_renewal(self):
+        m=self.both(NOW)
+        self.state['hub_demo']=True
+        self.cycle(NOW)
+        self.assertEqual([r['symbol'] for r in m.sent],['XAUUSDm']*2+['BTCUSDm']*2)
+        groups=self.state['instant_demo_ledger'][KEY]['groups']
+        self.assertAlmostEqual(groups[0]['sized']['daily_remaining']-groups[1]['sized']['daily_remaining'],
+                               groups[0]['sized']['estimated_stop_loss'])
+        self.assertEqual(server.instant_demo_status['open'],4)
+        m.positions=m.positions[2:]
+        self.both(NOW+2);self.cycle(NOW+2)
+        lanes=server.instant_status()['batch_markets']
+        gold,btc=lanes['XAUUSDm'],lanes['BTCUSDm']
+        self.assertEqual((gold['phase'],btc['phase']),('awaiting_approval','managing'))
+        with patch('time.time',return_value=NOW+3):
+            server.approve_instant_batch(ACCOUNT,gold['id'],5)
+            with self.assertRaises(ValueError):server.approve_instant_batch(ACCOUNT,gold['id'],10)
+        self.both(NOW+9);self.cycle(NOW+9)
+        self.assertEqual(len(m.sent),6)
+        self.assertEqual(m.sent[-1]['symbol'],'XAUUSDm')
+        self.assertEqual([self.arm['permissions'][s]['remaining'] for s in demo.CONTRACTS],[4,0])
+
+    def test_stale_btc_does_not_prevent_gold_exit(self):
+        m=self.both(NOW);self.cycle(NOW)
+        m.tick.time=NOW+91
+        self.cycle(NOW+91)
+        self.assertEqual([p.symbol for p in m.positions],['BTCUSDm']*2)
+        self.assertTrue(self.arm)
+
+    def test_second_market_reread_and_no_stale_execution(self):
+        m=self.both(NOW)
+        self.observer.read.side_effect=[self.observer.read.return_value,dict(markets={},candidates={})]
+        self.cycle(NOW)
+        self.assertEqual([p.symbol for p in m.positions],['XAUUSDm']*2)
+        self.assertEqual(self.arm['permissions']['BTCUSDm']['remaining'],1)
+
+    def test_ten_batches_do_not_roll_over(self):
+        self.arm['permissions']=server.market_permissions(dict(XAUUSDm=5,BTCUSDm=10),NOW-1)
+        for i in range(11):
+            t=NOW+70*i
+            m=self.both(t)
+            self.cycle(t)
+            m.positions.clear()
+            self.cycle(t+1)
+        self.assertEqual(len(m.sent),30)
+        self.assertTrue(all(l['phase']=='awaiting_approval' for l in server.instant_status()['batch_markets'].values()))
+
+    def test_invalid_counts_and_missing_market_rejected(self):
+        for val in [True,0,2,11,'5',None,1.0]:
+            with self.assertRaises(ValueError):server.market_permissions(dict(XAUUSDm=val,BTCUSDm=1),NOW)
+        with self.assertRaises(ValueError):server.market_permissions(dict(BTCUSDm=5),NOW)
+
+    def test_peer_protection_change_blocks_second_order(self):
+        self.candidate(NOW);self.cycle(NOW)
+        m=self.both(NOW+1)
+        m.positions[0].sl-=1
+        self.cycle(NOW+1)
+        self.assertEqual(len(m.sent),2)
+        self.assertEqual(self.arm['permissions']['BTCUSDm']['remaining'],1)
+
+    def test_shared_limit_retains_unsent_approval(self):
+        self.arm['count']=10
+        m=self.both(NOW);self.cycle(NOW)
+        self.assertEqual(len(m.sent),10)
+        self.assertEqual(self.arm['permissions']['BTCUSDm']['remaining'],1)
+        self.assertIn('Attempt limit',server.instant_demo_status['message'])
+
+    def test_other_market_cooldown_does_not_block(self):
+        self.candidate(NOW);self.cycle(NOW)
+        m=self.both(NOW+1);m.positions.clear()
+        self.cycle(NOW+1)
+        self.assertEqual(len(m.sent),4)
+        self.assertEqual(m.sent[-1]['symbol'],'BTCUSDm')
 
 
 class PipelineTests(unittest.TestCase):

@@ -28,7 +28,7 @@ class IntelligenceTests(unittest.TestCase):
         self.adapter=Adapter()
         self.adapter.for_symbol=lambda s:self.adapter
         self.observer=Mock()
-        self.arm=dict(account=ACCOUNT,at=NOW-1,count=1,profile='superficial')
+        self.arm=dict(permissions=server.market_permissions(dict(XAUUSDm=1,BTCUSDm=1),NOW-1),account=ACCOUNT,at=NOW-1,count=1,profile='superficial')
         self.state=dict(server.DEFAULT,instant_demo_ledger={})
         self.patch=patch.multiple(server,signal_journal=self.j,state=self.state,
             broker=self.adapter,instant_observer=self.observer,instant_demo_arm=self.arm,

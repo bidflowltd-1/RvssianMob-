@@ -81,7 +81,10 @@ class Phone(unittest.TestCase):
             self.assertTrue(server.state['armed'])
             self.assertEqual(self.request('scalp-demo',dict(account='Demo:42',variant=next(iter(server.demo.OPTIONS))))[0],200)
             self.assertTrue(server.demo_arm)
-            self.assertEqual(self.request('instant-demo',dict(request,count=1))[0],200)
+            self.assertEqual(self.request('instant-demo',dict(request,count=1))[0],400)
+            counts=dict(XAUUSDm=5,BTCUSDm=10)
+            self.assertEqual(self.request('instant-demo',dict(request,count=1,batches=counts))[0],200)
+            self.assertEqual({k:v['remaining'] for k,v in server.instant_demo_arm['permissions'].items()},counts)
             self.assertTrue(server.instant_demo_arm)
             server.broker.order_send.assert_not_called()
 

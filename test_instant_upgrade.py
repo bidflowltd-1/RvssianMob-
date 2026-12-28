@@ -120,7 +120,7 @@ class TriangleTests(unittest.TestCase):
             if normal:r['candidates']={SYMBOL:dict(symbol=SYMBOL,account=KEY,direction=1,price=q['ask'],distance=1.,stamp=NOW)}
             feed=SimpleNamespace(analysis=SimpleNamespace(report=a))
             state=dict(server.DEFAULT,instant_demo_ledger={})
-            arm=dict(account=ACCOUNT,profile='standard',count=1,at=CLOSE-1,triangle=enabled)
+            arm=dict(permissions=server.market_permissions(dict(XAUUSDm=1,BTCUSDm=1),CLOSE-1),account=ACCOUNT,profile='standard',count=1,at=CLOSE-1,triangle=enabled)
             obs=Mock()
             obs.read.return_value=r
             with patch.multiple(server,state=state,instant_demo_arm=arm,instant_demo_status={},instant_observer=obs,
@@ -134,7 +134,7 @@ class TriangleTests(unittest.TestCase):
                     g=demo.ledger(state,ACCOUNT)['groups'][0]
                     self.assertEqual(g.get('triangle_close'),None if normal else CLOSE)
                     self.assertEqual(g['hold_seconds'],90)
-                    self.assertIn('batch_review',arm)
+                    self.assertEqual(arm['permissions'][SYMBOL]['remaining'],0)
                     mt.positions.clear()
                     server.process_instant(ACCOUNT)
                     self.assertEqual(len(mt.sent),1)
