@@ -2270,7 +2270,7 @@ function drawInstantMode(){
     approve.hidden=!waiting;
     approve.disabled=instantPending||!waiting||!local||!ready||history.busy||!!demo.conflict||!!demo.receipt_blocked;
     setText('remaining'+symbol,!demo.armed?'Confirm when arming.':!lane?'Checking approvals…':
-      lane.remaining+' remaining · '+(waiting?'Approval needed':lane.phase==='managing'?'Managing '+lane.sent+' / '+lane.count+' positions':'Waiting for signal'));
+      lane.remaining+' remaining · '+(demo.closing_markets?.includes(symbol)?'Verifying MT5 closure':waiting?'Approval needed':lane.phase==='managing'?'Managing '+lane.sent+' / '+lane.count+' positions':'Waiting for signal'));
   }
   $('instantEndSession').hidden=!demo.armed;
   $('instantEndSession').disabled=instantPending;
@@ -2673,7 +2673,7 @@ function drawInstant(data){
   if(timing?.cooldown_seconds>0)gates.push('Last market cooldown: '+instantDuration(timing.cooldown_seconds));
   if(timing?.minute_wait_seconds>0)gates.push('Rolling attempt capacity: '+instantDuration(timing.minute_wait_seconds));
   if(timing?.daily_wait_seconds>0)gates.push('Daily attempt reset: '+instantDuration(timing.daily_wait_seconds));
-  setText('instantNextGate',!demo.armed?'Demo entries disarmed. No trade scheduled.':demo.receipt_wait?'New orders locked until the accepted broker order is verified.':
+  setText('instantNextGate',!demo.armed?'Demo entries disarmed. No trade scheduled.':demo.closing_markets?.length?'Approvals retained · verifying closure for '+demo.closing_markets.join(', '):demo.receipt_wait?'New orders locked until the accepted broker order is verified.':
     (gates.length?gates.join(' · ')+' · ':'')+'No fixed trade time; all six checks and broker safeguards must pass.');
   const budget=demo.budget;
   setText('instantRate',budget?`${budget.positions_minute} / ${budget.minute_limit}`:'—');
