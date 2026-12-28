@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const src=fs.readFileSync(require('node:path').join(__dirname,'dashboard.js'),'utf8');
+const context={};
+vm.runInNewContext(src.slice(src.indexOf('function v3Lines('),src.indexOf('function drawInstantMode(')),context);
+const stats={count:1,net_r:.8,wins:1,mean_r:.8,drawdown_r:0,profit_factor:null};
+const row={paths:160,days:4,test_days:1,v3:stats,matched:stats,baseline:stats,stress:stats,skips:{},regimes:{Trend:stats},best:.9,worst:-.1};
+const data={stamp:200,symbol:'BTCUSDm',account:'demo',trained:true,current:{take:true,hold:180,regime:'Trend',reason:'Test'},forward:row,replay:row};
+const lines=(t,account='demo',symbol='BTCUSDm')=>context.v3Lines(data,account,symbol,t).join(' ');
+assert.match(lines(201),/Shadow pick/);
+assert.match(lines(201),/Baseline on V3 picks/);
+assert.doesNotMatch(lines(204),/Shadow pick/);
+assert.doesNotMatch(lines(201,'different'),/Shadow pick/);
+assert.doesNotMatch(lines(201,'demo','XAUUSDm'),/Shadow pick/);
