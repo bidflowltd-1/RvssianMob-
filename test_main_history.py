@@ -46,6 +46,15 @@ class MainHistoryTests(unittest.TestCase):
         with patch('training.MAIN_PAGE',5):
             return main_history_rates(mt5,'BTCUSDm',15,requested,checkpoint,PAIR)
 
+    def test_large_btc_request_retries_smaller_closed_pages(self):
+        terminal=Terminal(count=1250,maxbars=5001)
+        fetch=terminal.copy_rates_from_pos
+        terminal.copy_rates_from_pos=lambda s,f,i,n: None if n>1000 else fetch(s,f,i,n)
+        rows,info=main_history_rates(terminal,'BTCUSDm',15,1250,expected=PAIR)
+        self.assertEqual(rows,terminal.rows[:-1])
+        self.assertEqual(info['loaded'],1250)
+        self.assertEqual(info['last'],terminal.rows[-2]['time'])
+
     def test_short_initial_page_is_retried_and_older_pages_are_not_skipped(self):
         mt5=Terminal();mt5.short_first=True;mt5.short_date=True
         rows,coverage=self.load(mt5)

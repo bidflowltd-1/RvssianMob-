@@ -55,7 +55,10 @@ def main_history_rates(mt5, symbol, timeframe, requested, checkpoint=None, expec
     first=[]
     requests=0
     count=min(MAIN_PAGE,limit)
-    for _ in range(MAIN_HISTORY_RETRIES):
+    # Some terminals return nothing for a large initial request during sync.
+    # Keep the same closed-bar anchor and account checks on every attempt.
+    for attempt in range(MAIN_HISTORY_RETRIES):
+        count=min(limit,max(min(200,MAIN_PAGE),MAIN_PAGE//(5**attempt)))
         batch=mt5.copy_rates_from_pos(symbol,timeframe,1,count)
         requests+=1
         first=ordered(batch)
@@ -67,8 +70,9 @@ def main_history_rates(mt5, symbol, timeframe, requested, checkpoint=None, expec
     rows=[]
     short_pages=0
     reason='page_budget'
-    for page in range((limit+MAIN_PAGE-1)//MAIN_PAGE+8):
-        count=min(MAIN_PAGE,limit-len(rows))
+    page_size=count
+    for page in range(min(64,(limit+page_size-1)//page_size+8)):
+        count=min(page_size,limit-len(rows))
         best=first if page==0 else []
         if len(best)<count:
             for _ in range(MAIN_HISTORY_RETRIES):

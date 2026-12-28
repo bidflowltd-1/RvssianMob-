@@ -670,6 +670,8 @@ def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
 
     for symbol in SUPPORTED_SYMBOLS:
         if checkpoint:checkpoint()
+        report_account=None
+        stage='account check'
         try:
             report_account=mt5.account_info()
             if not report_account:
@@ -677,6 +679,7 @@ def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
             info = mt5.symbol_info(symbol)
             if not info or not info.point or not mt5.symbol_select(symbol, True):
                 raise RuntimeError(f'{symbol} is unavailable on this account.')
+            stage='M15 candle sync'
             clock=read_candle_clock(mt5,symbol)
             last=clock['closed_open']
             previous = market_reports.get(symbol, {})
@@ -695,11 +698,14 @@ def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
             else:
                 frames={}
                 def deep_candles(name,frame,requested):
+                    nonlocal stage
+                    stage=name+' history'
                     rates,frames[name]=main_history_rates(mt5,symbol,frame,requested,checkpoint,pair)
                     return convert_candles(rates,info.point)
                 candles = deep_candles('M15',mt5.TIMEFRAME_M15,175392)
                 hourly = deep_candles('H1',mt5.TIMEFRAME_H1,43848)
                 four_hourly = deep_candles('H4',mt5.TIMEFRAME_H4,11040)
+                stage='M15, H1 and H4 analysis'
                 report = (compute(analyze,candles,hourly,four_hourly,symbol=symbol) if compute
                           else analyze(candles,hourly,four_hourly,symbol=symbol))
                 report['broker_history_coverage']={
@@ -715,6 +721,7 @@ def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
             after=mt5.account_info()
             if not after or (after.login,after.server)!=(report_account.login,report_account.server):
                 raise RuntimeError('MT5 account changed during candle analysis.')
+            stage='candle verification'
             report['timing']=read_candle_clock(mt5,symbol,report['last'])
             # Nonblocking handoff to an independent read-only observer.
             try:
@@ -771,6 +778,7 @@ def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
             if symbol=='XAUUSDm' and 'gold_trial' not in report:
                 report['gold_trial_status']='Connect Windows MT5 to an Exness demo account to run this paper trial.'
             if rebuilt:
+                stage='saving analysis'
                 folder=DATA/'training'
                 folder.mkdir(exist_ok=True)
                 saved=folder/(symbol+'-outcomes.json')
@@ -786,7 +794,10 @@ def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
             tick = mt5.symbol_info_tick(symbol)
             report['quote'] = dict(time=int(tick.time), bid=float(tick.bid), ask=float(tick.ask)) if tick else None
         except Exception as exc:
-            report = {'error': str(exc)}
+            detail=str(exc)[:180] if isinstance(exc,(RuntimeError,ValueError)) else type(exc).__name__
+            report={'error':f'{symbol} · {stage} · {detail}', 'failed_stage':stage}
+            if report_account:
+                report.update(account=int(report_account.login),server=report_account.server)
         with lock:
             market_reports[symbol] = report
         if checkpoint:checkpoint()
@@ -1270,34 +1281,41 @@ class Handler(BaseHTTPRequestHandler):
                 reports={}
                 active=strategy_book.active() if strategy_book else {}
                 for symbol,report in market_reports.items():
-                    strategies=[]
-                    for setup in report.get('strategies',[]):
-                        side=int(setup['signal'].get('direction')==-1)
-                        group=entry_feedback(snapshot.get('feedback'),(report.get('account'),report.get('server')),
-                                             active.get('id'),symbol,setup['name'],side)
-                        strategies.append(dict(setup,entry_floor=MIN_TARGET_PROBABILITY+group.get('penalty',0.),
-                                               readiness=training_readiness(setup)))
-                    selection=m15_selection(report,symbol,active,snapshot.get('account'),snapshot.get('feedback'))
-                    reports[symbol]=dict(report,strategies=strategies,selection=selection,
-                                         main_execution=main_execution_status(report,symbol,active))
-                    if prospective_observer is not None:
-                        try:reports[symbol]['prospective']=prospective_observer.read(report.get('account'),report.get('server'),symbol)
-                        except Exception:pass
-                    if ((account_trades.get('account'),account_trades.get('server'))==
-                            (report.get('account'),report.get('server')) and report.get('account') is not None):
-                        deals=[d for d in account_trades.get('deals',[]) if d['symbol']==symbol]
-                        reports[symbol]['recorded_deal_costs']={
-                            'currency':account_trades.get('currency'),
-                            'deals':len(deals),'history_from':account_trades.get('history_from'),
-                            'commission':sum(d['commission'] for d in deals),
-                            'fee':sum(d['fee'] for d in deals),'swap':sum(d['swap'] for d in deals),
-                            'scope':'Latest up to 500 account execution deals across markets; not a per-trade rate.'}
-                    if symbol=='BTCUSDm':
-                        archive=DATA/'btc-research'/'report.json'
-                        try:
-                            reports[symbol]['external_btc_research']=json.loads(archive.read_text(encoding='utf8'))
-                        except (OSError,ValueError):
-                            reports[symbol]['external_btc_research']={'error':'No archive report yet. Run Research-BTC.cmd.'}
+                    if report.get('error'):
+                        reports[symbol]=dict(report)
+                        continue
+                    try:
+                        strategies=[]
+                        for setup in report.get('strategies',[]):
+                            side=int(setup['signal'].get('direction')==-1)
+                            group=entry_feedback(snapshot.get('feedback'),(report.get('account'),report.get('server')),
+                                                 active.get('id'),symbol,setup['name'],side)
+                            strategies.append(dict(setup,entry_floor=MIN_TARGET_PROBABILITY+group.get('penalty',0.),
+                                                   readiness=training_readiness(setup)))
+                        selection=m15_selection(report,symbol,active,snapshot.get('account'),snapshot.get('feedback'))
+                        reports[symbol]=dict(report,strategies=strategies,selection=selection,
+                                             main_execution=main_execution_status(report,symbol,active))
+                        if prospective_observer is not None:
+                            try:reports[symbol]['prospective']=prospective_observer.read(report.get('account'),report.get('server'),symbol)
+                            except Exception:pass
+                        if ((account_trades.get('account'),account_trades.get('server'))==
+                                (report.get('account'),report.get('server')) and report.get('account') is not None):
+                            deals=[d for d in account_trades.get('deals',[]) if d['symbol']==symbol]
+                            reports[symbol]['recorded_deal_costs']={
+                                'currency':account_trades.get('currency'),
+                                'deals':len(deals),'history_from':account_trades.get('history_from'),
+                                'commission':sum(d['commission'] for d in deals),
+                                'fee':sum(d['fee'] for d in deals),'swap':sum(d['swap'] for d in deals),
+                                'scope':'Latest up to 500 account execution deals across markets; not a per-trade rate.'}
+                        if symbol=='BTCUSDm':
+                            archive=DATA/'btc-research'/'report.json'
+                            try:
+                                reports[symbol]['external_btc_research']=json.loads(archive.read_text(encoding='utf8'))
+                            except (OSError,ValueError):
+                                reports[symbol]['external_btc_research']={'error':'No archive report yet. Run Research-BTC.cmd.'}
+                    except (ValueError,TypeError,KeyError,IndexError,AttributeError,ArithmeticError) as exc:
+                        reports[symbol]=dict(account=report.get('account'),server=report.get('server'),
+                            error=f'{symbol} · Unable to prepare signal report ({type(exc).__name__}).')
                 self.reply(200,reports);return
             if path=='/api/comparison':
                 self.reply(200,build_comparison(strategy_book,market_reports,ROOT));return

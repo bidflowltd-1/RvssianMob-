@@ -35,6 +35,34 @@ class CandleClockTests(unittest.TestCase):
         self.assertEqual(result['code'],'invalid_time')
         self.assertNotIn('candle_age',result)
 
+    def test_failed_gold_formatting_keeps_btc_signal_response(self):
+        import server
+        from unittest.mock import Mock
+        handler=Mock(path='/api/analyzer')
+        handler.authorized.return_value=True
+        pair=dict(account=42,server='Demo')
+        reports={'XAUUSDm':dict(pair,strategies=[{}]),'BTCUSDm':dict(pair,strategies=[],last=123)}
+        with patch.object(server,'market_reports',reports),patch.object(server,'strategy_book',None),patch.object(server.mobile_controls,'private_owner',return_value=False):
+            server.Handler.do_GET(handler)
+        status,body=handler.reply.call_args.args
+        self.assertEqual(status,200)
+        self.assertIn('error',body['XAUUSDm'])
+        self.assertEqual(body['BTCUSDm']['last'],123)
+
+    def test_btc_failure_keeps_account_and_stage_without_tradable_data(self):
+        import server
+        from unittest.mock import Mock
+        mt=Mock()
+        mt.account_info.return_value=Row(login=42,server='Demo')
+        with patch.object(server,'market_reports',{}),patch.object(server,'SUPPORTED_SYMBOLS',('BTCUSDm',)),patch.object(server,'read_candle_clock',return_value={'closed_open':1234}),patch.object(server,'main_history_rates',side_effect=RuntimeError('No candles')):
+            server.refresh_market_reports(mt)
+            r=server.market_reports['BTCUSDm']
+            self.assertEqual((r['account'],r['server']),(42,'Demo'))
+            self.assertEqual(r['failed_stage'],'M15 history')
+            self.assertIn('No candles',r['error'])
+            self.assertNotIn('timing',r)
+            self.assertNotIn('last',r)
+
     def test_cache_rechecks_freshness_without_retraining_or_freezing_wait(self):
         import server
         class MT5:
