@@ -274,7 +274,7 @@ def instant_status():
     if all(account):
         prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
         selected=instant_demo_arm if instant_demo_arm.get('account')==account else prefs
-        report.update(count=selected.get('count',3),max_lot=selected.get('max_lot'),
+        report.update(adaptive=selected.get('adaptive',False),count=selected.get('count',3),max_lot=selected.get('max_lot'),
                       profile=selected.get('profile','standard'),triangle=selected.get('triangle',False),
                       triangle_status=selected.get('triangle_status') if report['armed'] else None)
         day_limit=instant_demo.configured_day_limit(state,account)
@@ -314,7 +314,7 @@ def instant_status():
         report['timing']=instant_timing(book,groups,now,report['count'],day_limit)
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=day_limit)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','triangle_close','timed_exits')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','target_r','triangle_close','timed_exits')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):
@@ -487,7 +487,7 @@ def process_instant(account):
             try:
                 message=instant_demo.run(broker.for_symbol(symbol),account,candidate,
                     armed,instant_demo_arm['count'],state,write_state,log,profile=profile,
-                    independent=True,entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
+                    independent=True,adaptive=instant_demo_arm.get('adaptive',False),entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
                     group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'),
                     auto_group=instant_demo_arm.get('auto_group',False),**instant_risk_settings({},instant_demo_arm))
             except instant_demo.EntryWait as exc:
@@ -1515,9 +1515,11 @@ class Handler(BaseHTTPRequestHandler):
                         if research.get('enabled') or research.get('batch'):raise ValueError('Pause paper groups and wait for exit.')
                         # Actual native account validation occurs in the serial worker, not this HTTP thread.
                         # The UI can request arming only for the currently connected account; no order is sent here.
+                        adaptive=body.get('adaptive',False)
+                        if type(adaptive) is not bool:raise ValueError('Confirm the Instant exit mode.')
                         permissions=market_permissions(body.get('batches'),time.time())
                         save_instant_settings(account,options)
-                        instant_demo_arm.update(account=account,at=time.time(),permissions=permissions,**options)
+                        instant_demo_arm.update(account=account,at=time.time(),permissions=permissions,adaptive=adaptive,**options)
                         signal_journal.arm(instant_demo.identity(account),options['profile'],instant_demo_arm['at'])
                         instant_demo_status.update(message='Demo requested; checking matching hedging account and new signals.',stop_reason=None,stopped_at=None,last_entry_wait=None,last_entry_wait_at=None)
                     self.reply(200,instant_status())

@@ -612,6 +612,63 @@ class Tests(unittest.TestCase):
         manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+91)
         self.assertEqual([p.ticket for p in self.m.positions],[1])
         self.assertEqual(len(self.m.sent),4)
+    def test_adaptive_buy_extends_only_while_progress_is_protected(self):
+        from instant_cards import describe
+        run(self.a,ACCOUNT,self.c,NOW-1,1,self.state,self.save,self.log,adaptive=True)
+        p=self.m.positions[0]
+        group=self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0]
+        self.assertAlmostEqual(p.sl,1999.01,places=1)
+        self.assertGreaterEqual(p.tp-p.price_open,1.5*(p.price_open-p.sl))
+        cards=describe([group],[dict(symbol=p.symbol,ticket=p.ticket,source='Aurum Instant Scalp',
+                               side='Buy',opened=NOW)],NOW+20)
+        self.assertEqual(cards[p.symbol]['limit'],300)
+        self.assertEqual([v['seconds'] for v in cards[p.symbol]['gates']],[90,150,210])
+        target=p.tp
+        for seconds,gain in [(50,.51),(90,.61),(149,.93),(150,.94),(209,1.13),(210,1.16),(299,1.24)]:
+            self.m.tick.time=NOW+seconds
+            self.m.tick.bid=p.price_open+gain
+            self.m.tick.ask=self.m.tick.bid+.01
+            old=p.sl
+            manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+seconds)
+            self.assertGreaterEqual(p.sl,old)
+            self.assertEqual(p.tp,target)
+            self.assertEqual(len(self.m.positions),1)
+        self.m.tick.time=NOW+300
+        manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+300)
+        self.assertFalse(self.m.positions)
+        self.assertEqual(group['timed_exits'][0]['reason'],'300s time limit')
+
+    def test_adaptive_btc_sell_runner_retracement(self):
+        a,c=self.btc()
+        c.update(direction=-1,price=30000.,runner=True,runner_score=.8)
+        run(a,ACCOUNT,c,NOW-1,1,self.state,self.save,self.log,adaptive=True)
+        p=self.m.positions[0]
+        self.assertGreaterEqual(p.price_open-p.tp,2*(p.sl-p.price_open))
+        for seconds,gain in [(60,.8),(91,.91),(100,.61)]:
+            self.m.btc_tick.time=NOW+seconds
+            self.m.btc_tick.ask=p.price_open-gain
+            self.m.btc_tick.bid=self.m.btc_tick.ask-.01
+            old=p.sl
+            manage(a,ACCOUNT,self.state,self.save,self.log,NOW+seconds)
+            self.assertLessEqual(p.sl,old)
+            self.assertEqual(len(self.m.positions),int(seconds<100))
+        self.assertIn('pullback',self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0]['timed_exits'][0]['reason'])
+
+    def test_adaptive_requires_existing_broker_lock_at_ninety(self):
+        run(self.a,ACCOUNT,self.c,NOW-1,1,self.state,self.save,self.log,adaptive=True)
+        self.m.tick.time=NOW+90
+        self.m.tick.bid=2001.
+        self.m.tick.ask=2001.01
+        manage(self.a,ACCOUNT,self.state,self.save,self.log,NOW+90)
+        self.assertFalse(self.m.positions)
+
+    def test_adaptive_gates_and_spread(self):
+        from instant_demo import adaptive_exit
+        self.assertIsNone(adaptive_exit(89,-.2,-1,.01))
+        self.assertIn('spread',adaptive_exit(93,.6,.2,.21))
+        self.assertIn('gain',adaptive_exit(151,.7,.4,.01))
+        self.assertIn('stop',adaptive_exit(211,1.2,.59,.01))
+
     def test_runner_only_extends_after_locked_profit(self):
         self.c.update(runner=True,runner_score=.78)
         self.run_group(1)

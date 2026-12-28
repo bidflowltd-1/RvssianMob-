@@ -605,8 +605,29 @@ def companion_exposure(book,symbol,positions):
     if not verified:raise EntryWait("Waiting for other market closure verification.")
     return remaining,risk,tuple(sorted(verified))
 
+# Session opt-in. Store the version on each group so later arms never change open trades.
+ADAPTIVE_EXIT="adaptive_v1"
+ADAPTIVE_LIMIT=300
+# Minimum gain and broker-confirmed stop lock in multiples of original fill risk.
+EXIT_GATES=((90,.45,.10),(150,.75,.35),(210,1.05,.60))
+
+def adaptive_exit(age,gain,locked,spread):
+    """Continuously recheck progress, protection and retracement after each checkpoint."""
+    if age>=ADAPTIVE_LIMIT:return "300s time limit"
+    if age<HOLD:return None
+    if not all(isfinite(n) for n in (gain,locked,spread)) or spread<0 or spread>.20:
+        return "Extension ended because spread or quote quality failed"
+    for seconds,min_gain,min_lock in reversed(EXIT_GATES):
+        if age<seconds:continue
+        if locked+1e-9<min_lock:return f"{seconds}s check · stop locked less than {min_lock:g}R"
+        if gain+1e-9<min_gain:return f"{seconds}s check · gain below {min_gain:g}R"
+        # Current executable price near a previously tightened stop implies a pullback.
+        if gain-locked<.08:return "Extension ended on a pullback toward the protected stop"
+        break
+    return None
+
 def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',entry_allowed=None,profile='standard',auto_group=False,
-        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,independent=False):
+        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,independent=False,adaptive=False):
     now=time.time() if now is None else now
     if adapter.symbol not in CONTRACTS:raise RuntimeError("Unsupported Instant symbol.")
     a=guard(adapter,account)
@@ -676,6 +697,12 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     target=price_round(entry+direction*distance*(RUNNER_TARGET if runner else .39),info,buy)
     deviation=10
     worst=entry+direction*(deviation*float(info.point)+.10*distance)
+    target_r=None
+    if adaptive is True:
+        target_r=2.0 if runner else 1.5
+        # Include the permitted adverse fill and rounded stop in the planned reward.
+        target=price_round(worst+direction*target_r*abs(worst-stop),info,buy)
+        hold=ADAPTIVE_LIMIT
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,adapter.day_net())
     inputs["reserved_risk"]=reserved
     sized=size_result(inputs,**options,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
@@ -685,6 +712,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     if not volume:return sized['reason']+'. Entry skipped.'
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
     # Display metadata travels with the existing reservation, with no extra writes.
+    if target_r:group.update(exit_policy=ADAPTIVE_EXIT,target_r=target_r)
     group['entry_side']='Buy' if buy else 'Sell'
     if candidate.get('triangle_close'):
         group['triangle_close']=candidate['triangle_close']
@@ -837,7 +865,20 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         if type(limit) is not int or limit not in (MID_HOLD,RUNNER_HOLD):limit=HOLD
         protected=(runner and p.sl>0 and p.tp>0 and direction*(p.sl-p.price_open)>=.09*cost_distance
                    and movement>=.39*cost_distance and now-p.time<limit)
-        if now-p.time>=HOLD and not protected:
+        adaptive=group.get("exit_policy")==ADAPTIVE_EXIT
+        reason=None
+        if adaptive:
+            receipt=next(r for r in group["receipts"] if r.get("confirmed") and r.get("position_id")==position_id(p))
+            cost_distance=direction*(p.price_open-receipt["sl"])
+            valid=(group.get("hold_seconds")==ADAPTIVE_LIMIT and group.get("target_r") in (1.5,2.)
+                   and isfinite(cost_distance) and cost_distance>0 and p.type==receipt["side"]
+                   and p.sl>0 and p.tp>0 and abs(p.tp-receipt["tp"])<=receipt["tick_size"]/2)
+            if valid:
+                reason=adaptive_exit(now-p.time,movement/cost_distance,
+                    direction*(p.sl-p.price_open)/cost_distance,(tick.ask-tick.bid)/cost_distance)
+            elif now-p.time>=HOLD:reason="Adaptive plan or broker protection could not be verified"
+            else:continue
+        if reason or (not adaptive and now-p.time>=HOLD and not protected):
             request=dict(action=m.TRADE_ACTION_DEAL,position=int(ticket),symbol=adapter.symbol,volume=float(p.volume),
                  type=m.ORDER_TYPE_SELL if buy else m.ORDER_TYPE_BUY,price=current,deviation=10,magic=MAGIC,
                  comment=TAG+" timeout",type_filling=filling(m,info))
@@ -849,11 +890,12 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                 if len(match)!=1 or abs(match[0].volume-p.volume)>1e-8 or any(getattr(o,"position_id",0)==p.ticket for o in pending):
                     raise RuntimeError("Instant exit inventory changed.")
             result=checked_send(adapter,account,request,reserve,verify)
-            if not runner:reason="90s time limit"
-            elif now-p.time>=limit:reason=f"{limit}s time limit"
-            elif p.sl<=0 or p.tp<=0:reason="Extension ended because broker protection was missing"
-            elif direction*(p.sl-p.price_open)<.09*cost_distance:reason="Extension ended because the stop locked less than 0.09R"
-            else:reason="Extension ended because price gained less than 0.39R"
+            if not adaptive:
+                if not runner:reason="90s time limit"
+                elif now-p.time>=limit:reason=f"{limit}s time limit"
+                elif p.sl<=0 or p.tp<=0:reason="Extension ended because broker protection was missing"
+                elif direction*(p.sl-p.price_open)<.09*cost_distance:reason="Extension ended because the stop locked less than 0.09R"
+                else:reason="Extension ended because price gained less than 0.39R"
             detail=dict(symbol=adapter.symbol,position=int(ticket),deal=int(result.deal),
                         time=now,seconds=int(now-p.time),reason=reason)
             if group:group.setdefault('timed_exits',[]).append(detail)
@@ -861,8 +903,12 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
             log("instant_demo_exit",detail)
         elif p.sl>0 and p.tp>0:
             # Trail only when it tightens the broker stop and remains outside freeze/stops levels.
-            if cost_distance>0 and movement>=.24*cost_distance:
-                gap=.30 if runner and movement>=.54*cost_distance else .15
+            if cost_distance>0 and movement>=(.40 if adaptive else .24)*cost_distance:
+                if adaptive:
+                    # More space at speed. Tighten again as the target approaches.
+                    gain=movement/cost_distance
+                    gap=.20 if gain>=group["target_r"]*.85 else .35 if gain>=.75 else .25
+                else:gap=.30 if runner and movement>=.54*cost_distance else .15
                 proposed=price_round(current-direction*gap*cost_distance,info,not buy)
                 minimum=max(info.trade_stops_level,getattr(info,"trade_freeze_level",0))*info.point
                 if direction*(proposed-p.sl)>info.trade_tick_size and direction*(current-proposed)>=minimum:

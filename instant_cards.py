@@ -1,6 +1,6 @@
 """Read-only view of current Instant positions. A quote or an order intent is never a fill."""
 from math import isfinite
-from instant_demo import group_symbol, CONTRACTS
+from instant_demo import group_symbol, CONTRACTS, ADAPTIVE_EXIT, ADAPTIVE_LIMIT, EXIT_GATES
 
 
 def describe(groups, positions, as_of):
@@ -50,12 +50,18 @@ def describe(groups, positions, as_of):
             else:reason+=' Superficial confirmed the 2m and 3m trends.'
         limit=g.get('hold_seconds')
         if type(limit) is not int or limit not in (90,120,180):limit=None
+        target=g.get('target_r') if g.get('exit_policy')==ADAPTIVE_EXIT else None
+        gates=[]
+        if target in (1.5,2.) and g.get('hold_seconds')==ADAPTIVE_LIMIT:
+            limit=ADAPTIVE_LIMIT
+            gates=[dict(seconds=t,gain=gain,lock=lock) for t,gain,lock in EXIT_GATES]
+            reason+=f' Adaptive TP · {target:g}R planned. Holds beyond 90s require protected progress.'
         oldest=min(t for _,t in items)
         newest=max(t for _,t in items)
         levels=g.get('triangle_levels')
         if not triangle or not isinstance(levels,dict) or levels.get('closed')!=g.get('triangle_close'):
             levels=None
-        result[symbol]=dict(profile=profile,limit=limit,elapsed=max(0,int(as_of-newest)),
+        result[symbol]=dict(profile=profile,limit=limit,gates=gates,elapsed=max(0,int(as_of-newest)),
             oldest=max(0,int(as_of-oldest)),opened=oldest,as_of=as_of,count=len(items),
             strategy='triangle' if triangle else 'normal',side=side,reason=reason,levels=levels)
     return result
