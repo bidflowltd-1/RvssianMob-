@@ -12,8 +12,8 @@ vm.runInNewContext(code.slice(code.indexOf('async function instantBatchAction(')
  e.instantData.demo.batch_confirmation.phase='awaiting_approval';
  e.instantCurrent=false;await nodes['#instantNextBatch'].onclick();assert.equal(sent.length,0);
  e.instantCurrent=true;e.location.hostname='remote';await nodes['#instantNextBatch'].onclick();assert.equal(sent.length,0);
- e.location.hostname='localhost';e.confirm=()=>false;await nodes['#instantNextBatch'].onclick();assert.equal(sent.length,0);
+ e.location.hostname='host.example.ts.net';e.aurumPrivateControls=true;e.confirm=()=>false;await nodes['#instantNextBatch'].onclick();assert.equal(sent.length,0);
  e.confirm=()=>true;await nodes['#instantNextBatch'].onclick();assert.deepEqual(sent[0],['instant-next-batch',{account:'Demo:42',approval:'first',confirm:'DEMO'}]);
  await nodes['#instantEndSession'].onclick();assert.deepEqual(sent[1],['instant-demo',{armed:false}]);
- console.log('Batch approval requires current local account, closed batch and explicit confirmation');
+ console.log('Batch approval requires current authorized account, closed batch and explicit confirmation');
 })().catch(err=>{console.error(err);process.exitCode=1});

@@ -4,6 +4,9 @@ const sessionKey='aurum-admin-session';
 try { token=sessionStorage.getItem(sessionKey)||''; } catch {}
 async function api(path,body,signal){
   const res=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{'X-Admin-Token':token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store',signal});
+  if(!body&&location.protocol==='https:'){
+    globalThis.aurumPrivateControls=res.ok&&res.headers?.get?.('X-Aurum-Controls')==='private';
+  }
   const data=await res.json();
   if(!res.ok)throw Object.assign(Error(data.error||'Request failed.'),{status:res.status});
   return data;
@@ -1558,7 +1561,7 @@ async function refresh(background=false){
   const access=r.scalp;
   scalpEnabled=Boolean(access?.enabled);
   const db=$('demoScalp');
-  db.disabled=!r.demo_variant&&!scalpEnabled;
+  db.disabled=!r.demo_variant&&(!scalpEnabled||!(['127.0.0.1','localhost'].includes(location.hostname)||globalThis.aurumPrivateControls===true));
   db.textContent=r.demo_variant?'Stop demo entries':'Arm MT5 demo entries';
   scalpVariant.disabled=Boolean(r.demo_variant);
   if(r.demo_variant)scalpVariant.value=r.demo_variant;
@@ -1747,6 +1750,7 @@ function clearSession(){
   expectedAccount=null;
   updateLiveViews();
   token='';
+  globalThis.aurumPrivateControls=false;
   try { sessionStorage.removeItem(sessionKey); } catch {}
   $('workspace').hidden=true;
   $('login').hidden=false;
@@ -2130,7 +2134,7 @@ instantPanel.querySelector('#instantMatchGroup').onclick=()=>{
 function drawInstantMode(){
   const data=instantData||{};
   const demo=data.demo||{};
-  const local=['127.0.0.1','localhost'].includes(location.hostname);
+  const local=(['127.0.0.1','localhost'].includes(location.hostname)||globalThis.aurumPrivateControls===true);
   const current=instantControlReady();
   const ready=current&&instantCurrent&&Boolean(expectedAccount)&&demo.account===expectedAccount.server+':'+expectedAccount.account;
   const mode=$('instantMode');
@@ -2225,7 +2229,7 @@ function drawInstantMode(){
   }else{$('instantNextBatch').disabled=true;$('instantEndSession').disabled=true;}
   btn.textContent=live?'MT5 Live · Locked':demo.armed?'Disarm MT5 Demo':'Arm MT5 Demo';
   setText('instantDemoStatus',live?(data.live?.reason||'Live execution is locked pending broker validation.'):
-    (demo.conflict&&!demo.armed?demo.conflict:demo.message||'Demo entries off.')+(!local?' · Arm on the host PC only.':''));
+    (demo.conflict&&!demo.armed?demo.conflict:demo.message||'Demo entries off.')+(!local?' · Use the private HTTPS link with the host owner’s Tailscale account.':''));
   setText('instantRecovery',demo.receipt_wait?(demo.armed?'Receipt verification · ':'Unresolved receipt · ')+instantDuration(demo.receipt_wait.seconds)+' / '+instantDuration(demo.receipt_wait.limit)+' · '+demo.receipt_wait.reason:demo.legacy_pending?(demo.legacy_pending+' legacy group(s) · '+(demo.legacy_recovery?.message||'Checking matching MT5 history automatically.')):(demo.legacy_recovery?.status==='complete'?demo.legacy_recovery.message:''));
   setText('instantStopReason',demo.stop_reason?'Last automatic stop · '+stamp(demo.stopped_at)+' · '+demo.stop_reason:'');
   setText('instantLastWait',demo.last_entry_wait?'Last broker entry wait · '+stamp(demo.last_entry_wait_at)+' · '+demo.last_entry_wait:'');
@@ -2748,7 +2752,7 @@ instantPanel.querySelector('#instantSave').onclick=async()=>{
 async function instantBatchAction(approve){
   const d=instantData?.demo,b=d?.batch_confirmation;
   if(instantPending||!d?.armed||!b)return;
-  if(approve&&(!instantCurrent||!instantControlReady()||b.phase!=='awaiting_approval'||!['127.0.0.1','localhost'].includes(location.hostname)||d.account!==expectedAccount?.server+':'+expectedAccount?.account))return;
+  if(approve&&(!instantCurrent||!instantControlReady()||b.phase!=='awaiting_approval'||!(['127.0.0.1','localhost'].includes(location.hostname)||globalThis.aurumPrivateControls===true)||d.account!==expectedAccount?.server+':'+expectedAccount?.account))return;
   if(approve&&!confirm('Approve one more MT5 Demo batch of '+d.count+' positions using your current settings? A fresh qualifying signal is still required.'))return;
   instantGeneration++;instantPending=true;drawInstantMode();
   try{
@@ -2831,12 +2835,12 @@ function hubResults(h){
   if(!list.children.length)list.textContent=h.updated?'No recent engine executions.':'Waiting for MT5 history.';
 }
 function drawHub(h,research){
-  const d=h.instant,local=['127.0.0.1','localhost'].includes(location.hostname);
+  const d=h.instant,local=(['127.0.0.1','localhost'].includes(location.hostname)||globalThis.aurumPrivateControls===true);
   const on=[h.main||h.broker,!!h.scalp,d.armed];
   const busy=h.pending||d.receipt_blocked||d.legacy_pending||d.timing?.outstanding;
   const exposed=h.positions?.length||h.orders?.some(o=>o.blocks_aurum!==false);
   setText('hubAccount',!h.connected?'MT5 disconnected':(h.demo?'MT5 Demo':'MT5 broker')+' · '+h.account+' · '+on.filter(Boolean).length+' active');
-  setText('hubGate',!h.updated?'Waiting for current broker inventory':busy?'Entry hold · '+(h.pending||'Instant')+' awaiting broker reconciliation':exposed?'Gold / Bitcoin · '+h.positions.length+' positions · '+h.orders.length+' pending · new demo entries held':h.orders?.length?'Manual pending orders are independent · one demo group at a time':'Gold and Bitcoin clear · one demo group at a time');
+  setText('hubGate',!local?'Arming requires the host’s private HTTPS link and matching Tailscale sign-in.':!h.updated?'Waiting for current broker inventory':busy?'Entry hold · '+(h.pending||'Instant')+' awaiting broker reconciliation':exposed?'Gold / Bitcoin · '+h.positions.length+' positions · '+h.orders.length+' pending · new demo entries held':h.orders?.length?'Manual pending orders are independent · one demo group at a time':'Gold and Bitcoin clear · one demo group at a time');
   setText('hubLimits','Main & Scalp · '+h.risk+'% risk per entry. Account · '+h.daily+'% daily limit. Instant · '+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—')+' daily attempts.');
   const reasons=[h.main_reason||'Waiting for strategy data.',h.scalp?h.scalp_reason||'Waiting for the next M1 signal.':h.access?.enabled?'Ready for the selected M1 strategy.':'Enable Scalp in Controls first.',d.conflict||d.message||'Waiting for broker data.'];
   const labels=[(h.symbols||[]).join(' · ')||'Active strategy','XAUUSDm · BTCUSDm · '+(h.scalp||scalpVariant.value),(d.profile==='superficial'?'Superficial Mode · ':'')+'XAUUSDm · BTCUSDm · '+d.count+' per group'];
@@ -2849,7 +2853,7 @@ function drawHub(h,research){
     setText('hm'+i,labels[i]);setText('hr'+i,reasons[i]);
     const b=$('hb'+i);b.textContent=on[i]?'Stop entries':'Arm demo';
     if(i===2&&d.locked){
-      setText('hm2','Premium desktop tool');
+      setText('hm2','Premium required');
       b.disabled=!on[i];
       if(!on[i]){el.textContent='Locked';b.textContent='Premium required'}
       continue;
@@ -3159,7 +3163,7 @@ function drawFlow(data){
   setText('flowResult',s?.samples?s.positive+'/'+s.samples+' positive after quoted spread · mean '+s.mean_bps.toFixed(2)+' bps · before other costs':'Awaiting forward evidence. No validated trading model.');
   const button=$('flowToggle');
   button.textContent=flowEnabled?'Pause research':'Enable research';
-  button.disabled=flowBusy||!token||!['127.0.0.1','localhost'].includes(location.hostname);
+  button.disabled=flowBusy||!token||!(['127.0.0.1','localhost'].includes(location.hostname)||globalThis.aurumPrivateControls===true);
 }
 async function pollFlow(control){
   if(flowBusy||!token||location.hash!=='#flow'||document.hidden)return;
@@ -3168,7 +3172,7 @@ async function pollFlow(control){
     const data=await api('flow',control);
     if(location.hash==='#flow')drawFlow(data);
   }catch(e){if(location.hash==='#flow')drawFlow({enabled:flowEnabled,status:'Flow research unavailable.'});}
-  finally{flowBusy=false;if(location.hash==='#flow')$('flowToggle').disabled=!token||!['127.0.0.1','localhost'].includes(location.hostname);}
+  finally{flowBusy=false;if(location.hash==='#flow')$('flowToggle').disabled=!token||!(['127.0.0.1','localhost'].includes(location.hostname)||globalThis.aurumPrivateControls===true);}
 }
 const appViews=[
   {key:'trading',title:'Overview',description:'Account, markets and bot controls',
@@ -3354,8 +3358,8 @@ selectView();
 const phoneHelp=document.createElement('details');
 phoneHelp.innerHTML=`<summary>Use Aurum on Android</summary>
   <p>Connect Windows and Android to the same Tailscale account. Keep MT5 and Aurum running on Windows.</p>
-  <p>On Windows, double-click <code>enable-android.bat</code> in your Aurum folder. Complete any HTTPS setup requested by Tailscale.</p>
-  <p>Open the HTTPS address printed by Tailscale in Android Chrome, then enter your admin token. In Chrome's menu choose Install app or Add to Home screen.</p>
+  <p>In Aurum Desktop choose Get private phone link. For a source installation run <code>enable-android.bat</code>. Sign in to Tailscale as the same user on both devices.</p>
+  <p>Open that HTTPS address on your phone, then enter the host dashboard token. Use Engine Hub to arm demo entries. Each additional Instant batch still needs approval. In Chrome's menu choose Install app or Add to Home screen.</p>
   <p>The Windows computer must stay awake for the bot to trade. Tailscale must be connected on both devices.</p>`;
 $('updates').append(phoneHelp);
 const backgroundHelp=document.createElement('details');
