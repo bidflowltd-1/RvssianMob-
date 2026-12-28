@@ -33,6 +33,8 @@ class MarketFeed:
         self.minute = None
         self.review = None
         self.latest = {}
+        self.trace = {}
+        self.regime = None
         self.trendline = None
         self.triangle=None
         self.triangle_levels={}
@@ -66,7 +68,8 @@ class MarketFeed:
                 self.review = daily_review(ledger,day,opportunities)
                 self.review['history_days']=(day-bars[0].time)/DAY
                 self.review_day = day
-            self.latest = {key:plan for _,key,plan in all_plans(bars[-400:],latest_only=True)}
+            self.trace={'closed':minute,'wait':'Collecting at least 21 completed M1 candles.'}
+            self.latest = {key:plan for _,key,plan in all_plans(bars[-400:],latest_only=True,trace=self.trace)}
             # Read-only study. A failure must never remove a regular Scalp signal.
             try:
                 from trendline import snapshot
@@ -97,13 +100,17 @@ class MarketFeed:
                 self.triangle=None
                 self.triangle_levels={}
             self.minute = minute
-        signals, risky = {}, {}
+        signals, risky, blocked = {}, {}, {}
         spread = quotes['ask']-quotes['bid']
         current_session = session(minute)
         for key, plan in self.latest.items():
             entry = quotes['ask'] if plan['direction']==1 else quotes['bid']
             risk = plan['direction']*(entry-plan['stop'])
-            if not (plan['zone'][0]<=entry<=plan['zone'][1] and risk>0 and spread<=.2*risk):
+            if not plan['zone'][0]<=entry<=plan['zone'][1]:
+                blocked[key]='Price is outside the entry zone.'
+                continue
+            if risk<=0 or spread>.2*risk:
+                blocked[key]='Spread or stop distance failed.'
                 continue
             evidence=(self.review or {}).get('variants',{}).get(key,{}).get('sessions',{}).get(current_session,{})
             reasons=[]
@@ -113,9 +120,11 @@ class MarketFeed:
                 reasons.append('This session has negative recent results for the selected strategy.')
             if reasons:
                 risky[key]=dict(plan, entry=entry, reasons=reasons)
+                blocked[key]=' '.join(reasons)
             else:
                 signals[key] = dict(plan, entry=entry, symbol=symbol)
         return dict(signals=signals,risky=risky,review=self.review,session=current_session,
+                    trace=self.trace,blocked=blocked,setups=self.latest,
                     trendline=self.trendline,trendline_current=True,regime=self.regime,triangle=self.triangle,
                     triangle_levels=self.triangle_levels)
 
@@ -146,6 +155,8 @@ class ScalpFeed:
         _,_,admitted,count=self.quota
         for report in reports.values():
             if not admitted:
+                for variant in report['signals']:
+                    report.setdefault('blocked',{})[variant]='Shared daily signal limit reached.'
                 report['signals']={}
             report.setdefault('status','Confirmed paper setup.' if report['signals'] else
                 'Daily paper-signal cap reached.' if count>=DAILY_LIMIT else

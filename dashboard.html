@@ -303,6 +303,29 @@ html{scroll-padding-top:18px}
 #view-trendline .training-note{font-size:13px}
 @media(max-width:600px){#view-trendline .section-toolbar label{flex-basis:100%}#view-trendline article{padding:13px}}
 nav a[hidden],.view article[hidden]{display:none!important}
+/* Regular Scalp: execution and analysis are separate. */
+#view-scalp .sc-wide{grid-column:1/-1}
+#view-scalp .sc-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px;margin-bottom:8px}
+#view-scalp .sc-head :is(h2,h3){margin:0}
+.sc-head small{font-size:12px;font-weight:500;margin-left:6px}
+#scHealth,.sc-market small,#scalpAttempt,#scalpQuota{font-size:12px;color:var(--muted)}
+#scalpAttempt,#scalpQuota{padding-top:12px;margin-top:14px;border-top:1px solid var(--line)}
+.sc-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:18px 0}
+.sc-market{padding:18px;border:1px solid var(--line);border-radius:15px;min-width:0;background:linear-gradient(145deg,#dbb4500c,transparent 62%),var(--surface-inset)}
+.sc-market+.sc-market{background:linear-gradient(145deg,#3dbead0d,transparent 62%),var(--surface-inset)}
+.sc-market .sc-head b{font-size:12px;color:var(--gold);border:1px solid var(--line);background:var(--paper);padding:4px 10px;border-radius:14px}
+#view-scalp .sc-market p[role=status]{color:var(--gold);padding:0;border:0;background:transparent;margin:12px 0;min-height:3.2em;font-weight:600}
+.sc-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}
+.sc-steps>div{display:grid;gap:4px;background:var(--paper);padding:10px;border:1px solid var(--line);border-radius:9px;font-size:12px;overflow-wrap:anywhere}
+.sc-steps span{color:var(--muted)}
+.sc-steps b{font-weight:600;font-size:13px}
+.sc-steps [data-pass=true] b,#view-scalp .sc-market[data-ready=true] :is(p[role=status],.sc-head b){color:var(--green)}
+.sc-steps [data-pass=false] b{color:var(--gold)}
+.sc-market[data-ready=true]{border-color:var(--green)}
+#scalpBoard details p{margin-top:10px;max-width:94ch}
+#scalpReview{margin:14px 0}
+@media(max-width:1150px){.sc-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:880px){.sc-pair,#view-scalp{grid-template-columns:minmax(0,1fr)}.sc-market{padding:14px}}
 </style>
 </head>
 <body>

@@ -197,8 +197,11 @@ class _Reader:
 
     def read(self):
         # A stalled worker being torn down must not block HTTP or the broker.
-        if not self.lock.acquire(blocking=False):
-            return {'error':f'{self.name} is recovering.','reader_running':False,
+        # A concurrent dashboard poll can be copying the analysis file. Give that
+        # short read a bounded grace period, never wait for worker teardown.
+        grace=.015 if self.target is scalp_worker else 0
+        if not self.lock.acquire(timeout=grace):
+            return {'error':f'{self.name} busy. Waiting for a fresh sample.','reader_running':False,'busy':True,
                     'stale':True,'reader_restarts':self.restarts}
         try:
             self._drain(time.monotonic())
@@ -227,6 +230,9 @@ def combine(quote,analysis):
            abs(analysis.get('sampled_at',0)-quote.get('sampled_at',0))<=3)
     result['scalp']=analysis.get('scalp',{}) if valid else {
         'status':analysis.get('error') or 'Waiting for fresh matching scalp analysis.', 'signals':{}}
+    result['scalp_reader_state']=('busy' if analysis.get('busy') else
+        'offline' if not analysis.get('reader_running') else
+        'delayed' if not valid or not result['scalp'].get('markets') else 'current')
     result['scalp_reader_restarts']=analysis.get('reader_restarts',0)
     result['scalp_reader_running']=bool(analysis.get('reader_running'))
     result['scalp_sampled_at']=analysis.get('sampled_at',0)

@@ -32,7 +32,8 @@ class DemoChecks(unittest.TestCase):
         self.assertEqual(len(self.m.sent),1)
         self.assertEqual(self.m.sent[0]['sl'],99)
         self.assertEqual(self.m.sent[0]['tp'],102)
-        self.save.assert_called_once()
+        self.assertEqual(self.save.call_count,2)
+        self.assertTrue(self.state['scalp_last_attempt']['Exness-test:123']['deal'])
     def test_real(self):
         self.m.account.trade_mode=2
         with self.assertRaises(RuntimeError):self.attempt()
@@ -137,3 +138,18 @@ class DemoChecks(unittest.TestCase):
                 self.assertFalse(data['markets']['XAUUSDm']['signals'])
                 self.assertEqual(data['markets']['BTCUSDm']['signals']['fib-balanced']['symbol'],'BTCUSDm')
                 self.assertEqual(data['daily_count'],1)
+
+    def test_missed_tick_does_not_disarm_route(self):
+        self.m.tick.bid=99.7
+        self.assertIn('No order sent',self.dual_attempt(('XAUUSDm',)))
+        self.assertFalse(self.m.sent)
+        self.assertFalse(self.save.called)
+        self.m.tick.bid=100
+        self.dual_attempt(('XAUUSDm',))
+        self.assertEqual(len(self.m.sent),1)
+
+    def test_reader_wait_reaches_demo_controls(self):
+        from demo_execution import route
+        feed=dict(self.feed,scalp={'status':'Analysis busy'})
+        self.assertEqual(route(self.b,self.account,feed,'daily',3599,self.state,self.save,Mock()),'Analysis busy')
+        self.assertFalse(self.m.sent)
