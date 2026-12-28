@@ -582,6 +582,7 @@ class Engine:
                 self.decision="Wait"
                 return
         x=continuation_vector(f,direction)
+        self.shadow_features=x
         if not self.path and stamp>=self.next_path:
             self.path=dict(start=stamp,side=direction,entry=ask if direction==1 else bid,distance=f['distance'],x=x)
             self.next_path=stamp+RUNNER_HOLD+MAX_GAP
@@ -698,9 +699,15 @@ class SymbolObserver:
         db=None
         engine=None
         scanner=None
+        v3=None
         try:
             db=sqlite3.connect(self.path,timeout=2)
             engine=Engine(db,self.symbol)
+            try:
+                from predictive_v3 import Shadow
+                v3=Shadow(self.path,self.symbol)
+            except Exception:
+                v3=None
             try:
                 from opportunity_scan import Scanner
                 scanner=Scanner(str(self.path)+'.forward.sqlite')
@@ -731,6 +738,14 @@ class SymbolObserver:
                     if self.journal:self.journal.publish(execution)
                 report=engine.snapshot(enabled,count)
                 # Research only, after execution publication. Never feed results to order logic.
+                if v3 is not None:
+                    try:
+                        point=quote(feed_report,observed_at,self.symbol)
+                        signal=execution.get('candidate')
+                        report['v3']=v3.submit(engine.account,point if point and observed_at-point[0]<=3 else None,
+                            dict(signal,x=engine.shadow_features) if signal else None)
+                    except Exception:
+                        report['v3']=dict(account=engine.account,error=True)
                 if scanner is not None:
                     try:
                         point=quote(feed_report,observed_at,self.symbol)
@@ -750,6 +765,7 @@ class SymbolObserver:
                 self.report=dict(symbol=self.symbol,status="Research stopped: "+str(exc)[:160],decision="Wait")
                 self.execution=dict(self.report)
         finally:
+            if v3 is not None:v3.close()
             if scanner is not None:
                 try:scanner.close()
                 except Exception:pass
