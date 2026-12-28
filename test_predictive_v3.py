@@ -86,5 +86,5 @@ class Tests(unittest.TestCase):
             self.assertEqual(before,signal)
             self.assertIsNone(worker.submit('other',None,None))
         finally:
-            worker.stop.set()
-            worker.thread.join(3)
+            worker.close()
+            self.assertFalse(worker.thread.is_alive())

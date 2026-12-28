@@ -208,6 +208,12 @@ class Shadow:
         self.thread=threading.Thread(target=self.run,daemon=True)
         self.thread.start()
 
+    def close(self):
+        self.stop.set()
+        try:self.inbox.put_nowait((None,None,None))
+        except queue.Full:pass
+        self.thread.join()
+
     def submit(self,account,point,signal):
         try:self.inbox.put_nowait((account,point,signal))
         except queue.Full:pass

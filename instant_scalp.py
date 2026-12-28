@@ -765,7 +765,7 @@ class SymbolObserver:
                 self.report=dict(symbol=self.symbol,status="Research stopped: "+str(exc)[:160],decision="Wait")
                 self.execution=dict(self.report)
         finally:
-            if v3 is not None:v3.stop.set()
+            if v3 is not None:v3.close()
             if scanner is not None:
                 try:scanner.close()
                 except Exception:pass
