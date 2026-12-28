@@ -105,7 +105,76 @@ class MainHistoryTests(unittest.TestCase):
     def test_date_page_with_newer_candle_is_rejected(self):
         mt5=Terminal()
         mt5.copy_rates_from=lambda *args:[mt5.rows[-1]]
+        rows,info=self.load(mt5)
+        self.assertEqual(rows,mt5.rows[-13:-1])
+        self.assertNotIn(mt5.rows[-1],rows)
+        self.assertGreater(info['position_pages'],0)
+
+    def test_btc_date_overlap_uses_independent_verified_position_page(self):
+        mt5=Terminal()
+        original=mt5.copy_rates_from
+        def overlap(symbol,frame,end,count):
+            page=original(symbol,frame,end,count)
+            return page+[next(r for r in mt5.rows if r['time']>end)]
+        mt5.copy_rates_from=overlap
+        rows,info=self.load(mt5)
+        self.assertEqual(rows,mt5.rows[-13:-1])
+        self.assertEqual(info['position_pages'],2)
+        self.assertEqual(info['rejected_pages'],6)
+
+    def test_bad_date_pages_retried_then_clean_page(self):
+        mt5=Terminal()
+        original=mt5.copy_rates_from
+        errors=iter([[{'time':1},{'time':1}],[{'time':0}]])
+        def retry(*args):
+            bad=next(errors,None)
+            return bad if bad else original(*args)
+        mt5.copy_rates_from=retry
+        rows,info=self.load(mt5)
+        self.assertEqual(rows,mt5.rows[-13:-1])
+        self.assertEqual(info['rejected_pages'],2)
+        self.assertEqual(info['position_pages'],0)
+
+    def test_duplicate_initial_page_is_reloaded(self):
+        mt5=Terminal()
+        original=mt5.copy_rates_from_pos
+        with patch.object(mt5,'copy_rates_from_pos',side_effect=[
+                [mt5.rows[-2]]*2,original('BTCUSDm',15,1,5)]):
+            rows,info=self.load(mt5)
+        self.assertEqual(rows,mt5.rows[-13:-1])
+        self.assertEqual(info['rejected_pages'],1)
+
+    def test_unverified_position_boundary_blocks_signal(self):
+        mt5=Terminal()
+        mt5.copy_rates_from=lambda *args:[mt5.rows[-1]]
+        original=mt5.copy_rates_from_pos
+        def shifted(s,f,offset,n):
+            return original(s,f,offset+(offset>1),n)
+        mt5.copy_rates_from_pos=shifted
+        with self.assertRaisesRegex(RuntimeError,'boundary'):
+            self.load(mt5)
+
+    def test_unrecoverable_newer_candle_still_fails_closed(self):
+        mt5=Terminal()
+        mt5.copy_rates_from=lambda *args:[mt5.rows[-1]]
+        original=mt5.copy_rates_from_pos
+        mt5.copy_rates_from_pos=lambda s,f,i,n: original(s,f,i,n) if i==1 else None
         with self.assertRaisesRegex(RuntimeError,'newer candles'):
+            self.load(mt5)
+
+    def test_overlap_at_oldest_verified_boundary_returns_partial_coverage(self):
+        mt5=Terminal(count=5)
+        mt5.copy_rates_from=lambda *args:[mt5.rows[0]]
+        rows,info=self.load(mt5)
+        self.assertEqual(rows,mt5.rows[:-1])
+        self.assertEqual(info['stop'],'older_unavailable')
+        self.assertEqual(info['rejected_pages'],3)
+
+    def test_candle_roll_before_fallback_fails_closed(self):
+        mt5=Terminal()
+        mt5.roll=True
+        mt5.date_unavailable=True
+        with self.assertRaisesRegex(RuntimeError,'latest closed candle changed'):
             self.load(mt5)
 
 

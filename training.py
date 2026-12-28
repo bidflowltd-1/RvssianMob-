@@ -44,13 +44,26 @@ def main_history_rates(mt5, symbol, timeframe, requested, checkpoint=None, expec
             a=mt5.account_info()
             if not a or (a.login,a.server)!=expected:
                 raise RuntimeError('MT5 account changed while loading Main history.')
+    class InvalidPage(RuntimeError):
+        pass
+
     def ordered(batch,end=None):
         if batch is None:return []
-        result=sorted((r for r in batch),key=lambda r:int(r['time']))
-        times=[int(r['time']) for r in result]
-        if len(times)!=len(set(times)) or any(t<=0 or (end is not None and t>end) for t in times):
-            raise RuntimeError('MT5 returned duplicate, invalid or newer candles during Main history download.')
+        try:
+            result=sorted(batch,key=lambda r:int(r['time']))
+            times=[int(r['time']) for r in result]
+            if any(t<=0 or t!=row['time'] for t,row in zip(times,result)):
+                raise InvalidPage('MT5 returned an invalid candle timestamp.')
+        except (KeyError,IndexError,TypeError,ValueError,OverflowError) as exc:
+            raise InvalidPage('MT5 returned an unreadable candle timestamp.') from exc
+        if len(times)!=len(set(times)):
+            raise InvalidPage('MT5 returned duplicate candle timestamps.')
+        if end is not None and times and times[-1]>end:
+            raise InvalidPage(f'MT5 returned newer candles than requested ({times[-1]} > {end}).')
         return result
+
+    rejected=0
+    initial_error=None
     cooperate()
     first=[]
     requests=0
@@ -61,9 +74,15 @@ def main_history_rates(mt5, symbol, timeframe, requested, checkpoint=None, expec
         count=min(limit,max(min(200,MAIN_PAGE),MAIN_PAGE//(5**attempt)))
         batch=mt5.copy_rates_from_pos(symbol,timeframe,1,count)
         requests+=1
-        first=ordered(batch)
         cooperate()
+        try:
+            first=ordered(batch)
+        except InvalidPage as exc:
+            initial_error=exc
+            rejected+=1
+            continue
         if first:break
+    if not first and initial_error:raise initial_error
     if not first:raise RuntimeError(f'Cannot load closed {symbol} history from MT5. {mt5.last_error()}')
     anchor=int(first[-1]['time'])
     cursor=anchor
@@ -71,19 +90,28 @@ def main_history_rates(mt5, symbol, timeframe, requested, checkpoint=None, expec
     short_pages=0
     reason='page_budget'
     page_size=count
+    position_pages=0
     for page in range(min(64,(limit+page_size-1)//page_size+8)):
         count=min(page_size,limit-len(rows))
         best=first if page==0 else []
+        page_error=None
         if len(best)<count:
             for _ in range(MAIN_HISTORY_RETRIES):
                 # An integer epoch is an unambiguous UTC candle-open timestamp.
                 batch=mt5.copy_rates_from(symbol,timeframe,cursor,count)
                 requests+=1
-                candidate=ordered(batch,cursor)
+                cooperate()
+                try:
+                    candidate=ordered(batch,cursor)
+                except InvalidPage as exc:
+                    # Never trim a suspect page into a seemingly valid history.
+                    # Retry the same cursor, then re-read independently by position.
+                    page_error=exc
+                    rejected+=1
+                    continue
                 if page==0 and candidate and int(candidate[-1]['time'])!=anchor:
                     # Never replace the latest confirmed closed bar with older data.
                     candidate=[]
-                cooperate()
                 if len(candidate)>len(best):best=candidate
                 if len(best)>=count:break
         if page and not best:
@@ -94,13 +122,27 @@ def main_history_rates(mt5, symbol, timeframe, requested, checkpoint=None, expec
             cooperate()
             if not latest or int(latest[-1]['time'])!=anchor:
                 raise RuntimeError('The latest closed candle changed during Main history download.')
-            best=ordered(mt5.copy_rates_from_pos(symbol,timeframe,1+len(rows),count),cursor)
+            # Re-read one known boundary candle to prove the offset did not
+            # shift while older history was loading. Discard only that anchor.
+            boundary=cursor+1
+            batch=mt5.copy_rates_from_pos(symbol,timeframe,len(rows),count+1)
             requests+=1
+            cooperate()
+            fallback=ordered(batch,boundary)
+            if fallback and int(fallback[-1]['time'])!=boundary:
+                raise RuntimeError('MT5 position read did not match the previous candle boundary.')
+            best=fallback[:-1]
+            if best:position_pages+=1
+            elif fallback:
+                # A verified boundary alone means there are no older rows
+                # available at this time. The existing history probe retries later.
+                page_error=None
             latest=ordered(mt5.copy_rates_from_pos(symbol,timeframe,1,1))
             requests+=1
             cooperate()
             if not latest or int(latest[-1]['time'])!=anchor:
                 raise RuntimeError('The latest closed candle changed during Main history download.')
+        if not best and page_error:raise page_error
         if not best:
             reason='older_unavailable'
             break
@@ -114,7 +156,8 @@ def main_history_rates(mt5, symbol, timeframe, requested, checkpoint=None, expec
     result=sorted(rows,key=lambda r:int(r['time']))
     coverage=dict(requested=requested,limit=limit,loaded=len(result),
                   first=int(result[0]['time']),last=int(result[-1]['time']),
-                  requests=requests,short_pages=short_pages,stop=reason)
+                  requests=requests,short_pages=short_pages,stop=reason,
+                  rejected_pages=rejected,position_pages=position_pages)
     return result,coverage
 
 
