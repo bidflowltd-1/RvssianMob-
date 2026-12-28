@@ -58,7 +58,8 @@ function retainMarketReports(reports,key){
     else delayedMarketReports.add(symbol);
     // Never reuse an unverified or other-account report as an active signal.
     const retained=marketReportCache[symbol]||(matches?report:null);
-    if(retained)result[symbol]=retained;
+    if(retained)result[symbol]=matches&&report?.error&&marketReportCache[symbol]
+      ?{...retained,historyDelay:report.error}:retained;
   }
   return result;
 }
@@ -770,7 +771,6 @@ function renderMarketReports(reports) {
   reports=retainMarketReports(reports,accountKey(expectedAccount));
   const signature=JSON.stringify(reports);
   if(signature===marketReportSignature)return;
-  marketReportSignature=signature;
   const report=reports?.XAUUSDm;
   const sandbox=$('compressionTrialBody');
   sandbox.replaceChildren();
@@ -850,9 +850,11 @@ function renderMarketReports(reports) {
     const report = reports[symbol];
     const threshold=pct(report?.match_threshold??.70);
     if (!report || report.error || !report.context || !report.model || !Array.isArray(report.strategies)) {
-      add('p', report?.error || (report ? 'Restart Aurum to load the H4, H1 and M15 report.' : 'Waiting for Exness MT5 history.'));
+      add('p', report?.error || (report ? 'Incomplete M15, H1 and H4 analysis.' : 'Waiting for the first verified '+symbol+' candle report.'));
+      add('small','Aurum retries automatically. Live quotes and candle analysis update separately.');
       return card;
     }
+    if(report.historyDelay)add('p',report.historyDelay+' · Showing previous analysis. Retrying automatically.');
     const signalPage=add('div','',card);
     signalPage.dataset.area='signal';
     const research=add('div','',card);
@@ -1415,6 +1417,7 @@ function renderMarketReports(reports) {
   if(focused)panels.get(focused)?.querySelector('summary')?.focus({preventScroll:true});
 
   updateLiveViews();
+  marketReportSignature=signature;
 }
 function retestDescription(symbol,r){
   return `Broken level ${priceText(symbol,r.level)} · breakout ${stamp(r.breakout_time)} · first retest ${r.age} M15 candle(s) later · reclaimed ${r.reclaim_atr.toFixed(2)} ATR`;
@@ -1636,7 +1639,8 @@ async function refresh(background=false){
     delayedMarketReports=new Set(['XAUUSDm','BTCUSDm']);updateLiveViews();
   }else if(delayedMarketReports.size&&!delayed.includes('Market analysis'))delayed.push('Market analysis');
   if(panels[4].status==='rejected'){tradeHistoryDelayed=true;if(lastTrades)renderTrades(lastTrades);}
-  refreshNotice(delayed.length?'Update delayed: '+delayed.join(', ')+'. Last verified content is retained.':'');
+  if(panels[1].status==='rejected')delayed[delayed.indexOf('Market analysis')]=panels[1].reason?.name==='AbortError'?'Market analysis timed out':'Market analysis request or display failed';
+  refreshNotice(delayed.length?'Update delayed: '+delayed.join(', ')+'. Retrying automatically.':'');
  }catch(err){
    if(!stillCurrent())return;
    if(err.status===401){clearSession();notice('The running Aurum server rejected this token. Use private/admin_token.txt from the folder you launched.');}
