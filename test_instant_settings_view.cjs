@@ -5,7 +5,7 @@ assert.equal(code.split('id="instantTrainHistory"').length,2);
 assert.equal(code.split('id="instantHistory"').length,2);
 const ids=['instantTriangle','instantTrainHistory','instantProfile','instantProfileNote','instantLot','instantCount','instantGroupLots','instantAutoGroup','instantAutoGroupLabel','instantGroupRisk','instantDailyRisk','instantLotMath','instantRiskPolicy','instantSizing','instantDailyLimit','instantLotLabel','sizeGold','sizeBTC','sizeGoldRisk','sizeBTCRisk','sizeGoldReason','sizeBTCReason','sizeNote','instantMatchGroup','instantSave','instantMode'];
 const nodes=Object.fromEntries(ids.map(id=>[id,{value:'',addEventListener(){}}]));
-for(const id of ['instantNextBatch','instantEndSession'])nodes[id]={value:'',addEventListener(){}};
+for(const id of ['approveXAUUSDm','approveBTCUSDm','instantEndSession'])nodes[id]={value:'',addEventListener(){}};
 const account={server:'Demo',account:42};
 Object.assign(nodes.instantLot,{value:'0.2'});nodes.instantCount.value='3';nodes.instantGroupLots.value='0.1';
 nodes.instantTriangle.value='on';nodes.instantProfile.value='superficial';nodes.instantSizing.value='fixed';nodes.instantDailyLimit.value='240';nodes.instantMode.value='demo';nodes.instantGroupRisk.value='0.25';nodes.instantDailyRisk.value='0.75';

@@ -80,6 +80,12 @@ class SignalJournal:
                     if rows and rows[0]['account']==key and rows[0]['state']=='ready':
                         self._record(rows[0],state='blocked',reason=reason)
 
+    def market_hold(self,key,symbol,reason):
+        with self.lock:
+            rows=self.history[symbol]
+            if rows and rows[0]['account']==key and rows[0]['state']=='ready':
+                self._record(rows[0],state='blocked',reason=reason)
+
     def publish(self,market):
         """Called under the observer's publication lock, before the quote becomes selectable."""
         symbol=market['symbol']
