@@ -2266,6 +2266,18 @@ function v3Lines(v,account,symbol,now){
   comparison('Forward comparison',f,'Standard');
   if(f.baseline.count)lines.push('Mean path high / low · '+f.best.toFixed(2)+'R / '+f.worst.toFixed(2)+'R');
   comparison('Replay · '+r.test_days+' test days',r,'90s baseline');
+  if(symbol==='BTCUSDm'&&r.btc){
+    lines.push('BTC session filter · research only · no orders',
+      'Four-hour UTC windows · excludes elevated spreads · needs 25 paths over 3 days per window');
+    if(d?.btc&&now>=v.stamp&&now-v.stamp<=3)lines.push('Current filter · '+d.btc.reason);
+    for(const [title,b] of [['Replay · 90s',r.btc],['Forward · Standard exits',f.btc]]){
+      if(!b)continue;
+      lines.push(title+' · kept '+b.selected.count+' of '+b.all.count+' signals');
+      if(b.all.count)lines.push(metric('Unfiltered',b.all)+' · drawdown '+b.all.drawdown_r.toFixed(2)+'R');
+      if(b.selected.count)lines.push(metric('Filtered',b.selected)+' · drawdown '+b.selected.drawdown_r.toFixed(2)+'R',
+        metric('Filtered with extra 0.05R cost',b.stress));
+    }
+  }
   return lines;
 }
 function drawInstantMode(){
@@ -2502,8 +2514,13 @@ function drawIntelligence(prefix,study,events,hold,report,available,armed,superf
   if(rows._key===key)return;
   rows._key=key;
   const oldTop=rows.scrollTop||0,oldHeight=rows.scrollHeight||0;
+  // Keep the visible decision even when a new row pushes the oldest one out.
+  const viewport=oldTop&&rows.getBoundingClientRect?.();
+  const visible=viewport&&Array.from(rows.children).find(el=>el.getBoundingClientRect().bottom>viewport.top);
+  const offset=visible&&visible.getBoundingClientRect().top-viewport.top;
   const items=displayed.map(r=>{
     const item=document.createElement('li'),label=document.createElement('b'),reason=document.createElement('p');
+    item.dataset.stamp=String(r.stamp);
     item.dataset.state=r.state;
     label.textContent=intelStates[r.state]+' · '+intelLabel(r);
     reason.textContent=r.reason;
@@ -2514,7 +2531,9 @@ function drawIntelligence(prefix,study,events,hold,report,available,armed,superf
     const empty=document.createElement('li');empty.textContent='No green signals recorded for this account.';items.push(empty);
   }
   rows.replaceChildren(...items);
-  if(oldTop)rows.scrollTop=displayed.length?Math.max(0,oldTop+rows.scrollHeight-oldHeight):0;
+  const retained=visible&&visible.dataset.stamp&&items.find(el=>el.dataset.stamp===visible.dataset.stamp);
+  if(retained)rows.scrollTop+=retained.getBoundingClientRect().top-rows.getBoundingClientRect().top-offset;
+  else if(oldTop)rows.scrollTop=displayed.length?Math.max(0,oldTop+rows.scrollHeight-oldHeight):0;
 }
 function drawInstantReadiness(prefix,market,fresh,checksHelp,events=[]){
   const r=market.readiness||{};
@@ -2590,9 +2609,8 @@ function drawInstantReadiness(prefix,market,fresh,checksHelp,events=[]){
   return evaluated;
 }
 function updateParagraphs(host,texts){
-  if(host.children.length!==texts.length){
-    host.replaceChildren(...texts.map(()=>document.createElement('p')));
-  }
+  if(host.children.length>texts.length)host.replaceChildren(...Array.from(host.children).slice(0,texts.length));
+  for(let i=host.children.length;i<texts.length;i++)host.append(document.createElement('p'));
   texts.forEach((text,i)=>{if(host.children[i].textContent!==text)host.children[i].textContent=text;});
 }
 // Position facts are supplied by the confirmed receipt ledger and fresh MT5 inventory.
@@ -3624,3 +3642,47 @@ document.addEventListener('visibilitychange',()=>{
   else if(token){pollLive();refresh();pollHub();pollHigher();pollFlow();}
 });
 if(token)refresh();
+
+// Preserve the mobile reader's position across passive updates, including on
+// browsers without native scroll anchoring. User movement always takes priority.
+function installReadingAnchor(root){
+  const mobile=window.matchMedia('(max-width: 850px), (pointer: coarse)');
+  let anchor=null,touching=false,timer,frame;
+  function capture(){
+    anchor=null;
+    if(touching||!mobile.matches||window.scrollY<40||document.hidden||
+       document.activeElement?.matches('input,select,textarea,[contenteditable]'))return;
+    const hit=document.elementFromPoint(window.innerWidth*.36,window.innerHeight*.38);
+    if(!hit||!root.contains(hit)||hit.closest('nav,header,.sidebar,dialog,[role="dialog"]'))return;
+    const node=hit.closest('ol,table')||hit.closest('p,summary,h2,h3,h4,label,button,li,[id]')||hit;
+    if(node===root)return;
+    anchor={node,id:node.id,top:node.getBoundingClientRect().top,y:window.scrollY};
+  }
+  function settle(){
+    anchor=null;
+    clearTimeout(timer);
+    if(!touching&&mobile.matches)timer=setTimeout(capture,220);
+  }
+  function restore(){
+    frame=null;
+    if(!anchor||touching||!mobile.matches||document.hidden)return;
+    const {node,id,top,y}=anchor;
+    if(window.scrollY!==y)return settle(); // includes native scroll compensation
+    const target=node.isConnected?node:id&&document.getElementById(id);
+    if(!target||!root.contains(target)||!target.getClientRects().length)return settle();
+    const delta=target.getBoundingClientRect().top-top;
+    if(Math.abs(delta)<1)return;
+    window.scrollBy({top:delta,behavior:'instant'});
+    settle();
+  }
+  for(const name of ['scroll','resize','hashchange','click','focusin','focusout','toggle','visibilitychange']){
+    window.addEventListener(name,settle,{capture:name!=='scroll',passive:true});
+  }
+  function touch(event){touching=event.touches.length>0;settle();}
+  for(const name of ['touchstart','touchend','touchcancel'])window.addEventListener(name,touch,{passive:true});
+  new MutationObserver(()=>{
+    if(anchor&&!frame)frame=requestAnimationFrame(restore);
+  }).observe(root,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden']});
+  settle();
+}
+installReadingAnchor($('workspace'));

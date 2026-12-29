@@ -36,6 +36,24 @@ class Tests(unittest.TestCase):
         self.assertFalse(review(self.source,'a','BTCUSDm',NOW)[1])
         self.assertFalse(decide(m,X[:6]+[.19]+X[7:])['take'])
 
+    def test_btc_freezes_before_loss_and_tracks_new_signals_only(self):
+        self.assertNotIn('btc',review(self.source,'a',GOLD,NOW)[0])
+        with self.history:
+            self.history.execute("INSERT INTO continuation_v1 SELECT account,'BTCUSDm',moment,features,extended,extended FROM continuation_v1")
+        r,_=review(self.source,'a','BTCUSDm',NOW)
+        self.assertEqual(r['btc']['selected']['net_r'],-42.)
+        with self.history:
+            self.history.execute("DELETE FROM continuation_v1 WHERE moment>=?",(9*DAY,))
+        s=Study(self.source,'BTCUSDm',self.db)
+        signal=dict(self.signal(),symbol='BTCUSDm')
+        s.step('a',(NOW,100,100.01),signal)
+        d=json.loads(self.db.execute('SELECT decision FROM predictions').fetchone()[0])
+        self.assertTrue(d.pop('btc')['take'])
+        r=s.step('a',(NOW+1,101.5,101.51),None)
+        self.assertEqual(r['forward']['btc']['selected']['count'],1)
+        self.db.execute('UPDATE predictions SET decision=?',(json.dumps(d),))
+        self.assertEqual(s.summary()['btc']['all']['count'],0)
+
     def signal(self,t=NOW,runner=False):
         return dict(account='a',symbol=GOLD,stamp=t,x=X,direction=1,price=100.01,distance=1.,runner=runner)
 
@@ -88,3 +106,13 @@ class Tests(unittest.TestCase):
         finally:
             worker.close()
             self.assertFalse(worker.thread.is_alive())
+
+class Sessions(unittest.TestCase):
+    def test_btc_session_stress(self):
+        from predictive_v3 import btc_sessions,btc_pick
+        def fit(v):
+            return btc_sessions([(d*DAY+i*200,X,(v,2)) for d in range(3) for i in range(10)])
+        self.assertFalse(btc_pick(fit(.04),NOW,X)['take'])
+        self.assertTrue(btc_pick(fit(.1),NOW,X)['take'])
+        self.assertFalse(btc_pick(fit(.1),NOW+14400,X)['take'])
+        self.assertFalse(btc_pick(fit(.1),NOW,X[:6]+[.19]+X[7:])['take'])

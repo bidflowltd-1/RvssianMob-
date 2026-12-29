@@ -11,3 +11,8 @@ assert.match(lines(201),/Baseline on V3 picks/);
 assert.doesNotMatch(lines(204),/Shadow pick/);
 assert.doesNotMatch(lines(201,'different'),/Shadow pick/);
 assert.doesNotMatch(lines(201,'demo','XAUUSDm'),/Shadow pick/);
+row.btc={all:stats,selected:stats,stress:stats};
+assert.match(lines(201),/BTC session filter · research only/);
+assert.match(lines(201),/Forward · Standard exits · kept 1 of 1/);
+data.symbol='XAUUSDm';
+assert.doesNotMatch(lines(201,'demo','XAUUSDm'),/BTC session filter/);
