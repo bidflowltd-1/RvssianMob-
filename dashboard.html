@@ -326,6 +326,38 @@ nav a[hidden],.view article[hidden]{display:none!important}
 #scalpReview{margin:14px 0}
 @media(max-width:1150px){.sc-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:880px){.sc-pair,#view-scalp{grid-template-columns:minmax(0,1fr)}.sc-market{padding:14px}}
+/* Stable page geometry, touch targets and keyboard navigation. */
+html{scrollbar-gutter:stable;scroll-padding-top:16px}
+.view,.view-grid,.quote-grid>*,.segments,.table-scroll,.heading{min-width:0}
+.view :is(input,select,button),.segments{max-width:100%}
+.table-scroll{overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:var(--muted) transparent}
+.table-scroll tbody tr:focus-within{background:var(--active)}
+:is(button,a,input,select,summary,[tabindex]):focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+:where(button,a,input,select,summary){touch-action:manipulation}
+@media(hover:hover){
+  nav a:not(.active):hover,.table-scroll tbody tr:hover{background:var(--surface-inset)}
+}
+@media(prefers-reduced-motion:no-preference){
+  nav a,button,select,input{transition:background-color .14s,color .14s,border-color .14s,box-shadow .14s}
+  button:enabled:active{transform:translateY(1px)}
+}
+@media(max-width:850px){
+  html{scroll-padding-top:82px}
+  .sidebar.expanded{overscroll-behavior:contain}
+  .sidebar.expanded nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+  .sidebar.expanded nav small{grid-column:1/-1}
+  .sidebar.expanded nav a{min-height:44px;gap:8px;overflow-wrap:anywhere;margin:0}
+  .sidebar.expanded nav a .ico{flex-shrink:0}
+  #navToggle,button,select,input:not([type=checkbox]){min-height:44px}
+  input:not([type=checkbox]),select{font-size:16px}
+  main{padding-bottom:calc(42px + env(safe-area-inset-bottom))}
+  .segments{width:100%}.segments button{flex:1 1 auto}
+}
+@media(max-width:380px){
+  .sidebar.expanded nav{grid-template-columns:minmax(0,1fr)}
+  .page-head{gap:6px}.tools{flex-wrap:wrap}
+  main{padding-inline:12px}.view article{padding-inline:14px}
+}
 </style>
 </head>
 <body>
