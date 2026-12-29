@@ -79,6 +79,90 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(server.instant_status()['batch_confirmation']['sent'],1)
         self.assertTrue(self.arm)
 
+    def test_first_fill_followed_by_explicit_price_refusal(self):
+        self.candidate(NOW)
+        mt=self.adapter.mt5
+        send=mt.order_send
+        def decline_second(r):
+            if len(mt.sent)==1:return Row(retcode=10020,deal=0,order=0,volume=0.)
+            return send(r)
+        mt.order_send=decline_second
+        self.cycle(NOW)
+        report=server.instant_status()
+        self.assertTrue(report['armed'])
+        self.assertFalse(report['receipt_blocked'])
+        self.assertEqual(report['batch_markets']['BTCUSDm']['remaining'],1)
+        self.assertEqual(report['batch_markets']['XAUUSDm']['remaining'],0)
+        card=report['receipts_by_symbol']['XAUUSDm']
+        self.assertEqual(card['orders'][0]['ticket'],101)
+        self.assertEqual(card['declined']['child'],2)
+        self.assertEqual(len(mt.sent),1)
+        quote=dict(account=ACCOUNT[0],server=ACCOUNT[1],sampled_at=NOW,
+                   positions=[dict(ticket=101,symbol='XAUUSDm',magic=demo.MAGIC,side='Buy',opened=NOW)])
+        feed=Mock()
+        feed.read_quotes.return_value=quote
+        with patch.object(server,'live_feed',feed),patch('time.time',return_value=NOW+1):
+            self.assertEqual(server.instant_modes({})['holds']['XAUUSDm']['count'],1)
+            quote['account']+=1
+            self.assertEqual(server.instant_modes({})['holds'],{})
+        mt.positions.clear()
+        self.cycle(NOW+10)
+        self.assertEqual(server.instant_status()['receipts_by_symbol']['XAUUSDm']['orders'],card['orders'])
+
+    def test_ambiguous_second_child_preserves_receipt_and_blocks_both(self):
+        self.candidate(NOW)
+        mt=self.adapter.mt5
+        send=mt.order_send
+        mt.order_send=lambda r:send(r) if not mt.sent else None
+        self.cycle(NOW)
+        report=server.instant_status()
+        self.assertFalse(report['armed'])
+        self.assertTrue(report['receipt_blocked'])
+        self.assertIn('XAUUSDm',report['receipt_reason'])
+        card=report['receipts_by_symbol']['XAUUSDm']
+        self.assertEqual(card['uncertain']['child'],2)
+        self.assertEqual(card['orders'][0]['order'],101)
+
+    def test_update_check_preserves_both_lanes_and_excludes_old_signal(self):
+        self.candidate(NOW)
+        with server.update_lock:self.cycle(NOW)
+        self.assertIn('update check',server.instant_demo_status['message'])
+        self.assertEqual([x['remaining'] for x in self.arm['permissions'].values()],[1,1])
+        self.cycle(NOW+1)
+        self.assertFalse(self.adapter.mt5.sent)
+        self.candidate(NOW+2)
+        self.cycle(NOW+2)
+        self.assertEqual(len(self.adapter.mt5.sent),2)
+
+    def test_rejected_tighter_stop_does_not_clear_permissions(self):
+        self.candidate(NOW)
+        self.cycle(NOW)
+        mt=self.adapter.mt5
+        mt.tick.bid,mt.tick.ask=2000.30,2000.31
+        mt.order_check=Mock(return_value=Row(retcode=10016))
+        self.cycle(NOW+1)
+        self.assertEqual(mt.order_check.call_count,2)
+        self.assertTrue(self.arm)
+        self.assertIn('10016',server.instant_demo_status['message'])
+        self.assertEqual(len(mt.sent),2)
+        mt.positions[0].sl-=.01
+        self.cycle(NOW+2)
+        self.assertFalse(self.arm)
+        self.assertIn('protection',server.instant_demo_status['stop_reason'])
+
+    def test_rejected_trail_after_send_requires_verified_broker_stop(self):
+        self.candidate(NOW)
+        self.cycle(NOW)
+        mt=self.adapter.mt5
+        mt.tick.bid,mt.tick.ask=2000.30,2000.31
+        mt.order_send=Mock(return_value=Row(retcode=10016,order=0,deal=0))
+        self.cycle(NOW+1)
+        self.assertIn('10016',server.instant_demo_status['message'])
+        self.assertTrue(self.arm)
+        mt.order_send.return_value=None
+        self.cycle(NOW+2)
+        self.assertFalse(self.arm)
+
     def test_stale_management_quote_holds_without_disarming_or_sending(self):
         self.candidate(NOW);self.cycle(NOW)
         self.candidate(NOW+5);self.cycle(NOW+5)
@@ -105,6 +189,16 @@ class BatchTests(unittest.TestCase):
         self.observer.read.return_value['candidates'][a.symbol]=dict(c,symbol=a.symbol,price=30000.01)
         a.mt5.tick.time=a.mt5.btc_tick.time=t
         return a.mt5
+
+    def test_explicit_second_gold_rejection_allows_eligible_bitcoin_batch(self):
+        mt=self.both(NOW)
+        send=mt.order_send
+        mt.order_send=lambda req:(Row(retcode=10020,order=0,deal=0,volume=0.)
+            if req['symbol']=='XAUUSDm' and mt.sent else send(req))
+        self.cycle(NOW)
+        self.assertEqual([r['symbol'] for r in mt.sent],['XAUUSDm','BTCUSDm','BTCUSDm'])
+        self.assertTrue(self.arm)
+        self.assertEqual([self.arm['permissions'][s]['remaining'] for s in demo.CONTRACTS],[0,0])
 
     def test_dual_signal_and_independent_renewal(self):
         m=self.both(NOW)

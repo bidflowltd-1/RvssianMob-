@@ -35,9 +35,50 @@ class Phone(unittest.TestCase):
                         None if data is None else json.dumps(data),headers or self.h)
             r=con.getresponse()
             r.read()
+            self.cookie=r.getheader('Set-Cookie')
             return r.status,r.getheader('X-Aurum-Controls')
         finally:
             con.close()
+
+    def remember(self):
+        self.assertEqual(self.request('phone-session',{'action':'start'})[0],200)
+        for attr in ('HttpOnly','Secure','SameSite=Strict','Max-Age=28800','Path=/'):
+            self.assertIn(attr,self.cookie)
+        h=dict(self.h)
+        del h['X-Admin-Token']
+        h['Cookie']=self.cookie.split(';')[0]
+        return h
+
+    def test_private_session_survives_reopen_and_revokes_without_touching_bot(self):
+        with patch.object(server,'instant_demo_arm',{'approved':5}),patch.object(server,'stop_instant') as stop:
+            h=self.remember()
+            self.assertEqual(self.request(headers=h)[0],401)
+            h['X-Aurum-Session']='phone'
+            with patch.object(auth,'local_identity',return_value=None):
+                self.assertEqual(self.request(headers=h)[0],503)
+                self.assertEqual(self.request(data={'enabled':True},headers=h)[0],503)
+                self.flow.control.assert_not_called()
+            self.assertEqual(self.request(headers=h),(200,'private'))
+            self.assertEqual(self.request('phone-session',{'action':'start'},h)[0],403)
+            self.assertEqual(self.request(data={'enabled':True},headers=h)[0],200)
+            for k,v in [('Host','wrong'),('Origin','https://wrong'),('Tailscale-User-Login','wrong')]:
+                self.assertEqual(self.request(data={'enabled':True},headers={**h,k:v})[0],401)
+            self.assertEqual(self.request('phone-session',{'action':'end'},h)[0],200)
+            self.assertIn('Max-Age=0',self.cookie)
+            self.assertEqual(self.request(headers=h)[0],401)
+            stop.assert_not_called()
+            self.assertEqual(server.instant_demo_arm,{'approved':5})
+
+    def test_private_session_expiry_and_token_rotation(self):
+        h=self.remember()
+        h['X-Aurum-Session']='phone'
+        with patch.object(server,'TOKEN','changed'):
+            self.assertEqual(self.request(headers=h)[0],401)
+        with patch.object(auth.time,'monotonic',return_value=auth.time.monotonic()+auth.PHONE_TTL+1):
+            self.assertEqual(self.request(headers=h)[0],401)
+        self.assertEqual(self.request('phone-session',{'action':'start'},
+            {**self.h,'X-Admin-Token':'wrong'})[0],401)
+        self.assertIsNone(self.cookie)
 
     def test_verified_owner(self):
         self.assertEqual(self.request(),(200,'private'))

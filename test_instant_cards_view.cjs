@@ -50,3 +50,15 @@ online=false;draw();assert.equal(read('GoldWhy'),'');assert.equal(read('GoldRema
 online=true;env.expectedAccount.account=22;draw();assert.equal(read('GoldSide'),'');
 assert.equal(read('BtcContext'),'');
 console.log('Instant position badges, frozen boundaries, 90/120/180 clocks, stale and account resets passed');
+env.expectedAccount.account=42;
+data.demo.receipts_by_symbol={BTCUSDm:{side:'Sell',time:1001,outstanding:true,orders:[
+  {order:8801,deal:7702,ticket:8801,accepted_at:1001,volume:.02,confirmed:true}
+]}};
+draw();
+assert.equal(read('BtcStrategy'),'Verifying position');
+assert.match(read('BtcReceipt'),/order #8801 · deal #7702/);
+data.demo.display_positions_at=1004;draw();
+assert.equal(read('BtcStrategy'),'No open Instant trade');
+assert.match(read('BtcReceipt'),/1\/1 receipts verified/);
+env.expectedAccount.account=83;draw();
+assert.equal(read('BtcReceipt'),'');

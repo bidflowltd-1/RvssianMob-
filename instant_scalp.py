@@ -379,6 +379,7 @@ class Engine:
         self.superficial.clear_signal()
         self.path=None
         self.runner_score=None
+        self.stream_reset=dict(at=now,reason=reason.split(';')[0] if self.account else 'Scanner started')
         self.history.clear()
         self.factor_trace.clear()
         self.pending=[]
@@ -630,7 +631,7 @@ class Engine:
         evaluated=available and len(self.factors)==6
         passed=sum(self.factors.values()) if evaluated else None
         candidate_fresh=bool(available and evaluated and self.candidate and -1<=self.last_now-self.candidate['stamp']<=3)
-        return dict(available=available, evaluated=evaluated, passed=passed,
+        return dict(available=available, evaluated=evaluated, passed=passed,stream_reset=getattr(self,'stream_reset',None),
                     history_seconds=min(299, int(span)) if available else None,
                     required_seconds=299,
                     warmup_remaining_seconds=max(0,ceil(299-span)) if available else None,
