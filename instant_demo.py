@@ -540,9 +540,22 @@ def size_inputs(adapter,a,state,info,side,worst,stop,realized):
                 realized=realized,account_daily_limit=float(state.get("daily_limit",100)),
                 currency=getattr(a,'currency',None),loss_per_lot=-loss/minvol)
 
+def allocation_options(gold_share=None,auto_reduce=False):
+    if gold_share is not None and (type(gold_share) is not int or not 1<=gold_share<=99):
+        raise ValueError("Gold allocation must be a whole percent from 1 to 99.")
+    if type(auto_reduce) is not bool:
+        raise ValueError("Confirm whether smaller groups are allowed.")
+    return dict(gold_share=gold_share,auto_reduce=auto_reduce)
+
+def daily_totals(adapter):
+    if hasattr(adapter,'day_totals'):
+        return adapter.day_totals()
+    return adapter.day_net(),None
+
 def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',auto_group=False,
                 group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,
-                account_daily_limit=None):
+                account_daily_limit=None,gold_share=None,auto_reduce=False,symbol=None):
+    allocation_options(gold_share,auto_reduce)
     options=sizing_options(count,max_lot,group_lots,sizing,auto_group)
     group_lots=options['group_lots']
     risk_options(group_risk_percent,daily_risk_percent)
@@ -560,8 +573,20 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
             risk=inputs['equity']*(group_risk_percent/100)
             remaining=(inputs['balance']-inputs['realized'])*(effective/100)+inputs['realized']
             remaining-=inputs.get("reserved_risk",0)
+            if gold_share is not None:
+                totals=inputs.get('market_totals')
+                if symbol not in CONTRACTS or totals is None or None in totals:
+                    raise RuntimeError('Market deal history unavailable.')
+                net=totals.get(symbol,0.)
+                if not isfinite(net):raise RuntimeError('Invalid market result.')
+                share=gold_share if symbol=='XAUUSDm' else 100-gold_share
+                allocation=(inputs['balance']-inputs['realized'])*effective*share/10000
+                available=max(0.,allocation+min(net,0.)-inputs.get('own_reserved',0.))
+                result.update(allocation=allocation,market_remaining=available)
+                limits['Market loss budget']=available/(inputs['loss_per_lot']*count)
             result.update(effective_daily_risk_percent=effective,currency=inputs.get('currency'))
         else:
+            if gold_share is not None:raise RuntimeError('Market history required.')
             # Legacy/test inputs already carry calculated monetary budgets.
             risk,remaining=inputs['risk'],inputs['remaining']
             result.update(currency=inputs.get('currency'))
@@ -577,7 +602,20 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
     reason=', '.join(k for k,v in limits.items() if abs(v-raw)<1e-10)
     if not inputs:return dict(result,ceiling=raw,volume=None,reason=reason)
     minimum,step=inputs['minimum'],inputs['step']
+    # Only shrink a group that would otherwise fail minimum volume.
+    # Never redistribute the removed positions' lots over the survivors.
+    unit=inputs['loss_per_lot']*minimum
+    daily=min(result['daily_remaining'],result.get('market_remaining',float('inf')))
+    affordable=next((n for n in range(count,0,-1) if unit*n<=min(daily,risk)
+                     and n*minimum<=group_lots+1e-10 and minimum<=inputs['maximum']
+                     and minimum<=(max_lot if max_lot is not None else DEFAULT_POSITION_LIMIT)),0)
+    result.update(required_minimum=unit*count,affordable=affordable,requested_count=count,
+                  approved_count=count if raw+1e-10>=minimum else 0,minimum=minimum)
     if raw+1e-10<minimum:
+        if auto_reduce and 0<affordable<count and daily<unit*count:
+            return dict(result,volume=minimum,total=round(minimum*affordable,8),
+                        estimated_stop_loss=unit*affordable,approved_count=affordable,
+                        reason=reason+' · reduced to broker minimum lots')
         return dict(result,volume=0,total=0,estimated_stop_loss=0,reason=reason+' below broker minimum lot '+str(minimum))
     volume=round(minimum+floor((raw-minimum+1e-10)/step)*step,8)
     if volume>raw+1e-10 or volume<=0:raise RuntimeError("Invalid broker lot increment.")
@@ -644,7 +682,7 @@ def adaptive_exit(age,gain,locked,spread):
     return None
 
 def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',entry_allowed=None,profile='standard',auto_group=False,
-        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,independent=False,adaptive=False):
+        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,independent=False,adaptive=False,gold_share=None,auto_reduce=False):
     now=time.time() if now is None else now
     if adapter.symbol not in CONTRACTS:raise RuntimeError("Unsupported Instant symbol.")
     a=guard(adapter,account)
@@ -720,13 +758,16 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         # Include the permitted adverse fill and rounded stop in the planned reward.
         target=price_round(worst+direction*target_r*abs(worst-stop),info,buy)
         hold=ADAPTIVE_LIMIT
-    inputs=size_inputs(adapter,a,state,info,side,worst,stop,adapter.day_net())
+    realized,totals=daily_totals(adapter)
+    inputs=size_inputs(adapter,a,state,info,side,worst,stop,realized)
+    inputs['market_totals']=totals
     inputs["reserved_risk"]=reserved
-    sized=size_result(inputs,**options,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
+    sized=size_result(inputs,**options,symbol=adapter.symbol,gold_share=gold_share,auto_reduce=auto_reduce,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
     if reserved and sized.get("daily_exhausted"):return "Daily loss budget reserved by other market."
     if sized.get('daily_exhausted'):raise RuntimeError("Daily demo loss budget exhausted.")
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
+    count=sized['approved_count']
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
     # Display metadata travels with the existing reservation, with no extra writes.
     if target_r:group.update(exit_policy=ADAPTIVE_EXIT,target_r=target_r)

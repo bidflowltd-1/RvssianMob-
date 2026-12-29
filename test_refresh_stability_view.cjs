@@ -59,6 +59,7 @@ const run=expr=>vm.runInNewContext(expr,formEnv);
 run('instantCurrent=true');formEnv.drawInstant(current);
 assert.equal(formGet('instantGroupRisk').value,'0.1');
 assert.equal(formGet('instantDailyRisk').value,'0.5');
+assert.equal(formGet('instantBtcCount').value,formGet('instantCount').value);current.demo.btc_count=3;
 formGet('instantCount').value='10';formGet('instantLot').value='0.1';formGet('instantAutoGroup').checked=true;
 formGet('instantGroupLots').value='0.1';
 run('previewLots(true)');

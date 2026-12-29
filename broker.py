@@ -97,12 +97,21 @@ class MT5Broker:
                     terminal_trade_allowed=bool(terminal.trade_allowed),account_trade_allowed=bool(account.trade_allowed),
                     symbol=self.symbol,digits=symbol.digits)
     def day_net(self):
+        return self.day_totals()[0]
+
+    def day_totals(self):
         m=self.mt5
         now=datetime.now(timezone.utc);start=now.replace(hour=0,minute=0,second=0,microsecond=0)
         deals=m.history_deals_get(start,now)
         if deals is None:raise RuntimeError('Cannot read account deal history for the daily loss limit.')
-        return sum(float(d.profit+d.swap+d.commission+d.fee) for d in deals
-                   if d.type in (m.DEAL_TYPE_BUY,m.DEAL_TYPE_SELL))
+        total,markets=0.,{}
+        for d in deals:
+            if d.type in (m.DEAL_TYPE_BUY,m.DEAL_TYPE_SELL):
+                value=float(d.profit+d.swap+d.commission+d.fee)
+                total+=value
+                symbol=getattr(d,'symbol',None)
+                markets[symbol]=markets.get(symbol,0.)+value
+        return total,markets
     def occupied(self):
         m=self.mt5
         positions=m.positions_get(symbol=self.symbol);orders=m.orders_get(symbol=self.symbol)
