@@ -43,9 +43,23 @@ def archive(account,symbol,bars):
     with closing(sqlite3.connect(path,timeout=.05)) as db,db:
         db.execute('CREATE TABLE IF NOT EXISTS candles (market TEXT,t INTEGER,h REAL,l REAL,c REAL,PRIMARY KEY(market,t)) WITHOUT ROWID')
         last=db.execute('SELECT MAX(t) FROM candles WHERE market=?',(market,)).fetchone()[0]
-        rows=[(market,b.time,b.high,b.low,b.close) for b in bars if not last or b.time>last]
+        # A deep MT5 load can also precede the oldest row of an existing short archive.
+        first=db.execute('SELECT MIN(t) FROM candles WHERE market=?',(market,)).fetchone()[0] if len(bars)>400 else None
+        rows=[(market,b.time,b.high,b.low,b.close) for b in bars
+              if not last or b.time>last or (first is not None and b.time<first)]
         db.executemany('INSERT OR IGNORE INTO candles VALUES(?,?,?,?,?)',rows)
         db.execute('DELETE FROM candles WHERE market=? AND t<?',(market,bars[-1].time-91*86400))
+        # Keep actual opens alongside legacy HLC data without changing its schema.
+        db.execute('CREATE TABLE IF NOT EXISTS chart_open (market TEXT,t INTEGER,o REAL,PRIMARY KEY(market,t)) WITHOUT ROWID')
+        # Reuse the existing deep load. Fill missing opens on upgrade, then append deltas.
+        if len(bars)>400:
+            batch=bars[-36000:]
+        else:
+            previous=db.execute('SELECT MAX(t) FROM chart_open WHERE market=?',(market,)).fetchone()[0]
+            batch=[b for b in bars if not previous or b.time>previous]
+        db.executemany('INSERT OR IGNORE INTO chart_open VALUES(?,?,?)',
+                       ((market,b.time,b.open) for b in batch))
+        db.execute('DELETE FROM chart_open WHERE market=? AND t<?',(market,bars[-1].time-45*86400))
 
 
 def contextualize(snapshot):

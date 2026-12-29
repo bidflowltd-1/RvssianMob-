@@ -1,0 +1,92 @@
+#studioPanel {padding:0;overflow:hidden;min-width:0;container-type:inline-size}
+#studioPanel .row,#chartAlerts {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#chartAlerts {margin-bottom:10px}
+#chartAlerts button {border-color:var(--gold);color:var(--gold);background:var(--active)}
+#studioPanel .bar {padding:12px 15px;border-bottom:1px solid var(--line);gap:10px}
+#studioPanel :is(button,select,input) {font-size:13px;padding:7px 10px;min-height:34px}
+#studioPanel .row button[aria-pressed=true]{background:var(--active);color:var(--gold);border-color:var(--gold)}
+#studioPanel .mark {color:var(--gold);font-size:11px;letter-spacing:1.6px;font-weight:700}
+#studioPanel .layout {display:grid;grid-template-columns:minmax(0,1fr) 272px}
+#studioPanel .plot {min-width:0;display:flex;flex-direction:column}
+#studioPanel .toolbar {padding:10px 12px}
+#studioPanel .toolbar button {border-color:transparent;background:transparent;padding:6px 8px}
+#studioPanel .push {margin-left:auto}
+#studioPanel .tape {font-size:12px;color:var(--muted);padding:0 15px 10px;min-height:28px}
+#studioPanel canvas {display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none;cursor:crosshair}
+#studioPanel .stage {position:relative;flex:1;min-height:clamp(390px,52vh,740px);background:#0d131b}
+#studioPanel .notes {border-top:1px solid var(--line);padding:9px 14px;font-size:12px;color:var(--muted)}
+#studioPanel .rules {min-width:0;border-left:1px solid var(--line);padding:16px}
+#studioPanel :is(.rules,.plot) small {font-size:12px}
+#studioPanel .rules label {margin:9px 0;font-size:12px}
+#studioPanel .rules .row label {margin:0;flex:1;min-width:76px}
+#studioPanel input,#studioPanel select {min-width:0}
+#studioPanel .rules .row button {flex:auto}
+#studioPanel .rules p {font-size:13px}
+#studioPanel .card {padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-inset);margin:14px 0 8px}
+#studioPanel .card[data-phase=alert] {border-color:var(--gold);box-shadow:inset 3px 0 var(--gold)}
+#studioPanel .card strong {display:block;color:var(--gold)}
+#studioPanel .price {font-weight:650;font-size:16px}
+#studioPanel .time {color:var(--muted);font-size:12px}
+#studioPanel .time[data-live=true]{color:var(--green)}
+#studioPanel .error {color:var(--red)}
+#studioPanel .wide {width:100%}
+#studioPanel .rules details {font-size:12px;color:var(--muted);margin-top:10px}
+#studioPanel .rules details summary {color:var(--gold)}
+@container (max-width:850px) {
+  #studioPanel .layout {grid-template-columns:minmax(0,1fr)}
+  #studioPanel .rules {border-left:none;border-top:1px solid var(--line)}
+  #studioPanel .stage {min-height:360px}
+  #studioPanel .push {margin-left:0}
+  #studioPanel .rules .card {scroll-margin-top:85px}
+}
+#studioPanel .toolbar [data-tool=long],#studioPanel .gain{color:var(--green)}
+#studioPanel .toolbar [data-tool=short],#studioPanel .loss{color:var(--red)}
+#studioPanel .toolbar [data-tool=long]{background:color-mix(in srgb,var(--green) 9%,transparent)}
+#studioPanel .toolbar [data-tool=short]{background:color-mix(in srgb,var(--red) 9%,transparent)}
+#studioPanel .chartTools{padding:8px 12px;background:var(--surface-inset);border-top:1px solid var(--line)}
+#studioPanel .chartTools button,#studioPanel .presets button{min-height:29px;font-size:12px;padding:4px 7px}
+#studioPanel .presets{margin:5px 0 12px}
+#studioPanel .estimate{background:var(--surface-inset);border:1px solid var(--line);border-radius:10px;padding:11px;line-height:1.75}
+#studioPanel .estimate strong{color:var(--gold)}
+#studioPanel .estimate b{letter-spacing:1.3px;font-size:11px}
+#studioPanel .estimate span{font-size:12px;font-weight:600}
+#studioPanel .holding{display:grid;gap:4px;padding:10px 16px;font-size:13px}
+#studioPanel .holding progress{accent-color:var(--gold);height:5px;width:100%}
+#studioPanel.focus{position:fixed;inset:0;z-index:2000;border:0;border-radius:0;overflow:auto;background:var(--paper)}
+#studioPanel.focus .stage{min-height:calc(100dvh - 265px)}
+#studioPanel.focus .toolbar{position:sticky;top:0;z-index:2;background:var(--paper)}
+#studioPanel .rules{max-height:clamp(645px,86dvh,1080px);overflow:auto;scrollbar-width:thin}
+#studioPanel .rules input[type=number]{padding-inline:7px}
+@container (max-width:850px){
+  #studioPanel .rules{max-height:none}
+  #studioPanel.focus .stage{min-height:55dvh}
+  #studioPanel .estimate .push{margin-left:auto}
+}
+#studioPanel .studioPane {container-type:inline-size;min-width:0}
+#studioPanel[data-layout=split] {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+#studioPanel .reference {background:var(--paper)}
+#studioPanel[data-layout=split] .reference {border-left:1px solid var(--line)}
+#studioPanel[data-layout=stack] .reference {border-top:2px solid var(--line)}
+#studioPanel .reference .layout {grid-template-columns:minmax(0,1fr)}
+#studioPanel .reference .rules,#studioPanel .reference .mainOnly,#studioPanel .primaryPane .referenceOnly,
+#studioPanel .reference [data-tool]:not([data-tool=pan]),#studioPanel .reference :is(#cpUndo,#cpRedo,#cpSnap,#cpHide,#cpFocus){display:none}
+#studioPanel .researchBar {padding:8px 12px;border-bottom:1px solid var(--line);background:var(--surface-inset)}
+#studioPanel .researchBar :is(button,select),#studioPanel .study button {font-size:12px;min-height:30px}
+#studioPanel .referenceOnly {margin-left:auto}
+#studioPanel .study {border-left:3px solid var(--gold)}
+#studioPanel .study b,#studioPanel .replayBox b {color:var(--gold)}
+#studioPanel .study details {margin:5px 0}
+#studioPanel .replayBox {border-block:1px solid var(--gold);padding:10px 14px;background:var(--active)}
+#studioPanel .replayBox .row {margin-bottom:6px}
+#studioPanel .replayBox :is(input,button,select) {font-size:12px;min-height:30px}
+#studioPanel .replayBox input[type=range] {accent-color:var(--gold);flex:1;min-width:100px;padding:0}
+#studioPanel .replayBox #csPlay {background:var(--accent);color:#19140c;min-width:72px}
+#studioPanel .replaying #csTime {color:var(--gold)}
+#studioPanel .replaying :is(#csWatch,#csReplay,#csLayout) {display:none}
+#studioPanel .replaying .stage {box-shadow:inset 0 0 0 1px var(--gold)}
+#studioPanel[data-layout=split] .layout {grid-template-columns:minmax(0,1fr)}
+#studioPanel[data-layout=split] .rules {max-height:none;border-top:1px solid var(--line);border-left:none}
+@media(max-width:1000px){
+  #studioPanel[data-layout=split] {grid-template-columns:minmax(0,1fr)}
+  #studioPanel[data-layout=split] .reference {border-left:0;border-top:2px solid var(--line)}
+}

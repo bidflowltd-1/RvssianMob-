@@ -37,7 +37,9 @@ def describe(groups, positions, as_of):
         side=items[0][0]
         triangle=bool(g.get('triangle_close'))
         profile=g.get('profile','standard')
-        if triangle:
+        if g.get('studio_reason'):
+            reason=g['studio_reason']
+        elif triangle:
             reason=('Price bounced from M2 support' if side=='Buy' else 'Price reversed at M2 resistance')
             reason+=' with aligned live momentum and spread checks.'
         else:
@@ -63,5 +65,5 @@ def describe(groups, positions, as_of):
             levels=None
         result[symbol]=dict(profile=profile,limit=limit,gates=gates,elapsed=max(0,int(as_of-newest)),
             oldest=max(0,int(as_of-oldest)),opened=oldest,as_of=as_of,count=len(items),
-            strategy='triangle' if triangle else 'normal',side=side,reason=reason,levels=levels)
+            strategy='studio' if g.get('studio_reason') else 'triangle' if triangle else 'normal',side=side,reason=reason,levels=levels)
     return result

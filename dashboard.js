@@ -188,6 +188,12 @@ function feedScope(page){
 function updateLiveViews(){
   const page=activePage();
   renderPremiumAccess();
+  try{
+    globalThis.aurumDesk?.update(page,premiumDisplayKey(),liveData,feedFresh()&&premiumControlReady(),liveClock());
+  }catch{
+    $('studioPanel').textContent='Chart unavailable. Reload the dashboard to reconnect.';
+    globalThis.aurumDesk=null;
+  }
   const summary=marketFeedSummary();
   if($('feedState').dataset.fresh!==String(summary.fresh))$('feedState').dataset.fresh=String(summary.fresh);
   setText('feedState',summary.text);
@@ -2679,7 +2685,7 @@ function renderInstantPositions(){
     receipt.hidden=!details.length;
     setText(id+'Receipt',details.join(' · '));
     const verified=fresh&&Number.isFinite(checked)&&now-checked>=-2&&now-checked<=20;
-    const open=verified&&['normal','triangle'].includes(h?.strategy)&&Number.isFinite(h.opened);
+    const open=verified&&['normal','triangle','studio'].includes(h?.strategy)&&Number.isFinite(h.opened);
     const triangle=open&&h.strategy==='triangle';
     const pending=batch?.uncertain||orders.some(x=>!x.confirmed)||
       (batch?.outstanding&&last&&(!verified||checked<(last.accepted_at||batch.time)))||
@@ -2687,7 +2693,7 @@ function renderInstantPositions(){
     const state=open?h.strategy:pending?'pending':'idle';
     const panel=$(id+'Position');
     if(panel.dataset.state!==state)panel.dataset.state=state;
-    setText(id+'Strategy',open?(triangle?'M2 triangle':'Normal Instant'):!paired?'Waiting for sync':
+    setText(id+'Strategy',open?(h.strategy==='studio'?'Chart Studio':triangle?'M2 triangle':'Normal Instant'):!paired?'Waiting for sync':
       !fresh?(marketState(symbol)==='closed'?'Market closed':'Waiting for quotes'):
       !verified?'Checking MT5':pending?'Verifying position':'No open Instant trade');
     setText(id+'Side',open?'Open · '+h.side+(h.count>1?' × '+h.count:''):'');
@@ -2843,7 +2849,7 @@ function drawInstant(data){
     const setups=perf?.by_setup?.[symbol];
     if(setups){
       rows.push(['Recent setup results','Matched positions in the latest 100 broker reviews']);
-      for(const [key,name] of [['normal','Normal Instant'],['triangle','M2 triangle']]){
+      for(const [key,name] of [['normal','Normal Instant'],['triangle','M2 triangle'],['studio','Chart Studio']]){
         const sample=setups[key];
         rows.push([name,sample?sample.count+' closed · '+money(sample.net)+' net':'No matched closes']);
       }
@@ -2890,7 +2896,7 @@ function drawInstant(data){
   $('instantGroupRisk').max=$('instantDailyRisk').max=String(demo.max_risk_percent??1);
   previewLots(resetSizing);
   const lines=(demo.recent||[]).map(r=>{
-    return stamp(r.time)+' · '+(r.symbol||'XAUUSDm')+' · '+r.sent+' / '+r.count+' submissions · '+(r.sized?.requested_count>r.count?'Reduced from '+r.sized.requested_count+' · ':'')+(r.triangle_close?'M2 triangle · ':'')+(r.timed_exits?.length?r.timed_exits.map(x=>x.seconds+'s · '+x.reason).join(' / ')+' · ':'')+(r.target_r?'Adaptive TP · '+r.target_r+'R · 300s max · ':r.profile==='superficial'?'Superficial · '+r.hold_seconds+'s max · ':r.runner?'Extended target · ':'Standard target · ')+(r.sized?(r.sized.requested_each==null?'':'Requested '+r.sized.requested_each+' each · ')+r.sized.volume+' approved each · '+r.sized.total+' planned group lots · '+r.sized.reason+(Number.isFinite(r.sized.estimated_stop_loss)?' · Planned SL '+sizingMoney(r.sized.estimated_stop_loss,r.sized.currency):'')+' · ':'')+(r.status==='complete'?(r.entry_wait?(r.sent?'Partial group · ':'No submission · ')+r.entry_wait:'Batch submitted'):r.status==='awaiting_confirmation'?'Awaiting broker receipt confirmation':'Needs reconciliation');
+    return stamp(r.time)+' · '+(r.symbol||'XAUUSDm')+' · '+r.sent+' / '+r.count+' submissions · '+(r.sized?.requested_count>r.count?'Reduced from '+r.sized.requested_count+' · ':'')+(r.studio_reason?'Chart Studio · ':r.triangle_close?'M2 triangle · ':'')+(r.timed_exits?.length?r.timed_exits.map(x=>x.seconds+'s · '+x.reason).join(' / ')+' · ':'')+(r.target_r?'Adaptive TP · '+r.target_r+'R · 300s max · ':r.profile==='superficial'?'Superficial · '+r.hold_seconds+'s max · ':r.runner?'Extended target · ':'Standard target · ')+(r.sized?(r.sized.requested_each==null?'':'Requested '+r.sized.requested_each+' each · ')+r.sized.volume+' approved each · '+r.sized.total+' planned group lots · '+r.sized.reason+(Number.isFinite(r.sized.estimated_stop_loss)?' · Planned SL '+sizingMoney(r.sized.estimated_stop_loss,r.sized.currency):'')+' · ':'')+(r.status==='complete'?(r.entry_wait?(r.sent?'Partial group · ':'No submission · ')+r.entry_wait:'Batch submitted'):r.status==='awaiting_confirmation'?'Awaiting broker receipt confirmation':'Needs reconciliation');
   });
   if(!lines.length)lines.push('No demo entry attempts yet.');
   updateParagraphs($('instantHistory'),lines);
@@ -3576,12 +3582,18 @@ async function pollFlow(control){
   }catch(e){if(location.hash==='#flow')drawFlow({enabled:flowEnabled,status:'Flow research unavailable.'});}
   finally{flowBusy=false;if(location.hash==='#flow')$('flowToggle').disabled=!token||!(['127.0.0.1','localhost'].includes(location.hostname)||globalThis.aurumPrivateControls===true);}
 }
+try{
+  globalThis.aurumDesk=globalThis.AurumStudio?.create($('studioPanel'),$('chartAlerts'),api);
+}catch{
+  $('studioPanel').textContent='Unable to start Chart Studio. Refresh to retry.';
+}
 const appViews=[
   {key:'trading',title:'Overview',description:'Account, markets and bot controls',
     elements:[$('trading'),$('tradeControlCard'),$('companion'),$('portfolio'),$('paperMonitor'),$('decisions')]},
   {key:'engines',title:'Engine Hub',description:'Demo execution and account activity',elements:[hub]},
   {key:'scalp',title:'Scalp',description:'Gold and Bitcoin signals and demo execution',elements:[scalpPanel]},
   {key:'instant',title:'Instant Scalp',description:'Gold and Bitcoin analysis with MT5 demo execution',elements:[instantPanel]},
+  {key:'studio',title:'Chart Studio',description:'Personal drawings and one-time MT5 demo alerts',elements:[$('studioPanel')]},
   {key:'accountTrades',title:'Trades',description:'Positions, pending orders and MT5 executions',elements:[$('accountTrades')]},
   {key:'analyzer',title:'Signals',description:'Market direction, setups and entry conditions',elements:[$('analyzer')]},
   {key:'trendline',title:'Trendline',description:'Support, resistance and simulated setups · Gold and Bitcoin',elements:[higherPanel,trendPanel]},
@@ -3631,7 +3643,7 @@ function renderPremiumAccess(){
   }
   if(eligible&&!premiumControlReady()&&instantData)markInstantDelayed();
   for(const view of appViews){
-    if(!['trendline','instant'].includes(view.key))continue;
+    if(!['trendline','instant','studio'].includes(view.key))continue;
     const link=document.querySelector('nav a[href="#'+view.key+'"]');
     if(link)link.hidden=!eligible;
     for(const panel of view.elements)panel.hidden=!eligible;

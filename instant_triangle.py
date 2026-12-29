@@ -113,7 +113,7 @@ def performance(groups,closed):
         for receipt in g.get('receipts',()):
             if not receipt.get('confirmed') or not receipt.get('position_id'):continue
             k=(g.get('symbol'),str(receipt['position_id']))
-            by_position[k]=('triangle' if g.get('triangle_close') else 'normal') if k not in by_position else None
+            by_position[k]=('studio' if g.get('studio_reason') else 'triangle' if g.get('triangle_close') else 'normal') if k not in by_position else None
     result={}
     for trade in closed:
         symbol=trade.get('symbol')

@@ -35,6 +35,11 @@ def sample_market(mt5):
             continue
         quotes[symbol]=dict(bid=float(tick.bid),ask=float(tick.ask),digits=int(info.digits),
                             time_msc=int(tick.time_msc) or int(tick.time)*1000,captured_at=captured_at)
+        # Reuse read-only contract metadata from this same account and sample.
+        for field in ('trade_tick_size','trade_tick_value_profit','trade_tick_value_loss','volume_step','volume_min','volume_max'):
+            value=getattr(info,field,None)
+            if isinstance(value,(float,int)) and isfinite(value) and value>0:
+                quotes[symbol][field]=value
     after=mt5.account_info()
     if not after or (account.login,account.server)!=(after.login,after.server):
         raise RuntimeError('Account changed. Waiting for a fresh market snapshot.')
