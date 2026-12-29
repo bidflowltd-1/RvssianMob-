@@ -227,6 +227,13 @@ def entry_tick(adapter,candidate,now):
     direction=candidate["direction"]
     price=float(tick.ask if direction==1 else tick.bid)
     age=now-candidate["stamp"]
+    if candidate.get('studio_rule'):
+        from chart_studio import matches
+        rule=candidate['studio_rule']
+        stamp=(getattr(tick,'time_msc',0) or 0)/1000 or tick.time
+        if (stamp < candidate['stamp'] or not matches(rule,stamp,tick.bid)
+                or abs(tick.bid-rule['trigger'])>.10*distance):
+            raise EntryWait('Chart setup no longer matches the broker bid.')
     moved=abs(price-candidate["price"])
     spread=tick.ask-tick.bid
     if not -1<=age<=MAX_AGE:
@@ -853,6 +860,8 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     # Display metadata travels with the existing reservation, with no extra writes.
     if target_r:group.update(exit_policy=ADAPTIVE_EXIT,target_r=target_r)
     group['entry_side']='Buy' if buy else 'Sell'
+    if candidate.get('studio_reason'):
+        group['studio_reason']=candidate['studio_reason']
     if candidate.get('triangle_close'):
         group['triangle_close']=candidate['triangle_close']
         group['triangle_levels']=candidate.get('triangle_levels')

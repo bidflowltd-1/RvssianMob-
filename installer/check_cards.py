@@ -44,12 +44,58 @@ def check_cards(app):
     </script>"""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         page=Path(tmp)/'cards.html'
-        page.write_text(fixture,encoding='utf8')
+        page.write_text(fixture+studio_fixture(app),encoding='utf8')
         for width in (375,1100):
             result=subprocess.run([browser,'--headless','--disable-gpu','--disable-background-networking',
                 '--no-first-run','--no-default-browser-check','--force-device-scale-factor=1',
                 '--user-data-dir='+str(Path(tmp)/str(width)),f'--window-size={width},850',
                 '--dump-dom',page.as_uri()],capture_output=True,timeout=40,check=True)
             match=re.search(rb'<body data-verified="(\d+)"',result.stdout)
-            assert match and (int(match[1])<600)==(width<600), ('Card layout check failed',width,result.stderr[-240:])
-            print('PASS: packaged Instant strategy cards at',int(match[1]),'px')
+            assert match and (int(match[1])<600)==(width<600), ('Dashboard check failed',width,re.findall(rb'<body[^>]*>',result.stdout),result.stderr[-240:])
+            print('PASS: packaged Instant strategy cards and Chart Studio at',int(match[1]),'px')
+
+
+def studio_fixture(app):
+    """Exercise the actual packaged renderer with synthetic ticks and a recording API."""
+    js=(app/'studio.js').read_text(encoding='utf8')
+    css=(app/'studio.css').read_text(encoding='utf8')
+    return '<style>'+css+'</style><div id="chartAlerts" hidden></div><article id="studioPanel"></article><script>'+js+"""
+    (async()=>{
+      const w=document.body.dataset.verified;
+      delete document.body.dataset.verified;
+      const root=$('studioPanel'),banner=$('chartAlerts'),calls=[];
+      const api=async(path,body)=>{
+        if(body)calls.push(body);
+        return {account:'Demo:42',bars:Array.from({length:160},(_,i)=>[6000+i*60,2000,2003,1997,2001])};
+      };
+      const desk=AurumStudio.create(root,banner,api);
+      const tick={account:42,server:'Demo',premium_tools:true,studio_demo:true,studio:{},
+        quotes:{XAUUSDm:{bid:2000,ask:2000.01,digits:2,time_msc:15600000}}};
+      const refresh=()=>desk.update('studio','[42,"Demo"]',tick,true,15600);
+      refresh();
+      await Promise.resolve();
+      root.querySelector('[data-frame="3"]').click();
+      root.querySelector('[data-tool="level"]').click();
+      const c=root.querySelector('canvas'),p={button:0,offsetX:Math.round((c.clientWidth-76)*.8),offsetY:150};
+      c.setPointerCapture=()=>{};
+      c.onpointerdown(p);c.onpointerup(p);
+      $('csDistance').value='2';$('csDistance').oninput();
+      refresh();
+      $('csWatch').click();
+      await Promise.resolve();
+      const watch=calls[0];
+      if(!w||c.clientHeight<300||root.scrollWidth>root.clientWidth+1||!watch||watch.action!=='watch'||
+        watch.distance!==2||watch.shape!=='level'||$('csSelect').options.length!==1)throw Error('chart interaction');
+      tick.studio.XAUUSDm={...watch,phase:'alert',id:'watch',alert:'alert',price:2000.01,expires:15630};
+      refresh();
+      if(banner.hidden||$('csApprove').disabled||$('csApprove').hidden||calls.length!==1)throw Error('alert');
+      window.confirm=()=>false;
+      $('csApprove').click();
+      if(calls.length!==1)throw Error('decline');
+      window.confirm=()=>true;
+      $('csApprove').click();
+      if(calls.length!==2||calls[1].action!=='approve'||calls[1].alert!=='alert')throw Error('approval');
+      if(root.scrollWidth>root.clientWidth+1)throw Error('overflow');
+      document.body.dataset.verified=w;
+    })().catch(e=>document.body.dataset.failure=e.message);
+    </script>"""

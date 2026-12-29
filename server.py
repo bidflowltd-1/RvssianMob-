@@ -35,6 +35,8 @@ from outcome_model import MIN_TARGET_PROBABILITY,training_readiness
 
 import demo_execution as demo
 import instant_demo
+import chart_studio
+studio=chart_studio.Desk()
 from instant_intelligence import SignalJournal, PriorityCycle
 from instant_scalp import choose_candidate, PROFILES, Observer as InstantObserver
 signal_journal=SignalJournal()
@@ -393,7 +395,7 @@ def instant_status():
         report['timing']=report['market_timing']['XAUUSDm']
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=day_limit)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','target_r','triangle_close','timed_exits')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','target_r','triangle_close','studio_reason','timed_exits')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):
@@ -703,6 +705,9 @@ def member_feed(data):
     access=dict(state='granted' if entitled else 'denied' if verified else 'unavailable',
                 account=pair[0],server=pair[1])
     result=dict(data,premium_tools=allowed,premium_access=access)
+    if allowed:
+        result['studio']=studio.view(pair)
+        result['studio_demo']=bool(current.get('is_demo'))
     if not allowed and data.get('scalp'):
         scalp=data['scalp']
         result['scalp']=dict(scalp,markets={symbol:{k:v for k,v in item.items() if k not in ('trendline','triangle','triangle_levels')}
@@ -1052,6 +1057,34 @@ def run_training(mt5):
                  'Training completed using available Exness candles.')
         training_status.update(status='partial' if failures or unqualified else 'completed',finished_at=time.time(),message=message)
 
+def submit_studio(pair,status,rule,candidate):
+    # Only called by the serial broker owner, after urgent order management.
+    key=instant_demo.identity(pair)
+    if not (status.get('is_demo') and status.get('trade_allowed') and premium(pair)):
+        raise ValueError('An enabled paired MT5 demo terminal and Premium are required.')
+    controls=paired_controls(dict(server=pair[1],account=pair[0]))
+    if (state.get('armed') or state.get('live') or state.get('hub_demo') or demo_arm or instant_demo_arm
+            or controls.get('main') or controls.get('scalp')
+            or state.get('hub_receipts',{}).get(key)):
+        raise ValueError('Finish other broker activity and disarm the engines before approving.')
+    if training_status['status'] in ('queued','running') or restart_required or update_lock.locked():
+        raise ValueError('Wait until training, updates and restarts finish.')
+    prefs=state.get('instant_demo_preferences',{}).get(key,{})
+    policy=instant_risk_settings({},prefs)
+    # Never opt the chart into an elevated daily allowance or larger lots.
+    policy.update(demo_budget=None,auto_reduce=False)
+    if min(prefs.get('max_lot') or .01,prefs.get('group_lots') or .01,state.get('max_lots',.01)) < .01:
+        raise ValueError('The current lot cap is below 0.01.')
+    if candidate['price']<=candidate['distance']:
+        raise ValueError('Choose a smaller stop distance.')
+    def allowed():
+        if time.time()>=rule['deadline']:
+            raise instant_demo.EntryWait('Chart approval timed out.')
+        return premium(pair)
+    return instant_demo.run(broker.for_symbol(candidate['symbol']),pair,candidate,rule['armed'],1,
+        state,write_state,log,max_lot=.01,group_lots=.01,sizing='fixed',entry_allowed=allowed,**policy)
+
+
 def service_instant_cycle():
     """One broker owner for all engines, including urgent Instant entry/exit checks."""
     status=broker.status()
@@ -1061,6 +1094,15 @@ def service_instant_cycle():
         if state.get('hub_receipts',{}).get(instant_demo.identity(pair)) and status.get('is_demo') and status['trade_allowed']:
             hub_wait(broker,pair)
         process_instant(pair)
+        if studio.items:
+            try:
+                if not status.get('is_demo') or not live_feed:
+                    studio.clear()
+                else:
+                    studio.cycle(pair,live_feed.read_quotes(),time.time(),
+                                 lambda rule,candidate:submit_studio(pair,status,rule,candidate))
+            except Exception:
+                studio.clear()  # A broken drawing must never stop broker management.
     return status
 
 
@@ -1220,6 +1262,7 @@ def worker(symbol,stop=None):
                 live_feed.clear_fallback()
             with lock:
                 demo_arm.clear()
+                studio.clear()
                 if instant_demo_arm or instant_demo_status.get('open'):
                     stop_instant('MT5 connection interrupted; demo entries disarmed. '+str(exc)[:140])
                 if state['armed'] or state['live']:
@@ -1332,7 +1375,7 @@ def accepts_gzip(header):
     return False
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=4)
 def compressed_asset(path,mtime_ns,size):
     return gzip.compress(path.read_bytes(),compresslevel=5,mtime=0)
 
@@ -1391,6 +1434,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length',str(len(body)))
             self.send_header('X-Content-Type-Options','nosniff')
             self.end_headers();self.wfile.write(body);return
+        if path=='/studio.js':return self.dashboard_asset('studio.js','text/javascript')
+        if path=='/studio.css':return self.dashboard_asset('studio.css','text/css')
         if path=='/dashboard.js':return self.dashboard_asset('dashboard.js','text/javascript')
         if path=='/':return self.dashboard_asset('dashboard.html','text/html')
         if not self.require_session():return
@@ -1401,6 +1446,18 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/scalp-research':
             report=ROOT/'research'/'scalp-gold.json'
             self.reply(200,json.loads(report.read_text(encoding='utf8')) if report.exists() else {})
+            return
+        if path=='/api/studio':
+            args=parse_qs(urlparse(self.path).query)
+            a=snapshot.get('account') or {}
+            pair=a.get('account'),a.get('server')
+            if not premium(pair):
+                self.reply(403,{'error':'Check Premium and the paired terminal.'});return
+            try:
+                rows=chart_studio.history(pair,args['symbol'][0],int(args.get('after',['0'])[0]))
+                self.reply(200,dict(account=instant_demo.identity(pair),bars=rows))
+            except (ValueError,KeyError,sqlite3.Error):
+                self.reply(400,{'error':'Chart history unavailable. Retrying.'})
             return
         if path=='/api/live':
             view=parse_qs(urlparse(self.path).query).get('view',[''])[0]
@@ -1565,7 +1622,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200,{'remembered':action=='start'})
                 return
             # Dashboard authorization is checked above. Verify the mobile identity again on every write.
-            protected = self.path in ('/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
+            protected = self.path in ('/api/studio','/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
             protected |= self.path in ('/api/instant-demo','/api/hub-main') and body.get('armed') is True
             protected |= self.path=='/api/scalp-demo' and body.get('variant') is not None
             # The membership connector is machine-to-machine and never a browser feature.
@@ -1578,6 +1635,16 @@ class Handler(BaseHTTPRequestHandler):
             if (protected or (proxied and not stop_only)) and not (
                     mobile_controls.desktop(self) or mobile_controls.private_owner(self,write=True)):
                 self.reply(403,{'error':'Use the host dashboard or its private HTTPS link with the host owner’s Tailscale account.'});return
+            if self.path=='/api/studio':
+                with lock:
+                    a=snapshot.get('account') or {}
+                    pair=a.get('account'),a.get('server')
+                    if not premium(pair) or not a.get('is_demo'):
+                        self.reply(403,{'error':'Connect a paired Premium demo account.'});return
+                    studio.command(pair,body,time.time())
+                    signal_journal.wake.set()
+                self.reply(200,{'ok':True})
+                return
             if self.path=='/api/instant-pause-market':
                 with lock:
                     symbol=body.get('symbol')
@@ -1847,6 +1914,7 @@ class Handler(BaseHTTPRequestHandler):
                     if 'live' in changes or 'armed' in changes:
                         if changes.get('live') is not None or changes.get('armed') is False:changes['hub_demo']=None
                     if changes.get('armed') is False:
+                        studio.clear()
                         demo_arm.clear()
                     if changes.get('armed') is False and instant_demo_arm:
                         stop_instant('All broker entry controls were explicitly disarmed.',blocked=False)

@@ -46,6 +46,12 @@ def archive(account,symbol,bars):
         rows=[(market,b.time,b.high,b.low,b.close) for b in bars if not last or b.time>last]
         db.executemany('INSERT OR IGNORE INTO candles VALUES(?,?,?,?,?)',rows)
         db.execute('DELETE FROM candles WHERE market=? AND t<?',(market,bars[-1].time-91*86400))
+        # Keep actual opens alongside legacy HLC data without changing its schema.
+        db.execute('CREATE TABLE IF NOT EXISTS chart_open (market TEXT,t INTEGER,o REAL,PRIMARY KEY(market,t)) WITHOUT ROWID')
+        previous=db.execute('SELECT MAX(t) FROM chart_open WHERE market=?',(market,)).fetchone()[0]
+        db.executemany('INSERT OR IGNORE INTO chart_open VALUES(?,?,?)',
+                       ((market,b.time,b.open) for b in bars[-2400:] if not previous or b.time>previous))
+        db.execute('DELETE FROM chart_open WHERE market=? AND t<?',(market,bars[-1].time-7*86400))
 
 
 def contextualize(snapshot):
