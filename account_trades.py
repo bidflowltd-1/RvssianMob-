@@ -73,7 +73,17 @@ def instant_performance(deals, positions):
         n = len(closed)
         wins = sum(r[2] > 0 for r in closed)
         losses = sum(r[2] < 0 for r in closed)
-        out[symbol] = dict(closed=n, wins=wins, losses=losses, breakeven=n-wins-losses,
+        gains=sum(r[2] for r in closed if r[2]>0)
+        loss=-sum(r[2] for r in closed if r[2]<0)
+        streak=worst=0
+        for row in closed:
+            streak=streak+1 if row[2]<0 else 0
+            worst=max(worst,streak)
+        out[symbol] = dict(expectancy=total/n if n else None,
+            profit_factor=gains/loss if loss else None,
+            average_win=gains/wins if wins else None,average_loss=-loss/losses if losses else None,
+            last20_net=sum(r[2] for r in closed[-20:]) if n else None,
+            loss_streak=streak,worst_loss_streak=worst,closed=n, wins=wins, losses=losses, breakeven=n-wins-losses,
             win_rate=wins/n if n else None, net=total if n else None,
             costs=sum(r[3] for r in closed) if n else None,
             closed_drawdown=drawdown if n else None,
