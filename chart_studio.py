@@ -9,7 +9,7 @@ import json
 import sqlite3
 from uuid import uuid4
 
-from instant_demo import CONTRACTS, identity
+from instant_demo import CONTRACTS, MAX_POSITION_LOTS, identity
 from trade_review import archive_path
 
 
@@ -35,14 +35,25 @@ def number(x):
 def validate(body, now):
     shape, event, side = (body.get(k) for k in ('shape', 'event', 'side'))
     points = body.get('points')
-    if (shape not in ('level', 'zone', 'line') or event not in ('touch', 'rejection', 'breakout')
-            or side not in ('Buy', 'Sell') or not number(body.get('distance'))
-            or not isinstance(points, list) or len(points) != (1 if shape == 'level' else 2)):
+    position = shape == 'position'
+    if (shape not in ('level', 'zone', 'line', 'position') or event not in ('touch', 'rejection', 'breakout')
+            or side not in ('Buy', 'Sell') or (not position and not number(body.get('distance')))
+            or not isinstance(points, list) or len(points) != (1 if shape in ('level','position') else 2)):
         raise ValueError('Choose a drawing, direction, rule and positive stop distance.')
     for p in points:
         if (not isinstance(p, list) or len(p) != 2 or type(p[0]) is not int
                 or not 0 < p[0] <= now + 86400 or not number(p[1])):
             raise ValueError('Invalid time or price.')
+    if position:
+        entry = points[0][1]
+        stop, target, lots = (body.get(k) for k in ('stop', 'target', 'lots'))
+        confirm_move = body.get('confirm_move', False)
+        if (not all(number(v) for v in (stop, target, lots)) or lots > MAX_POSITION_LOTS
+                or type(confirm_move) is not bool
+                or not (stop < entry < target if side == 'Buy' else target < entry < stop)):
+            raise ValueError('Check the lot size, side, entry, stop and target.')
+        return dict(shape=shape, points=points, event=event, side=side, distance=abs(entry-stop),
+                    stop=stop, target=target, lots=lots, confirm_move=confirm_move)
     if shape == 'line' and points[0][0] == points[1][0]:
         raise ValueError('Choose two different times for a trendline.')
     if shape == 'zone' and points[0][1] == points[1][1]:
@@ -66,10 +77,27 @@ def region(rule, stamp, bid):
     return -1 if bid < lo else 1 if bid > hi else 0
 
 
-def matches(rule, stamp, bid):
+def plan_price(rule, bid, ask):
+    # A long position enters at ask. Ordinary drawing rules retain bid-chart semantics.
+    return ask if rule['shape'] == 'position' and rule['side'] == 'Buy' else bid
+
+
+def plan_valid(rule, bid, ask):
+    if rule['shape'] != 'position':
+        return True
+    entry = rule['points'][0][1]
+    price = plan_price(rule, bid, ask)
+    return (abs(price-entry) <= .10*rule['distance'] + 1e-10
+            and ask-bid <= .20*rule['distance'] + 1e-10
+            and min(rule['stop'],rule['target']) < bid <= ask < max(rule['stop'],rule['target']))
+
+
+def matches(rule, stamp, bid, ask):
     direction = 1 if rule['side'] == 'Buy' else -1
-    area = region(rule, stamp, bid)
-    if rule['event'] == 'touch':
+    if not plan_valid(rule, bid, ask):
+        return False
+    area = region(rule, stamp, plan_price(rule, bid, ask))
+    if rule['event'] == 'touch' and not rule.get('confirm_move'):
         return area == 0 or (rule['shape'] != 'zone' and area == -direction)
     return area == direction
 
@@ -128,7 +156,7 @@ class Desk:
     @staticmethod
     def observe(r, q, now):
         if not q:
-            return dict(r, last=None, visited=False, message='Quotes delayed. Waiting for a fresh starting bid.')
+            return dict(r, last=None, visited=False, samples=[], pending=None, message='Quotes delayed. Waiting for a fresh starting bid.')
         stamp, bid = q['time_msc']/1000, q['bid']
         if stamp <= r['armed'] or (r.get('last') and stamp <= r['last']):
             return r
@@ -136,7 +164,8 @@ class Desk:
         if not number(lo) or not number(hi):
             return dict(r, phase='done', message='Trendline left the price range.')
         side = 1 if r['side'] == 'Buy' else -1
-        current = region(r, stamp, bid) * side
+        executable = plan_price(r, bid, q['ask'])
+        current = region(r, stamp, executable) * side
         event = r['event']
         prev = r.get('previous') if r.get('last') and stamp - r['last'] <= 3 else None
         approach = prev == 1 and current <= 0
@@ -154,10 +183,35 @@ class Desk:
             hit = approach
         result = dict(r, last=stamp, previous=current, visited=visited,
                       message='Watching for ' + event + (' · area reached' if visited else ''))
+        if r.get('confirm_move'):
+            # A short rolling swing of real bids, with no history replay across gaps.
+            samples = r.get('samples', []) if prev is not None else []
+            result['samples'] = (samples + [side*bid])[-3:]
+            pending = r.get('pending') if prev is not None else None
+            if hit and not pending:
+                pending = stamp
+            result['pending'] = pending
+            if not pending:
+                return result
+            if stamp - pending > 12:
+                return dict(result, phase='done', message='No confirmed reaction within 12s. Watch again.')
+            checks = [(len(samples) >= 2 and side*bid > samples[-1] > samples[-2], 'two directional moves'),
+                      (len(samples) == 3 and side*bid > max(samples), 'a break of the prior three bids'),
+                      (current > 0, 'a move to the planned side of entry'),
+                      (q['ask']-bid <= .20*r['distance'], 'a tighter spread')]
+            missing = [name for passed,name in checks if not passed]
+            if missing:
+                return dict(result, message='Entry reached. Waiting for '+', '.join(missing)+'.')
+            hit = True
         if hit:
+            if not plan_valid(r, bid, q['ask']):
+                return dict(result, phase='done', message='Price outside the plan, spread too wide or entry moved more than 10% of risk.')
             price = q['ask'] if side == 1 else bid
             area = f"{lo:.10g}" if lo == hi else f"{lo:.10g}–{hi:.10g}"
-            reason = f"{r['side']} · {r['shape']} {event} · bid {bid:.10g} · level {area}"
+            source = 'ask' if r['shape']=='position' and side==1 else 'bid'
+            reason = f"{r['side']} · {r['shape']} {event} · {source} {executable:.10g} · level {area}"
+            if r.get('confirm_move'):
+                reason += ' · Momentum, three-bid break and spread confirmed.'
             result.update(phase='alert', alert=uuid4().hex, expires=now+30, price=price,
                           trigger=bid, reason=reason, message='Review this setup within 30 seconds.')
         return result
@@ -179,7 +233,7 @@ class Desk:
             if now < r.get('deadline', r['expires']):
                 direction = 1 if r['side'] == 'Buy' else -1
                 if (not q or q['time_msc']/1000 < r['last']
-                        or not matches(r, q['time_msc']/1000, q['bid'])
+                        or not matches(r, q['time_msc']/1000, q['bid'], q['ask'])
                         or abs(q['bid'] - r['trigger']) > .10*r['distance']
                         or abs((q['ask'] if direction == 1 else q['bid']) - r['price']) > .10*r['distance']):
                     message = 'Quote delayed or setup moved. Draw or watch again.'

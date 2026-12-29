@@ -69,8 +69,9 @@ def studio_fixture(app):
         return {account:'Demo:42',bars:Array.from({length:160},(_,i)=>[6000+i*60,2000,2003,1997,2001])};
       };
       const desk=AurumStudio.create(root,banner,api);
-      const tick={account:42,server:'Demo',premium_tools:true,studio_demo:true,studio:{},
-        quotes:{XAUUSDm:{bid:2000,ask:2000.01,digits:2,time_msc:15600000}}};
+      const tick={account:42,server:'Demo',premium_tools:true,studio_demo:true,studio:{},currency:'GBP',
+        quotes:{XAUUSDm:{bid:2000,ask:2000.01,digits:2,time_msc:15600000,trade_tick_size:.01,
+          trade_tick_value_loss:.82,trade_tick_value_profit:.81,volume_step:.01,volume_min:.01}}};
       const refresh=()=>desk.update('studio','[42,"Demo"]',tick,true,15600);
       refresh();
       await Promise.resolve();
@@ -95,6 +96,54 @@ def studio_fixture(app):
       window.confirm=()=>true;
       $('csApprove').click();
       if(calls.length!==2||calls[1].action!=='approve'||calls[1].alert!=='alert')throw Error('approval');
+      await Promise.resolve();
+      tick.studio={};refresh();
+      const ctx=c.getContext('2d'),arc=ctx.arc.bind(ctx),handles=[];
+      ctx.arc=(x,y,r,...rest)=>{if(r===5)handles.push([x,y]);arc(x,y,r,...rest)};
+      for(const tool of ['long','short']){
+        root.querySelector('[data-tool="'+tool+'"]').click();
+        const tap={...p,offsetX:Math.round((c.clientWidth-76)*.5),offsetY:Math.round((c.clientHeight-28)/2)};
+        handles.length=0;
+        c.onpointerdown(tap);c.onpointerup(tap);
+        if($('csPosition').hidden||handles.length<3||$('csDirection').textContent!==tool.toUpperCase()||
+            !$('csRisk').textContent.includes('GBP')||!$('csRatio').textContent.includes('2.00'))
+          throw Error('position placement '+tool);
+        const [x,y]=handles.at(-3),target=$('csTarget').value;
+        c.onpointerdown({...tap,offsetX:x,offsetY:y});
+        c.onpointermove({...tap,offsetX:x,offsetY:y+(tool==='long'?-15:15)});
+        c.onpointerup(tap);
+        if(target===$('csTarget').value)throw Error('drag target');
+        $('csUndo').click();
+        if(target!==$('csTarget').value)throw Error('undo');
+        $('csRedo').click();
+        root.querySelector('[data-r="3"]').click();
+        if(!$('csRatio').textContent.includes('3.00'))throw Error('target preset');
+        $('csLots').value='.03';$('csLots').onchange();
+        $('csFilter').value='on';$('csFilter').onchange();
+        refresh();
+        if(root.scrollWidth>root.clientWidth+1||$('csWatch').disabled)throw Error('position layout');
+      }
+      if(calls.length!==2)throw Error('drawing triggered a request');
+      $('csWatch').click();
+      await Promise.resolve();
+      const plan=calls[2];
+      if(plan?.action!=='watch'||plan.lots!==.03||!plan.confirm_move||plan.side!=='Sell'||
+          !(plan.target<plan.points[0][1]&&plan.stop>plan.points[0][1]))throw Error('watch position');
+      tick.studio.XAUUSDm={...plan,phase:'alert',id:'plan',alert:'short',price:2000,expires:15630};
+      refresh();
+      if(!$('csPlan').textContent.includes('0.03 lot')||!$('csPlan').textContent.includes('SL '+plan.stop.toFixed(2)))
+        throw Error('drawn review');
+      tick.studio={};
+      tick.positions=[{source:'Aurum Instant Scalp',symbol:'XAUUSDm',opened:15590,side:'Sell',volume:.03,profit:1.5,
+                       entry:2000,stop:2001,target:1998}];
+      tick.studio_holds={XAUUSDm:{side:'Sell',opened:15590,as_of:15600}};
+      refresh();
+      if($('csHolding').hidden||$('csProgress').value!==80)throw Error('confirmed position');
+      $('csMarket').value='BTCUSDm';$('csMarket').onchange({target:$('csMarket')});
+      if(!$('csPosition').hidden)throw Error('symbol isolation');
+      $('csMarket').value='XAUUSDm';$('csMarket').onchange({target:$('csMarket')});
+      refresh();
+      if($('csLots').value!=='0.03'||$('csSelect').options.length!==3)throw Error('saved plans');
       if(root.scrollWidth>root.clientWidth+1)throw Error('overflow');
       document.body.dataset.verified=w;
     })().catch(e=>document.body.dataset.failure=e.message);

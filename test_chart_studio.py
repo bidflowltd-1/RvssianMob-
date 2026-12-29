@@ -150,3 +150,86 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(self.d.view(ACCOUNT)[self.s]['phase'], 'alert')
         self.d.clear()
         self.assertEqual(self.d.view(ACCOUNT), {})
+
+    def position(self, **fields):
+        self.body.update(shape='position', points=[[int(NOW)-60,2000.01]],stop=1999.01,
+                         target=2002.01,lots=.03,confirm_move=False)
+        self.body.update(fields)
+
+    def test_drawn_protections_and_size_are_exact_for_both_sides(self):
+        self.position()
+        for side,stop,target in [('Buy',1999.01,2002.01),('Sell',2001,1998)]:
+            if side=='Sell':
+                self.s='BTCUSDm'
+                self.position(symbol=self.s,side=side,event='breakout',points=[[int(NOW)-60,2000.02]],
+                              stop=stop,target=target)
+            orders,state=self.broker_cycle()
+            self.assertEqual(len(orders),1,self.d.items)
+            order=orders[0]
+            self.assertEqual((order['sl'],order['tp'],order['volume']),(stop,target,.03))
+            group=state['instant_demo_ledger'][self.key]['groups'][0]
+            self.assertEqual(group['studio_plan']['target'],target)
+            self.assertEqual(group['hold_seconds'],90)
+
+    def test_no_silent_resize_or_rounding(self):
+        for fields,flags in [({'lots':.015},{}), ({'lots':.12},{}), ({'stop':1999.011},{}),
+                             ({'lots':.04},{'max_lots':.02}), ({'target':2000.02},{}),
+                             ({'stop':1000},{}), ({},{'mode':2})]:
+            self.position(**fields)
+            orders,_=self.broker_cycle(**flags)
+            self.assertEqual(orders,[],(fields,self.d.items))
+
+    def test_invalid_position_plans(self):
+        for changes in [dict(stop=2001),dict(stop=2000.01),dict(target=1999),dict(lots=True),
+                        dict(lots=1.5),dict(lots=float('inf')),dict(confirm_move='yes'),dict(side='Sell')]:
+            self.position(**changes)
+            with self.assertRaises(ValueError):
+                self.d.command(ACCOUNT,self.body,NOW)
+
+    def test_buy_uses_ask_check_approval_is_immutable(self):
+        self.position()
+        self.d.command(ACCOUNT,self.body,NOW-4)
+        for sec,bid in [(-3,2000.25),(-2,2000.005)]:
+            self.assertEqual(self.sample(bid,sec)['phase'],'watch')
+        r=self.sample(2000,-1)
+        self.assertEqual(r['phase'],'alert')
+        self.assertIn('ask',r['reason'])
+        self.d.command(ACCOUNT,dict(self.body,action='approve',id=r['id'],alert=r['alert'],confirm='DEMO',
+                                     lots=.99,stop=123,target=9999),NOW)
+        self.sample(2000,0)
+        rule,candidate=self.submit.call_args.args
+        self.assertEqual((rule['lots'],rule['stop'],rule['target']),(.03,1999.01,2002.01))
+        self.assertEqual(candidate['distance'],1.)
+
+    def test_confirmed_reaction_requires_momentum_structure_and_freshness(self):
+        self.position(confirm_move=True)
+        self.d.command(ACCOUNT,self.body,NOW-1)
+        for t,bid in enumerate([2000.08,2000,2000.01,2000.03]):
+            self.assertEqual(self.sample(bid,t)['phase'],'watch')
+        r=self.sample(2000.04,4)
+        self.assertEqual(r['phase'],'alert')
+        self.assertIn('Momentum',r['reason'])
+        self.submit.assert_not_called()
+        self.assertEqual(self.sample(2000.3,5)['phase'],'done')
+        self.d.command(ACCOUNT,self.body,NOW+6)
+        self.sample(2000.05,7)
+        self.sample(2000,8)
+        self.sample(2000.01,9,stale=True)
+        for sec in range(10,14):
+            self.assertEqual(self.sample(2000+.01*(sec-9),sec)['phase'],'watch')
+        self.sample(2000,14)
+        for sec in range(15,28):
+            r=self.sample(2000,sec)
+        self.assertEqual(r['phase'],'done')
+        self.assertIn('12s',r['message'])
+
+    def test_chart_position_verification_on_live_feed(self):
+        self.position()
+        orders,state=self.broker_cycle()
+        pos=dict(symbol=self.s,ticket=101,opened=NOW,source='Aurum Instant Scalp',side='Buy')
+        report=dict(account=ACCOUNT[0],server=ACCOUNT[1],positions=[pos],sampled_at=NOW)
+        with patch.multiple(server,state=state,snapshot={'connection':'connected','account':dict(
+                account=ACCOUNT[0],server=ACCOUNT[1],connected=True,is_demo=True)},premium=Mock(return_value=True)):
+            self.assertEqual(server.member_feed(report)['studio_holds'][self.s]['strategy'],'studio')
+            pos['ticket']=999
+            self.assertFalse(server.member_feed(report)['studio_holds'])

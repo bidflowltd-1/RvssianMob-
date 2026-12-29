@@ -39,3 +39,26 @@
   #studioPanel .push {margin-left:0}
   #studioPanel .rules .card {scroll-margin-top:85px}
 }
+#studioPanel .toolbar [data-tool=long],#studioPanel .gain{color:var(--green)}
+#studioPanel .toolbar [data-tool=short],#studioPanel .loss{color:var(--red)}
+#studioPanel .toolbar [data-tool=long]{background:color-mix(in srgb,var(--green) 9%,transparent)}
+#studioPanel .toolbar [data-tool=short]{background:color-mix(in srgb,var(--red) 9%,transparent)}
+#studioPanel .chartTools{padding:8px 12px;background:var(--surface-inset);border-top:1px solid var(--line)}
+#studioPanel .chartTools button,#studioPanel .presets button{min-height:29px;font-size:12px;padding:4px 7px}
+#studioPanel .presets{margin:5px 0 12px}
+#studioPanel .estimate{background:var(--surface-inset);border:1px solid var(--line);border-radius:10px;padding:11px;line-height:1.75}
+#studioPanel .estimate strong{color:var(--gold)}
+#studioPanel .estimate b{letter-spacing:1.3px;font-size:11px}
+#studioPanel .estimate span{font-size:12px;font-weight:600}
+#studioPanel .holding{display:grid;gap:4px;padding:10px 16px;font-size:13px}
+#studioPanel .holding progress{accent-color:var(--gold);height:5px;width:100%}
+#studioPanel.focus{position:fixed;inset:0;z-index:2000;border:0;border-radius:0;overflow:auto;background:var(--paper)}
+#studioPanel.focus .stage{min-height:calc(100dvh - 265px)}
+#studioPanel.focus .toolbar{position:sticky;top:0;z-index:2;background:var(--paper)}
+#studioPanel .rules{max-height:clamp(645px,86dvh,1080px);overflow:auto;scrollbar-width:thin}
+#studioPanel .rules input[type=number]{padding-inline:7px}
+@container (max-width:850px){
+  #studioPanel .rules{max-height:none}
+  #studioPanel.focus .stage{min-height:55dvh}
+  #studioPanel .estimate .push{margin-left:auto}
+}

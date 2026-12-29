@@ -708,6 +708,12 @@ def member_feed(data):
     if allowed:
         result['studio']=studio.view(pair)
         result['studio_demo']=bool(current.get('is_demo'))
+        if (result['studio_demo'] and data.get('positions') and isinstance(data.get('sampled_at'),(float,int))
+                and not data.get('stale') and not data.get('error')):
+            from instant_cards import describe
+            groups=state.get('instant_demo_ledger',{}).get(instant_demo.identity(pair),{}).get('groups',[])
+            cards=describe(groups,data['positions'],data.get('sampled_at'))
+            result['studio_holds']={s:c for s,c in cards.items() if c['strategy']=='studio'}
     if not allowed and data.get('scalp'):
         scalp=data['scalp']
         result['scalp']=dict(scalp,markets={symbol:{k:v for k,v in item.items() if k not in ('trendline','triangle','triangle_levels')}
@@ -1073,16 +1079,19 @@ def submit_studio(pair,status,rule,candidate):
     policy=instant_risk_settings({},prefs)
     # Never opt the chart into an elevated daily allowance or larger lots.
     policy.update(demo_budget=None,auto_reduce=False)
-    if min(prefs.get('max_lot') or .01,prefs.get('group_lots') or .01,state.get('max_lots',.01)) < .01:
-        raise ValueError('The current lot cap is below 0.01.')
-    if candidate['price']<=candidate['distance']:
+    lots=rule.get('lots',.01)
+    cap=min(prefs.get('max_lot') or instant_demo.DEFAULT_POSITION_LIMIT,
+            prefs.get('group_lots') or instant_demo.DEFAULT_GROUP_LOTS,state.get('max_lots',.01))
+    if lots>cap:
+        raise ValueError(f'The requested {lots:g} lots exceed the current {cap:g} lot cap.')
+    if rule['shape']!='position' and candidate['price']<=candidate['distance']:
         raise ValueError('Choose a smaller stop distance.')
     def allowed():
         if time.time()>=rule['deadline']:
             raise instant_demo.EntryWait('Chart approval timed out.')
         return premium(pair)
     return instant_demo.run(broker.for_symbol(candidate['symbol']),pair,candidate,rule['armed'],1,
-        state,write_state,log,max_lot=.01,group_lots=.01,sizing='fixed',entry_allowed=allowed,**policy)
+        state,write_state,log,max_lot=lots,group_lots=lots,sizing='fixed',entry_allowed=allowed,**policy)
 
 
 def service_instant_cycle():

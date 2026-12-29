@@ -231,9 +231,9 @@ def entry_tick(adapter,candidate,now):
         from chart_studio import matches
         rule=candidate['studio_rule']
         stamp=(getattr(tick,'time_msc',0) or 0)/1000 or tick.time
-        if (stamp < candidate['stamp'] or not matches(rule,stamp,tick.bid)
+        if (stamp < candidate['stamp'] or not matches(rule,stamp,tick.bid,tick.ask)
                 or abs(tick.bid-rule['trigger'])>.10*distance):
-            raise EntryWait('Chart setup no longer matches the broker bid.')
+            raise EntryWait('Chart setup no longer matches the broker quote.')
     moved=abs(price-candidate["price"])
     spread=tick.ask-tick.bid
     if not -1<=age<=MAX_AGE:
@@ -837,6 +837,17 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     target=price_round(entry+direction*distance*(RUNNER_TARGET if runner else .39),info,buy)
     deviation=10
     worst=entry+direction*(deviation*float(info.point)+.10*distance)
+    plan=candidate.get('studio_rule') or {}
+    drawn=plan.get('shape')=='position'
+    if drawn:
+        # A position drawing has absolute protections. Never substitute a scalp target.
+        stop,target=plan['stop'],plan['target']
+        increment=float(info.trade_tick_size)
+        if (not isfinite(increment) or increment<=0 or
+                any(abs(v/increment-round(v/increment))>1e-6 for v in (plan['points'][0][1],stop,target))):
+            raise EntryWait('Align entry, stop and target to the broker tick size.')
+        if (adaptive or runner or count!=1 or direction*(entry-stop)<=0 or direction*(target-worst)<=0):
+            raise EntryWait('Insufficient room for the drawn protections and fill allowance.')
     target_r=None
     if adaptive is True:
         target_r=2.0 if runner else 1.5
@@ -855,11 +866,16 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     if sized.get('daily_exhausted'):raise RuntimeError("Daily demo loss budget exhausted.")
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
+    if drawn and abs(volume-plan['lots'])>1e-9:
+        raise EntryWait('Broker step or risk limit would change the requested lots. Adjust the drawing.')
     count=sized['approved_count']
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
     # Display metadata travels with the existing reservation, with no extra writes.
     if target_r:group.update(exit_policy=ADAPTIVE_EXIT,target_r=target_r)
     group['entry_side']='Buy' if buy else 'Sell'
+    if drawn:
+        group['studio_plan']=dict(entry=plan['points'][0][1],stop=stop,target=target,lots=volume,
+                                  event=plan['event'],confirm_move=plan['confirm_move'])
     if candidate.get('studio_reason'):
         group['studio_reason']=candidate['studio_reason']
     if candidate.get('triangle_close'):
@@ -1077,6 +1093,9 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                     r.get("position_id")==position_id(p) for r in g.get("receipts",[]))),{})
         runner=bool(group.get("runner") and group.get("initial_distance",0)>0)
         cost_distance=group["initial_distance"] if runner else abs(p.tp-p.price_open)/.39
+        if group.get('studio_plan'):
+            # Scale the existing protective trail to original fill risk, independently of reward.
+            cost_distance=direction*(p.price_open-group['studio_plan']['stop'])
         movement=direction*(current-p.price_open)
         # Old extended groups retain their 180-second plan. A malformed new plan
         # cannot keep a ticket beyond the normal 90-second timeout.
