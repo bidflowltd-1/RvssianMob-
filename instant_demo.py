@@ -245,8 +245,11 @@ def entry_tick(adapter,candidate,now):
         raise EntryWait("Price moved beyond the risk allowance for this zone plan.")
     if spread>.20*distance:
         raise EntryWait(f"Spread widened to {spread:.5f}, above the {distance*.20:.5f} limit.")
-    if candidate.get('zone_entry') and not zones.in_zone(candidate['zone_context'],direction,price):
-        raise EntryWait("Price left the five-minute entry zone.")
+    if candidate.get('zone_entry') or candidate.get('structure_minutes'):
+        ctx=candidate['zone_context']
+        for minutes in (candidate.get('zone_minutes'),candidate.get('structure_minutes')):
+            if minutes is not None and not zones.confirmed(ctx,direction,tick.bid,tick.ask,minutes):
+                raise EntryWait(f"Price left the {minutes}m zone or lost the swing break.")
     return tick,price
 
 def position_id(p):
@@ -746,14 +749,15 @@ ADAPTIVE_LIMIT=300
 # Minimum gain and broker-confirmed stop lock in multiples of original fill risk.
 EXIT_GATES=((90,.45,.10),(150,.75,.35),(210,1.05,.60))
 
-def adaptive_exit(age,gain,locked,spread,*,zone_plan=False):
+def adaptive_exit(age,gain,locked,spread,*,zone_plan=False,structure_limit=None):
     """Continuously recheck progress, protection and retracement after each checkpoint."""
     limit=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
+    if zone_plan and structure_limit in zones.HORIZONS:limit=structure_limit
     if age>=limit:return f"{limit}s time limit"
     if age<HOLD:return None
     if not all(isfinite(n) for n in (gain,locked,spread)) or spread<0 or spread>.20:
         return "Extension ended because spread or quote quality failed"
-    gates=EXIT_GATES+zones.LATE_GATES if zone_plan else EXIT_GATES
+    gates=EXIT_GATES+zones.structure_gates(limit) if zone_plan else EXIT_GATES
     for seconds,min_gain,min_lock in reversed(gates):
         if age<seconds:continue
         if locked+1e-9<min_lock:return f"{seconds}s check · stop locked less than {min_lock:g}R"
@@ -805,6 +809,8 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         return "Waiting for a matching Instant profile."
     if candidate.get('zone_entry') and zone_plan is not True:
         return "Adaptive zones are off."
+    if candidate.get('zone_entry') and candidate.get('zone_minutes') not in (5,15,60):
+        return "Waiting for a verified zone timeframe."
     if zone_plan and (profile!='standard' or adaptive or candidate.get('studio_rule') or candidate.get('studio_reason')
                       or not zones.valid(candidate.get('zone_context'),candidate['stamp'])):
         return "Waiting for a fresh Standard zone plan."
@@ -867,12 +873,18 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             raise EntryWait('Align entry, stop and target to the broker tick size.')
         if (adaptive or runner or count!=1 or direction*(entry-stop)<=0 or direction*(target-worst)<=0):
             raise EntryWait('Insufficient room for the drawn protections and fill allowance.')
+    extension=None
+    if zone_plan and not candidate.get('triangle_close'):
+        extension=zones.extension(candidate['zone_context'],direction,tick.bid,tick.ask,worst,stop)
+        if extension:
+            hold,target_r=extension
+            candidate['structure_minutes']=zones.HORIZONS[hold][0]
     quick=zone_plan and target_r==.39
     if adaptive is True or (zone_plan and not quick):
         if not zone_plan:target_r=2.0 if runner else 1.5
         # Include the permitted adverse fill and rounded stop in the planned reward.
         target=price_round(worst+direction*target_r*abs(worst-stop),info,buy)
-        hold=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
+        if not extension:hold=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
     realized,totals=daily_totals(adapter)
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,realized)
     inputs['market_totals']=totals
@@ -891,8 +903,9 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
     # Display metadata travels with the existing reservation, with no extra writes.
     if target_r:group.update(exit_policy=zones.QUICK if quick else zones.POLICY if zone_plan else ADAPTIVE_EXIT,target_r=target_r)
+    if extension:group.update(exit_policy=zones.STRUCTURE,structure_minutes=candidate['structure_minutes'])
     if zone_plan:
-        group.update(zone_entry=bool(candidate.get('zone_entry')),zone_context=candidate['zone_context'],
+        group.update(zone_entry=bool(candidate.get('zone_entry')),zone_minutes=candidate.get('zone_minutes'),zone_context=candidate['zone_context'],
                      planned_stop=stop,planned_target=target)
     group['entry_side']='Buy' if buy else 'Sell'
     if drawn:
@@ -1127,19 +1140,25 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                    and movement>=.39*cost_distance and now-p.time<limit)
         if group.get("exit_policy")==zones.QUICK:
             cost_distance=group["initial_distance"]
-        zone_plan=group.get("exit_policy")==zones.POLICY
+        structure=group.get("exit_policy")==zones.STRUCTURE
+        structure_limit=zones.verified_limit(group) if structure else None
+        zone_plan=structure or group.get("exit_policy")==zones.POLICY
         adaptive=zone_plan or group.get("exit_policy")==ADAPTIVE_EXIT
         reason=None
         if adaptive:
             receipt=next(r for r in group["receipts"] if r.get("confirmed") and r.get("position_id")==position_id(p))
             cost_distance=direction*(p.price_open-receipt["sl"])
-            valid=(group.get("hold_seconds")==(zones.LIMIT if zone_plan else ADAPTIVE_LIMIT)
-                   and group.get("target_r") in (zones.TARGETS if zone_plan else (1.5,2.))
+            plan_valid=(structure_limit is not None and group['planned_stop']==receipt['sl']
+                        and group['planned_target']==receipt['tp'] and group['entry_side']==('Buy' if buy else 'Sell') if structure else
+                        group.get("hold_seconds")==(zones.LIMIT if zone_plan else ADAPTIVE_LIMIT)
+                        and group.get("target_r") in (zones.TARGETS if zone_plan else (1.5,2.)))
+            valid=(plan_valid
                    and isfinite(cost_distance) and cost_distance>0 and p.type==receipt["side"]
                    and p.sl>0 and p.tp>0 and abs(p.tp-receipt["tp"])<=receipt["tick_size"]/2)
             if valid:
                 reason=adaptive_exit(now-p.time,movement/cost_distance,
-                    direction*(p.sl-p.price_open)/cost_distance,(tick.ask-tick.bid)/cost_distance,zone_plan=zone_plan)
+                    direction*(p.sl-p.price_open)/cost_distance,(tick.ask-tick.bid)/cost_distance,
+                    zone_plan=zone_plan,structure_limit=structure_limit)
             elif now-p.time>=HOLD:reason="Adaptive plan or broker protection could not be verified"
             else:continue
         if reason or (not adaptive and now-p.time>=HOLD and not protected):
@@ -1178,6 +1197,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                     # More space at speed. Tighten again as the target approaches.
                     gain=movement/cost_distance
                     gap=.20 if gain>=group["target_r"]*.85 else .35 if gain>=.75 else .25
+                    if structure_limit:gap=zones.trail_gap(gain,group['target_r'])
                 else:gap=.30 if runner and movement>=.54*cost_distance else .15
                 proposed=price_round(current-direction*gap*cost_distance,info,not buy)
                 minimum=max(info.trade_stops_level,getattr(info,"trade_freeze_level",0))*info.point

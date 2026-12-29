@@ -40,6 +40,11 @@ base.strategy='zone';base.limit=480;base.gates=[{seconds:300,gain:1.25,lock:.85}
 assert.equal(read('GoldStrategy'),'Zone recovery');
 assert.equal(read('GoldRemaining'),'05:58 left');
 assert.match(read('GoldCheckpoint'),/178s.*1.25R.*0.85R/);
+base.limit=10800;draw();
+assert.equal(read('GoldRemaining'),'02:57:58 left');
+assert.match(read('GoldPlan'),/3h max/);
+base.limit=1800;draw();
+assert.equal(read('GoldRemaining'),'27:58 left');
 now=1022;draw();assert.equal(read('GoldRemaining'),'');assert.equal(read('BtcSupport'),'');
 now=1000;data.holds.BTCUSDm.levels=null;draw();
 assert.equal(read('BtcSupport'),'');assert.match(read('BtcContext'),/unavailable/);

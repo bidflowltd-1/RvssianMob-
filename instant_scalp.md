@@ -4,11 +4,15 @@
 
 While disarmed, select **Standard → Trade plan → Adaptive zones** before confirming a demo session. The choice applies to that session only. Original exits remain the default. The separate Adaptive TP setting retains its five-minute limit. Chart Studio drawings and Superficial Mode use their own rules.
 
-Normal entries still have priority, followed by enabled M2 triangle entries. If neither qualifies, Aurum checks for a recovery in the five-minute midpoint range. A Buy needs the ask in the lower half, a positive five-minute move and a negative two-minute move. A Sell needs the bid in the upper half with the directions reversed. Each needs a 30-second impulse of at least 0.20 times the baseline stop distance and the usual spread, quote quality and model checks. Quote pressure, efficiency and range position must agree over the last minute or the last 20 seconds. A quote leaving the zone cancels any remaining submissions for that recovery. The dashboard reports these fills separately from normal signals.
+Normal entries still have priority, followed by enabled M2 triangle entries. If neither qualifies, Aurum checks for a recovery inside the 5, 15 or 60-minute range. A Buy needs the ask in the lower half, an upward trend and a negative two-minute move. A Sell needs the bid in the upper half with the directions reversed. Each needs a 30-second impulse of at least 0.20 times the baseline stop distance and the usual spread, quote quality and model checks. Quote pressure, efficiency and range position must agree over the last minute or the last 20 seconds. The last three ten-second windows must show a retest, a defended low or high and an executable break of the retest range. Leaving the selected zone or losing the break cancels remaining submissions for that recovery.
+
+The five-minute trend uses the signed midpoint move. Larger ranges use completed minutes of sampled midpoint quotes, excluding the initial partial minute. Aurum divides each range into thirds. For a Buy, the middle third must make a higher high and higher low than the first, and the final third must hold above the first low. Sells reverse these conditions. An account switch or quote gap over ten seconds clears the bars. Ordinary signals remain available during the longer warm-up.
 
 The stop uses the last 20 seconds of bid lows or ask highs with a buffer for spread and volatility. Its planned distance stays between 65% and 100% of the original volatility distance, subject to spread and broker checks. Sizing uses the actual rounded stop and adverse fill allowance. A quick scalp keeps the 0.39R target and 90-second limit when there is less than 1.5R of room to the five-minute extreme. Otherwise the planned target steps from 1.5R to 2R, 2.5R or 3R with available room. A validated runner has a minimum 2R target. Extended targets include adverse fill allowance, so they can lie beyond the observed extreme. R measures initial risk distance. Targets are set when submitting and trailing stops only tighten.
 
-Longer holds require both executable progress and a confirmed broker stop. These checks continue between checkpoints. An excessive spread, retracement toward the stop or failed progress check ends the extension. The maximum is 480 seconds. Broker stops and targets remain active if the host disconnects. Timed exits require the connected host.
+The usual extended plan has an eight-minute ceiling. A normal or recovery trade with a confirmed swing break in a larger favorable zone can qualify for 30 minutes with 15-minute structure and 3R of room, or three hours with 60-minute structure and 5R of room. The stop must fit inside the larger range and the target must have room from the adverse fill estimate. The longest qualifying plan wins. Saved plans retain their original time limits.
+
+Beyond 90 seconds, Aurum checks executable progress, spread and the broker-confirmed stop continuously. A retracement toward the protected stop can also end an extension. Only checkpoints preceding the selected time limit apply. Broker stops and targets remain active if the host disconnects. Timed exits require the connected host.
 
 | Age | Minimum gain | Minimum profit protected by stop |
 | --- | --- | --- |
@@ -17,6 +21,11 @@ Longer holds require both executable progress and a confirmed broker stop. These
 | 210s | 1.05R | 0.60R |
 | 300s | 1.25R | 0.85R |
 | 390s | 1.55R | 1.10R |
+| 8 min | 1.75R | 1.25R |
+| 15 min | 2.00R | 1.50R |
+| 30 min | 2.50R | 2.00R |
+| 1 hour | 3.00R | 2.50R |
+| 2 hours | 3.50R | 3.00R |
 
 There is no extra waiting period. Gold and Bitcoin keep separate approvals and cooldowns. An open group still occupies its own market. Shared risk controls, daily limits and receipt checks apply throughout. The existing historical exit benchmark evaluates a different policy.
 

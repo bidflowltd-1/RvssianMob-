@@ -41,7 +41,7 @@ def describe(groups, positions, as_of):
         if g.get('studio_reason'):
             reason=g['studio_reason']
         elif g.get('zone_entry'):
-            reason=('Discount buy' if side=='Buy' else 'Premium sell')+' · five-minute range with a two-minute pullback and renewed momentum.'
+            reason=('Discount buy' if side=='Buy' else 'Premium sell')+f" · {g.get('zone_minutes') or 5}m zone after a two-minute pullback and swing break."
         elif triangle:
             reason=('Price bounced from M2 support' if side=='Buy' else 'Price reversed at M2 resistance')
             reason+=' with aligned live momentum and spread checks.'
@@ -57,6 +57,11 @@ def describe(groups, positions, as_of):
         if type(limit) is not int or limit not in (90,120,180):limit=None
         target=g.get('target_r') if g.get('exit_policy')==ADAPTIVE_EXIT else None
         gates=[]
+        extended=zones.verified_limit(g)
+        if extended:
+            limit=extended
+            gates=[dict(seconds=t,gain=gain,lock=lock) for t,gain,lock in EXIT_GATES+zones.structure_gates(limit)]
+            reason+=f" {g['structure_minutes']}m structure · {g['target_r']:g}R · initial SL {g['planned_stop']} · TP {g['planned_target']}."
         if g.get('exit_policy')==zones.QUICK:
             reason+=f" Quick zone plan · 0.39R · initial SL {g.get('planned_stop')} · TP {g.get('planned_target')}."
         if g.get('exit_policy')==zones.POLICY and g.get('hold_seconds')==zones.LIMIT and g.get('target_r') in zones.TARGETS:

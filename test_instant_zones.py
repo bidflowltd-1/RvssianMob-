@@ -16,6 +16,7 @@ SYMBOL='XAUUSDm'
 
 def sample(side=1):
     ctx=dict(low=1998.,high=2004.,support=1999.6,resistance=2000.4,stamp=NOW)
+    ctx.update(break_buy=1999.95,break_sell=2000.06)
     if side<0:ctx.update(low=1996.,high=2002.)
     f=dict(vector=[side*.5,-side*.75,side*.25,side*.3,side*.2,.01],
            distance=1.,changes=40,efficiency=side*.4,spread_shock=1.)
@@ -23,6 +24,81 @@ def sample(side=1):
 
 
 class ZoneTests(unittest.TestCase):
+    def test_only_completed_minutes_without_gaps_count(self):
+        for side in (1,-1):
+            tracker=zones.MinuteRange()
+            tracker.observe(59,100,100)
+            for i in range(1,16):
+                price=100+side*([0,4,2][(i-1)//5])
+                tracker.observe(i*60,price-1,price-1)
+                tracker.observe(i*60+59,price+1,price+1)
+            self.assertEqual(tracker.levels(),{})
+            tracker.observe(960,900,900)
+            area=tracker.levels()['15']
+            self.assertEqual(area['side'],side)
+            self.assertLess(abs(area['high']-100),6)
+            tracker.observe(1080,100,100)
+            self.assertEqual(tracker.levels(),{})
+
+    def test_retest_must_hold_and_executable_quote_break_out(self):
+        def history(final):
+            return [(NOW-29+i,p,p+.01) for i,p in enumerate([100]*10+[99]*10+final)]
+        ctx=zones.context(history([99.3]*10))
+        self.assertTrue(zones.confirmed(ctx,1,99.3,99.31))
+        self.assertFalse(zones.confirmed(ctx,1,99.,99.01))
+        broken=zones.context(history([98.99]+[99.3]*9))
+        self.assertFalse(zones.confirmed(broken,1,99.3,99.31))
+
+    def test_larger_discounts_require_aligned_structure_and_model(self):
+        for side in (1,-1):
+            q,ctx=sample(side)
+            q['features']['vector'][2]=-side
+            ctx['levels']={'60':dict(side=side,low=1998 if side==1 else 1980,high=2020 if side==1 else 2002)}
+            self.assertEqual(scalp.zone_signal(SYMBOL,q,ctx)['zone_minutes'],60)
+            self.assertIsNone(scalp.zone_signal(SYMBOL,dict(q,model=[-5.]+[0.]*6),ctx))
+            ctx['levels']['60']['side']=-side
+            self.assertIsNone(scalp.zone_signal(SYMBOL,q,ctx))
+
+    @patch('time.time',return_value=NOW)
+    def test_minutes_and_hours_stay_protected_across_restart(self,clock):
+        for side in (1,-1):
+            for limit,(minutes,reward) in zones.HORIZONS.items():
+                q,ctx=sample(side)
+                ctx['levels']={str(minutes):dict(side=side,low=1998 if side==1 else 1980,high=2020 if side==1 else 2002)}
+                c=dict(scalp.zone_signal(SYMBOL,q,ctx),zone_context=ctx)
+                state={}
+                a=Adapter()
+                demo.run(a,ACCOUNT,c,NOW-1,1,state,Mock(),Mock(),zone_plan=True)
+                state=json.loads(json.dumps(state))
+                group=demo.ledger(state,ACCOUNT)['groups'][0]
+                self.assertEqual(zones.verified_limit(group),limit)
+                self.assertIsNone(zones.verified_limit(dict(group,structure_minutes=0)))
+                self.assertEqual(group['target_r'],reward)
+                p=a.mt5.positions[0]
+                risk=side*(p.price_open-p.sl)
+                card=instant_cards.describe([group],[dict(symbol=SYMBOL,ticket=p.ticket,
+                    source='Aurum Instant Scalp',side=group['entry_side'],opened=NOW)],NOW+1)[SYMBOL]
+                self.assertEqual(card['limit'],limit)
+                self.assertEqual(card['gates'][-1]['seconds'],900 if minutes==15 else 7200)
+                for gate in card['gates']:
+                    age=gate['seconds']
+                    self.assertIn('stop',demo.adaptive_exit(age,gate['gain'],gate['lock']-.01,
+                        .01,zone_plan=True,structure_limit=limit))
+                for age,gain in [(50,.6),(90,.7),(140,.95),(150,1.05),(200,1.25),(210,1.3),
+                                 (270,1.5),(300,1.6),(370,1.85),(390,1.9),(480,2.),
+                                 (800,2.25),(900,2.3),(1799,2.8),(1800,2.85),(3500,3.3),(3600,3.4),
+                                 (7100,3.9),(7200,4.),(10799,4.1),(10800,4.1)]:
+                    tick=a.mt5.tick
+                    tick.time=NOW+age
+                    tick.bid=p.price_open+side*gain*risk-(.01 if side<0 else 0.)
+                    tick.ask=tick.bid+.01
+                    before=p.sl
+                    demo.manage(a,ACCOUNT,state,Mock(),Mock(),NOW+age)
+                    self.assertGreaterEqual(side*(p.sl-before),0)
+                    self.assertEqual(len(a.mt5.positions),int(age<limit),(limit,age))
+                    if age==limit:break
+                self.assertEqual(group['timed_exits'][0]['reason'],f'{limit}s time limit')
+
     def test_range_uses_only_trailing_quotes(self):
         h=[(NOW+t,b,b+.2) for t,b in [(-301,100),(-300,10),(-21,40),(-20,20),(0,30)]]
         ctx=zones.context(h)

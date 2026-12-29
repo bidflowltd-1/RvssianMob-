@@ -75,11 +75,12 @@ def features(history):
                 distance=distance, spread=spread, pressure=pressure,
                 efficiency=efficiency, spread_shock=spread_shock, changes=len(changes))
 
-def entry_factors(f, *, pullback=False):
+def entry_factors(f, *, structure=None):
     """All six checks must agree. Quote pressure is a proxy, not exchange order flow."""
     short,medium,long,pressure,location,spread=f['vector']
     # Only the supplemental zone setup permits a countertrend two-minute leg.
-    direction=1 if short>0 and (pullback or medium>0) and long>0 else -1 if short<0 and (pullback or medium<0) and long<0 else 0
+    direction=1 if short>0 and medium>0 and long>0 else -1 if short<0 and medium<0 and long<0 else 0
+    if structure is not None:direction=structure
     checks={
         'Trend alignment': bool(direction),
         'Recent impulse': bool(direction and direction*short>=.20),
@@ -94,20 +95,25 @@ def entry_factors(f, *, pullback=False):
 def zone_signal(symbol,q,ctx):
     """An extra entry during a two-minute retracement, never a retry of a veto."""
     f=q['features']
-    side,checks=entry_factors(f,pullback=True)
-    if not side or side*f['vector'][1]>=0:return None
+    short,medium,long=f['vector'][:3]
+    if short*medium>=0 or abs(short)<.20:return None
+    side=1 if short>0 else -1
     price=q['ask'] if side==1 else q['bid']
-    if not instant_zones.in_zone(ctx,side,price):return None
+    frames=(5,15,60) if side*long>0 else (15,60)
+    minutes=next((m for m in frames if instant_zones.confirmed(ctx,side,q['bid'],q['ask'],m)),None)
+    if minutes is None:return None
+    # The selected range supplies the trend. Keep original features for model scoring.
+    _,checks=entry_factors(f,structure=side)
     if not all(checks.values()):
         # The first part of the last minute may still be the sell-off/rally.
         # Test the recovery on its own while keeping the impulse and cost gates.
         if ctx.get('changes',0)<8:return None
         recent=dict(f,changes=ctx['changes'],efficiency=ctx['efficiency'],
                     vector=[*f['vector'][:3],ctx['pressure'],ctx['location'],f['vector'][5]])
-        if not all(entry_factors(recent,pullback=True)[1].values()):return None
+        if not all(entry_factors(recent,structure=side)[1].values()):return None
     if q['model'] and predict(q['model'],vector(f,side))<RUNNER_THRESHOLD:return None
     return dict(symbol=symbol,account=q['account'],stamp=q['stamp'],direction=side,
-                distance=f['distance'],price=price,zone_entry=True,runner=False)
+                distance=f['distance'],price=price,zone_entry=True,zone_minutes=minutes,runner=False)
 
 def vector(f, direction):
     return [1., *(direction*x for x in f["vector"][:5]), f["vector"][5]]
@@ -367,6 +373,7 @@ class Engine:
         self.runner_count=0
         self.runner_score=None
         self.history=deque(maxlen=2400)
+        self.zone_minutes=instant_zones.MinuteRange()
         self.pending=[]
         self.last_observation=None
         self.model=None
@@ -402,6 +409,7 @@ class Engine:
         self.runner_score=None
         self.stream_reset=dict(at=now,reason=reason.split(';')[0] if self.account else 'Scanner started')
         self.history.clear()
+        self.zone_minutes=instant_zones.MinuteRange()
         self.factor_trace.clear()
         self.pending=[]
         self.last_observation=None
@@ -539,6 +547,7 @@ class Engine:
             self.path=None
         self.candidate=None
         self.history.append(q)
+        self.zone_minutes.observe(*q)
         while self.history and stamp-self.history[0][0]>310:
             self.history.popleft()
         if not self.batch:
@@ -756,7 +765,7 @@ class SymbolObserver:
                 if getattr(engine,'triangle_quote',None) and execution['readiness']['available']:
                     execution['triangle_quote']=engine.triangle_quote
                 if getattr(self.journal,'zones',False) is True and execution['readiness']['evaluated']:
-                    ctx=execution['zone_context']=instant_zones.context(engine.history)
+                    ctx=execution['zone_context']=instant_zones.context(engine.history,engine.zone_minutes)
                     if execution.get('triangle_quote'):
                         execution['zone_signal']=zone_signal(self.symbol,engine.triangle_quote,ctx)
                 with self.lock:
@@ -765,8 +774,11 @@ class SymbolObserver:
                 report=engine.snapshot(enabled,count)
                 if execution.get('zone_context'):
                     ctx=execution['zone_context']
-                    report['zones']=dict(account=engine.account,stamp=ctx['stamp'],low=ctx['low'],high=ctx['high'],
-                                         recovery=(execution.get('zone_signal') or {}).get('direction'))
+                    recovery=execution.get('zone_signal') or {}
+                    minutes=recovery.get('zone_minutes',5)
+                    area=ctx if minutes==5 else ctx['levels'][str(minutes)]
+                    report['zones']=dict(account=engine.account,stamp=ctx['stamp'],low=area['low'],high=area['high'],
+                                         minutes=minutes,recovery=recovery.get('direction'))
                 # Research only, after execution publication. Never feed results to order logic.
                 if v3 is not None:
                     try:
