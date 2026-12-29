@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Chart Studio offline interaction tests</title>
+<link rel="stylesheet" href="../studio.css">
+<style>
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+label,input,select {display:block;width:100%}
+#studioPanel {width:1350px}
+</style>
+<div id="studioPanel"></div>
+<script src="../studio.js"></script>
+<script>
+(async()=>{
+  const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+  const owner='TEST:99',key=JSON.stringify(['aurum.chart.v1',owner,'XAUUSDm']);
+  const read=()=>JSON.parse(localStorage.getItem(key));
+  const start=1800000000,now=start+240*60*120;
+  const bars=Array.from({length:(now-start)/60},(_,i)=>[start+i*60,2000,2020,1980,2001]);
+  const quote={time_msc:now*1000,bid:2000,ask:2000.2,digits:3,trade_tick_size:.001};
+  const data={account:99,server:'TEST',premium_tools:true,quotes:{XAUUSDm:quote},studio:{}};
+  const el=id=>document.getElementById('cs'+id);
+  const chart=AurumStudio.create(document.querySelector('#studioPanel'),document.createElement('div'),async(url,body)=>{
+    check(!body&&url.startsWith('studio?'),'Unexpected API request');
+    return {account:owner,bars,server_time:now};
+  });
+  const update=()=>chart.update('studio','[99,"TEST"]',data,true,quote.time_msc/1000);
+  const c=document.querySelector('canvas'),ctx=c.getContext('2d');
+  // Synthetic events do not create a native pointer capture.
+  c.setPointerCapture=()=>{};
+  const event=(x,y)=>({offsetX:x,offsetY:y,pointerId:1,button:0,preventDefault(){}});
+  const down=(x,y)=>c.onpointerdown(event(x,y));
+  const move=(x,y)=>c.onpointermove(event(x,y));
+  const up=(x,y)=>c.onpointerup(event(x,y));
+  const arcs=[],labels=[];
+  for(const [name,log] of [['arc',arcs],['fillText',labels]]){
+    const fn=ctx[name].bind(ctx);
+    ctx[name]=(...args)=>{log.push(args);fn(...args)};
+  }
+  const clear=ctx.clearRect.bind(ctx);
+  ctx.clearRect=(...args)=>{arcs.length=labels.length=0;clear(...args)};
+  const range=()=>labels.filter(([v,x])=>x===c.clientWidth-69&&Number.isFinite(+v)).map(([v])=>+v).slice(0,8);
+  const span=()=>range()[7]-range()[0];
+  const plan=()=>read().shapes[read().index];
+  localStorage.removeItem(key);
+  localStorage.removeItem('aurum.layout.[99,"TEST"]');
+  update();await new Promise(r=>setTimeout(r,0));
+  for(const frame of [1,2,3,5,15,60,240]){
+    document.querySelector('[data-frame="'+frame+'"]').click();
+    await new Promise(r=>setTimeout(r,0));
+    for(const tool of ['long','short']){
+      document.querySelector('[data-tool="'+tool+'"]').click();
+      const y=(c.clientHeight-28)/2;
+      down(420,y);up(420,y);
+      check(arcs.length===3&&Math.abs(arcs[2][0]-420)<9,frame+'m misplaced '+tool);
+      const [[,tp],[,sl],[x,entry]]=arcs,initial=plan();
+      const grab=x+90;
+      down(grab,entry+2);move(grab,entry+2);up(grab,entry+2);
+      check(JSON.stringify(initial)===JSON.stringify(plan()),'click moved plan');
+      down(grab,entry+2);move(grab+58,entry-23);update();up(grab+58,entry-23);
+      const moved=plan();
+      check(Math.abs(arcs[2][0]-x-58)<8&&Math.abs(arcs[2][1]-entry+25)<1,'label jumped');
+      check(moved.points[0][0]>initial.points[0][0]&&Math.abs(moved.stop-initial.stop-moved.target+initial.target)<1e-6,'geometry');
+      el('Undo').click();check(JSON.stringify(initial)===JSON.stringify(plan()),'undo');
+      el('Redo').click();check(JSON.stringify(moved)===JSON.stringify(plan()),'redo');
+      const [[tx,ty],[sx,sy],[ex,ey]]=arcs;
+      down(ex+30,(ty+ey)/2);move(ex+60,(ty+ey)/2+12);
+      check(Math.abs(arcs[2][1]-ey-12)<1,'box drag');
+      c.onpointercancel(event(0,0));check(Math.abs(arcs[2][1]-ey)<1,'cancel');
+      down(sx,sy);move(sx+20,sy+10);up(sx+20,sy+10);
+      check(plan().stop!==moved.stop&&plan().target===moved.target,'independent SL');
+      down(tx,ty);up(tx,ty-10);
+      check(plan().target!==moved.target&&plan().points[0][0]===moved.points[0][0],'independent TP');
+      const before=span(),right=c.clientWidth-20;
+      c.onwheel({...event(right,y),deltaY:-100});
+      check(span()<before&&read().count===85,'wheel price scale');
+      update();check(span()<before,'refresh reset price scale');
+      down(right,y);move(right,y+100);up(right,y+100);
+      check(span()>before,'drag price scale');
+      c.ondblclick(event(right,y));check(span()===before,'auto scale');
+      el('Remove').click();
+    }
+  }
+  document.querySelector('[data-frame="60"]').click();
+  document.querySelector('[data-tool="long"]').click();
+  down(420,190);up(420,190);
+  const original=plan(),[left,mid]=arcs[2];
+  down(left,mid);move(left+50,mid+20);
+  c.onlostpointercapture(event(0,0));
+  check(arcs[2][0]===left&&arcs[2][1]===mid,'lost capture');
+  down(150,120);move(1250,120);up(1250,120);
+  check(!arcs.length,'off-screen plan stuck to edge');
+  el('Find').click();check(arcs.length===3,'find plan');
+  el('Reset').click();
+  c.onwheel({...event(420,mid),deltaY:-120});
+  check(read().count<85&&Math.abs(arcs[2][0]-left)<12,'anchored time zoom');
+  c.onwheel({...event(c.clientWidth-20,mid),deltaY:-120});
+  const beforeReplay=span();
+  await el('Replay').onclick();
+  check(el('Watch').disabled&&el('ReplayBox').hidden===false,'replay');
+  el('Exit').click();update();
+  check(span()===beforeReplay&&JSON.stringify(plan())===JSON.stringify(original),'restore live');
+  el('Layout').value='split';el('Layout').onchange();update();
+  await new Promise(r=>setTimeout(r,0));
+  const other=document.querySelector('.reference canvas');
+  other.onwheel({...event(other.clientWidth-10,150),deltaY:120});
+  check(document.querySelector('#cpAuto').getAttribute('aria-pressed')==='false','comparison scale');
+  el('Layout').value='one';el('Layout').onchange();update();
+  check(span()===beforeReplay,'independent axes');
+  el('Focus').click();el('Focus').click();
+  check(JSON.stringify(plan())===JSON.stringify(original),'focus lost plan');
+  document.body.textContent='PASS 14 plan and price scale scenarios, capture, navigation, focus, replay and comparison';
+})().catch(e=>document.body.textContent='FAIL '+e.stack);
+</script>

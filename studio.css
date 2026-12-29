@@ -55,10 +55,12 @@
 #studioPanel.focus{position:fixed;inset:0;z-index:2000;border:0;border-radius:0;overflow:auto;background:var(--paper)}
 #studioPanel.focus .stage{min-height:calc(100dvh - 265px)}
 #studioPanel.focus .toolbar{position:sticky;top:0;z-index:2;background:var(--paper)}
-#studioPanel .rules{max-height:clamp(645px,86dvh,1080px);overflow:auto;scrollbar-width:thin}
+#studioPanel .rules{min-height:0;max-height:clamp(420px,80dvh,1080px);overflow-y:auto;scrollbar-gutter:stable;scrollbar-color:var(--muted) var(--surface-inset)}
+#studioPanel.focus .rules{max-height:calc(100dvh - 120px)}
+#studioPanel canvas{user-select:none;-webkit-user-select:none}
 #studioPanel .rules input[type=number]{padding-inline:7px}
 @container (max-width:850px){
-  #studioPanel .rules{max-height:none}
+  #studioPanel .rules,#studioPanel.focus .rules{max-height:none}
   #studioPanel.focus .stage{min-height:55dvh}
   #studioPanel .estimate .push{margin-left:auto}
 }
