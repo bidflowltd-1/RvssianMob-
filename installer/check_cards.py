@@ -52,7 +52,7 @@ def check_cards(app):
                 '--dump-dom',page.as_uri()],capture_output=True,timeout=40,check=True)
             match=re.search(rb'<body data-verified="(\d+)"',result.stdout)
             assert match and (int(match[1])<600)==(width<600), ('Dashboard check failed',width,re.findall(rb'<body[^>]*>',result.stdout),result.stderr[-240:])
-            print('PASS: packaged Instant strategy cards and Chart Studio at',int(match[1]),'px')
+            print('PASS: packaged Instant cards, Chart Studio drawings, comparison charts, overlays and 4h Bar Replay at',int(match[1]),'px')
 
 
 def studio_fixture(app):
@@ -66,13 +66,18 @@ def studio_fixture(app):
       const root=$('studioPanel'),banner=$('chartAlerts'),calls=[];
       const api=async(path,body)=>{
         if(body)calls.push(body);
+        if(path.includes('deep=1'))return {account:'Demo:42',bars:Array.from({length:4800},(_,i)=>{
+          const base=1900+Math.floor(i/240);
+          return [14400+i*60,base,base+3,base-2,base+1];
+        })};
         return {account:'Demo:42',bars:Array.from({length:160},(_,i)=>[6000+i*60,2000,2003,1997,2001])};
       };
       const desk=AurumStudio.create(root,banner,api);
       const tick={account:42,server:'Demo',premium_tools:true,studio_demo:true,studio:{},currency:'GBP',
         quotes:{XAUUSDm:{bid:2000,ask:2000.01,digits:2,time_msc:15600000,trade_tick_size:.01,
           trade_tick_value_loss:.82,trade_tick_value_profit:.81,volume_step:.01,volume_min:.01}}};
-      const refresh=()=>desk.update('studio','[42,"Demo"]',tick,true,15600);
+      let clock=15600;
+      const refresh=()=>desk.update('studio','[42,"Demo"]',tick,true,clock);
       refresh();
       await Promise.resolve();
       root.querySelector('[data-frame="3"]').click();
@@ -144,6 +149,53 @@ def studio_fixture(app):
       $('csMarket').value='XAUUSDm';$('csMarket').onchange({target:$('csMarket')});
       refresh();
       if($('csLots').value!=='0.03'||$('csSelect').options.length!==3)throw Error('saved plans');
+      await Promise.resolve();
+      const tool=name=>root.querySelector('.primaryPane [data-tool="'+name+'"]').click();
+      const tapAt=(x,y)=>{
+        const point={button:0,offsetX:(c.clientWidth-76)*x,offsetY:(c.clientHeight-28)*y};
+        c.onpointerdown(point);c.onpointerup(point);
+      };
+      tool('fib');tapAt(.47,.62);tapAt(.61,.35);
+      if($('csBoundary').hidden||$('csEdge').options.length!==7)throw Error('fib selection');
+      $('csDistance').value='3';$('csDistance').oninput();$('csWatch').click();
+      await Promise.resolve();
+      if(calls.at(-1).shape!=='level'||calls.at(-1).distance!==3)throw Error('fib boundary watch');
+      tool('channel');tapAt(.45,.55);tapAt(.6,.44);tapAt(.65,.7);
+      if($('csThird').hidden||$('csEdge').options.length!==3)throw Error('channel selection');
+      $('csDistance').value='2';$('csDistance').oninput();$('csWatch').click();
+      await Promise.resolve();
+      if(calls.at(-1).shape!=='line'||calls.at(-1).points.length!==2)throw Error('channel boundary watch');
+      const before=calls.length;
+      tick.positions=[];tick.studio_holds={};
+      tick.quotes.BTCUSDm={...tick.quotes.XAUUSDm,bid:30000,ask:30001};
+      $('csLayout').value='split';$('csLayout').onchange();refresh();await Promise.resolve();
+      if(root.dataset.layout!=='split'||$('cpMarket').value!=='BTCUSDm'||!$('cpBid').textContent.includes('30000')||
+          !$('cpWatch').disabled||!$('csBid').textContent.includes('2000'))throw Error('independent charts');
+      $('csLayout').value='stack';$('csLayout').onchange();refresh();
+      if(root.dataset.layout!=='stack'||root.scrollWidth>root.clientWidth+1)throw Error('stack layout');
+      clock=302400;tick.quotes.XAUUSDm.time_msc=clock*1000;refresh();
+      root.querySelector('.primaryPane [data-frame="240"]').click();await Promise.resolve();
+      $('csStructure').click();$('csLiquidity').click();refresh();
+      if($('csStudy').hidden||$('csStructure').getAttribute('aria-pressed')!=='true')throw Error('overlays');
+      await $('csReplay').onclick();
+      if($('csReplayBox').hidden||$('csSeek').max!=='20'||root.dataset.layout!=='one')throw Error('4h archive');
+      tapAt(.9,.5);
+      if($('csReplayTitle').textContent!=='REPLAY'||+$('csSeek').value>=20)throw Error('pick candle');
+      $('csSeek').value='6';$('csSeek').oninput({target:$('csSeek')});
+      if($('csBid').textContent!=='Close 1906.00'||$('csTape').textContent.includes('1919'))throw Error('future price');
+      tick.quotes.XAUUSDm.bid=8877;tick.quotes.XAUUSDm.ask=8877.01;refresh();
+      if($('csBid').textContent!=='Close 1906.00'||!$('csWatch').disabled)throw Error('replay isolation');
+      $('csNext').click();if($('csBid').textContent!=='Close 1907.00')throw Error('step');
+      $('csBack').click();if($('csBid').textContent!=='Close 1906.00')throw Error('rewind');
+      $('csSpeed').value='5';$('csPlay').click();$('csPlay').click();
+      $('csDate').value=new Date(14400*10*1000).toISOString().slice(0,16);$('csGo').click();
+      if($('csSeek').value!=='10')throw Error('date select');
+      tool('level');tapAt(.93,.45);
+      if($('csSelect').options.length!==1||$('csSelect').value!=='0')throw Error('replay annotation');
+      await $('csWatch').onclick();await $('csApprove').onclick();
+      if(calls.length!==before)throw Error('replay submission');
+      $('csExit').click();refresh();await Promise.resolve();
+      if($('csSelect').options.length!==5||root.dataset.layout!=='stack'||$('csBid').textContent!=='8877.00')throw Error('restore live');
       if(root.scrollWidth>root.clientWidth+1)throw Error('overflow');
       document.body.dataset.verified=w;
     })().catch(e=>document.body.dataset.failure=e.message);

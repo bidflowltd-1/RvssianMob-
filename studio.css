@@ -62,3 +62,31 @@
   #studioPanel.focus .stage{min-height:55dvh}
   #studioPanel .estimate .push{margin-left:auto}
 }
+#studioPanel .studioPane {container-type:inline-size;min-width:0}
+#studioPanel[data-layout=split] {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+#studioPanel .reference {background:var(--paper)}
+#studioPanel[data-layout=split] .reference {border-left:1px solid var(--line)}
+#studioPanel[data-layout=stack] .reference {border-top:2px solid var(--line)}
+#studioPanel .reference .layout {grid-template-columns:minmax(0,1fr)}
+#studioPanel .reference .rules,#studioPanel .reference .mainOnly,#studioPanel .primaryPane .referenceOnly,
+#studioPanel .reference [data-tool]:not([data-tool=pan]),#studioPanel .reference :is(#cpUndo,#cpRedo,#cpSnap,#cpHide,#cpFocus){display:none}
+#studioPanel .researchBar {padding:8px 12px;border-bottom:1px solid var(--line);background:var(--surface-inset)}
+#studioPanel .researchBar :is(button,select),#studioPanel .study button {font-size:12px;min-height:30px}
+#studioPanel .referenceOnly {margin-left:auto}
+#studioPanel .study {border-left:3px solid var(--gold)}
+#studioPanel .study b,#studioPanel .replayBox b {color:var(--gold)}
+#studioPanel .study details {margin:5px 0}
+#studioPanel .replayBox {border-block:1px solid var(--gold);padding:10px 14px;background:var(--active)}
+#studioPanel .replayBox .row {margin-bottom:6px}
+#studioPanel .replayBox :is(input,button,select) {font-size:12px;min-height:30px}
+#studioPanel .replayBox input[type=range] {accent-color:var(--gold);flex:1;min-width:100px;padding:0}
+#studioPanel .replayBox #csPlay {background:var(--accent);color:#19140c;min-width:72px}
+#studioPanel .replaying #csTime {color:var(--gold)}
+#studioPanel .replaying :is(#csWatch,#csReplay,#csLayout) {display:none}
+#studioPanel .replaying .stage {box-shadow:inset 0 0 0 1px var(--gold)}
+#studioPanel[data-layout=split] .layout {grid-template-columns:minmax(0,1fr)}
+#studioPanel[data-layout=split] .rules {max-height:none;border-top:1px solid var(--line);border-left:none}
+@media(max-width:1000px){
+  #studioPanel[data-layout=split] {grid-template-columns:minmax(0,1fr)}
+  #studioPanel[data-layout=split] .reference {border-left:0;border-top:2px solid var(--line)}
+}

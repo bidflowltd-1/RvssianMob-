@@ -13,7 +13,7 @@ from instant_demo import CONTRACTS, MAX_POSITION_LOTS, identity
 from trade_review import archive_path
 
 
-def history(pair, symbol, after):
+def history(pair, symbol, after, *, deep=False):
     if symbol not in CONTRACTS or after < 0 or after > 10**11:
         raise ValueError('Invalid chart request.')
     path = archive_path()
@@ -25,7 +25,7 @@ def history(pair, symbol, after):
             return []
         return list(db.execute(
             'SELECT t,o,h,l,c FROM candles JOIN chart_open USING(market,t) '
-            'WHERE market=? AND t>? ORDER BY t DESC LIMIT 2400', (market, after)))[::-1]
+            'WHERE market=? AND t>? ORDER BY t DESC LIMIT ?', (market, after, 36000 if deep else 2400)))[::-1]
 
 
 def number(x):

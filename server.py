@@ -1463,8 +1463,9 @@ class Handler(BaseHTTPRequestHandler):
             if not premium(pair):
                 self.reply(403,{'error':'Check Premium and the paired terminal.'});return
             try:
-                rows=chart_studio.history(pair,args['symbol'][0],int(args.get('after',['0'])[0]))
-                self.reply(200,dict(account=instant_demo.identity(pair),bars=rows))
+                rows=chart_studio.history(pair,args['symbol'][0],int(args.get('after',['0'])[0]),
+                                          deep=args.get('deep')==['1'])
+                self.reply(200,dict(account=instant_demo.identity(pair),bars=rows,server_time=time.time()))
             except (ValueError,KeyError,sqlite3.Error):
                 self.reply(400,{'error':'Chart history unavailable. Retrying.'})
             return

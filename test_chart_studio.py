@@ -233,3 +233,20 @@ class ChartTests(unittest.TestCase):
             self.assertEqual(server.member_feed(report)['studio_holds'][self.s]['strategy'],'studio')
             pos['ticket']=999
             self.assertFalse(server.member_feed(report)['studio_holds'])
+
+    def test_deep_history_separate_from_compact_chart_and_legacy_archive(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ,AURUM_DATA_DIR=root):
+            bars=[Obj(time=i*60,open=100+i,high=110+i,low=90+i,close=101+i) for i in range(1,36002)]
+            archive(ACCOUNT[::-1],self.s,bars[-2400:])
+            archive(ACCOUNT[::-1],self.s,bars)
+            # Deep loads backfill existing short archives without expanding the normal response.
+            self.assertEqual(len(history(ACCOUNT,self.s,0,deep=True)),36000)
+            self.assertEqual(len(history(ACCOUNT,self.s,0)),2400)
+            self.assertEqual(history((42,ACCOUNT[1]),self.s,0,deep=True),[])
+            self.assertEqual(history(ACCOUNT,'BTCUSDm',0,deep=True),[])
+            archive(ACCOUNT[::-1],'BTCUSDm',bars)
+            result=history(ACCOUNT,'BTCUSDm',0,deep=True)
+            self.assertEqual(len(result),36000)
+            self.assertEqual(result[0],(120,102,112,92,103))
+            self.assertEqual(result[-1][0],bars[-1].time)
+            self.assertEqual(history(ACCOUNT,'BTCUSDm',bars[-2].time),result[-1:])
