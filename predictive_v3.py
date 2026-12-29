@@ -105,6 +105,36 @@ def compare(records):
                 brier=round(sum(errors)/len(errors),4) if errors else None)
 
 
+def btc_sessions(rows):
+    """Estimate stressed 90s returns by four-hour UTC window from prior BTC paths."""
+    groups = [defaultdict(list) for _ in range(6)]
+    for t,x,y in rows:
+        if regime(x) != 'Elevated spread':
+            groups[int(t%DAY//14400)][int(t//DAY)].append(y[0]-STRESS)
+    sessions = []
+    for daily in groups:
+        n = sum(map(len,daily.values()))
+        totals = [sum(v) for v in daily.values()]
+        enough = n >= 25 and len(daily) >= 3
+        positive = sum(totals) > 0 and sum(v>0 for v in totals)*2 > len(daily)
+        sessions.append(dict(samples=n,take=enough and positive,
+            reason='Collecting paths' if not enough else
+            'Positive after costs' if positive else 'Inconsistent after costs'))
+    return sessions
+
+
+def btc_pick(sessions,t,x):
+    if regime(x) == 'Elevated spread':
+        return dict(take=False,reason='Elevated spread')
+    return sessions[int(t%DAY//14400)]
+
+
+def btc_results(records):
+    selected = [v for v,d in records if d['take']]
+    return dict(all=metrics([v for v,_ in records]),selected=metrics(selected),
+                stress=metrics([v-STRESS for v in selected]))
+
+
 def review(source,account,symbol,now):
     with closing(sqlite3.connect(Path(source).resolve().as_uri()+'?mode=ro',uri=True,timeout=.1)) as db:
         raw = db.execute("""SELECT moment,features,standard,extended FROM continuation_v1
@@ -120,20 +150,27 @@ def review(source,account,symbol,now):
         except (TypeError,ValueError,OverflowError):
             continue
         rows.append((t,x,(a,b)))
-    tests = []
+    tests,btc = [],[]
     days = 0
     for day in sorted({int(t//DAY) for t,_,_ in rows if t >= now-14*DAY}):
         start = day*DAY
-        model = train([r for r in rows if start-30*DAY<=r[0]<start-WINDOW][-3000:])
+        history = [r for r in rows if start-30*DAY<=r[0]<start-WINDOW][-3000:]
+        model = train(history)
         if not model:
             continue
+        sessions = btc_sessions(history) if symbol=="BTCUSDm" else None
         days += 1
         for t,x,y in rows:
             if start<=t<start+DAY and t>=now-14*DAY:
+                if sessions:
+                    btc.append((y[0],btc_pick(sessions,t,x)))
                 d = decide(model,x)
                 tests.append((y[0],d,y[int(d.get('hold')==180)]))
     past = [r for r in rows if r[0]>=now-30*DAY][-3000:]
-    return dict(compare(tests),test_days=days,paths=len(past),days=len({int(t//DAY) for t,_,_ in past})),train(past)
+    result = dict(compare(tests),test_days=days,paths=len(past),days=len({int(t//DAY) for t,_,_ in past}))
+    if symbol=="BTCUSDm":
+        result.update(btc=btc_results(btc),sessions=btc_sessions(past))
+    return result,train(past)
 
 
 class Study:
@@ -150,7 +187,11 @@ class Study:
         rows = self.db.execute("""SELECT standard,decision,chosen,best,worst FROM predictions
           WHERE account=? AND symbol=? AND stamp>=? AND standard IS NOT NULL ORDER BY stamp""",
           (self.account,self.symbol,self.last-30*DAY)).fetchall()
-        data = compare([(a,json.loads(d),b) for a,d,b,_,_ in rows])
+        decisions = [(a,json.loads(d),b) for a,d,b,_,_ in rows]
+        data = compare(decisions)
+        if self.symbol=="BTCUSDm":
+            # Older rows have no frozen session decision. Never label them retrospectively.
+            data['btc'] = btc_results([(a,d['btc']) for a,d,_ in decisions if 'btc' in d])
         if rows:
             data.update(best=sum(r[3] for r in rows)/len(rows),worst=sum(r[4] for r in rows)/len(rows))
         return data
@@ -187,6 +228,8 @@ class Study:
         current = None
         if signal and signal['stamp']==t and signal['account']==account and signal['symbol']==self.symbol:
             current = dict(decide(self.model,signal['x']),side=signal['direction'])
+            if self.symbol=="BTCUSDm" and self.model:
+                current['btc'] = btc_pick(self.replay['sessions'],t,signal['x'])
             if self.model and not self.path and t>=self.next_start:
                 side = signal['direction']
                 with self.db:
