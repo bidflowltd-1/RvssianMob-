@@ -163,7 +163,7 @@ def update_size_cache(account):
                 info=m.symbol_info(symbol)
                 if not info or info.currency_base!=base or info.currency_profit!='USD':continue
                 tick=instant_demo.quote(ad,now)
-                if realized is None:realized=broker.day_net()
+                if realized is None:realized,totals=instant_demo.daily_totals(broker)
                 estimates=[]
                 for direction in ([sample['direction']] if sample.get('direction') in (1,-1) else [1,-1]):
                     buy=direction==1
@@ -171,7 +171,17 @@ def update_size_cache(account):
                     stop=instant_demo.price_round(entry-direction*distance,info,not buy)
                     worst=entry+direction*(10*float(info.point)+.10*distance)
                     estimates.append(instant_demo.size_inputs(ad,a,state,info,m.ORDER_TYPE_BUY if buy else m.ORDER_TYPE_SELL,worst,stop,realized))
-                items[symbol]=dict(inputs=max(estimates,key=lambda x:x['loss_per_lot']),stamp=sample['stamp'])
+                inputs=max(estimates,key=lambda x:x['loss_per_lot'])
+                groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
+                reserved=own=0.
+                for group in groups:
+                    if group.get('outstanding'):
+                        risk=group['sized']['estimated_stop_loss']
+                        if not 0<risk<float('inf'):raise ValueError('Unknown reserved risk.')
+                        reserved+=risk
+                        if instant_demo.group_symbol(group)==symbol:own+=risk
+                inputs.update(market_totals=totals,reserved_risk=reserved,own_reserved=own)
+                items[symbol]=dict(inputs=inputs,stamp=sample['stamp'])
             except Exception:continue
         instant_demo.guard(broker,account)
     except Exception:items={}
@@ -205,14 +215,18 @@ def size_preview(account,options):
         inputs=item.get('inputs') if -1<=now-item.get('stamp',0)<=4 else None
         market=dict(options,count=market_count(options,symbol))
         market.pop('btc_count',None)
-        result[symbol]=instant_demo.size_result(inputs,**market,account_daily_limit=state.get('daily_limit',100))
+        result[symbol]=instant_demo.size_result(inputs,symbol=symbol,**market,account_daily_limit=state.get('daily_limit',100))
     return result
 
 def instant_risk_settings(body,preferences=None):
     prefs=preferences or {}
-    return instant_demo.risk_options(
+    policy=instant_demo.allocation_options(body.get('gold_share',prefs.get('gold_share')),
+                                           body.get('auto_reduce',prefs.get('auto_reduce',False)))
+    if body and (prefs.get('auto_reduce') or prefs.get('gold_share') is not None) and not {'auto_reduce','gold_share'}<=body.keys():
+        raise ValueError('Refresh Instant Scalp to confirm allocation and downsizing.')
+    return dict(policy,**instant_demo.risk_options(
         body.get('group_risk_percent',prefs.get('group_risk_percent',instant_demo.DEFAULT_GROUP_RISK_PERCENT)),
-        body.get('daily_risk_percent',prefs.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)))
+        body.get('daily_risk_percent',prefs.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT))))
 
 def instant_settings(body, account):
     preferences=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})

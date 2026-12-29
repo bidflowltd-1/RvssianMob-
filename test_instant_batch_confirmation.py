@@ -181,6 +181,45 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(m.sent[-1]['symbol'],'BTCUSDm')
 
 
+    def test_reduced_group_uses_one_approval_and_actual_count(self):
+        self.candidate(NOW)
+        self.arm.update(count=10,auto_reduce=True,gold_share=50)
+        self.adapter.day_totals=lambda:(-248.,{'XAUUSDm':-248.})
+        self.cycle(NOW)
+        orders=self.adapter.mt5.sent
+        self.assertEqual([r['volume'] for r in orders],[.01,.01])
+        group=self.state['instant_demo_ledger'][KEY]['groups'][0]
+        self.assertEqual((group['count'],group['sent'],group['sized']['requested_count']),(2,2,10))
+        self.assertEqual(server.instant_status()['batch_markets']['XAUUSDm']['remaining'],0)
+
+    def test_allocations_and_shared_guard(self):
+        raw=dict(minimum=.01,maximum=1,step=.01,equity=10000,balance=9976,realized=-24,
+                 market_totals={'BTCUSDm':-24},loss_per_lot=100,account_daily_limit=.5)
+        def size(symbol='BTCUSDm',reduce=True,**changes):
+            return demo.size_result(dict(raw,**changes),10,gold_share=50,symbol=symbol,auto_reduce=reduce)
+        self.assertEqual(size()['approved_count'],1)
+        self.assertEqual(size(reduce=False)['volume'],0)
+        self.assertEqual(size('XAUUSDm')['approved_count'],10)
+        self.assertEqual(size('XAUUSDm',reserved_risk=24)['approved_count'],2)
+        self.assertEqual(size('XAUUSDm',reserved_risk=26)['volume'],0)
+        self.assertEqual(size('XAUUSDm',account_daily_limit=.2)['volume'],0)
+        self.assertEqual(size(market_totals={'BTCUSDm':-25})['volume'],0)
+        with self.assertRaises(RuntimeError):size(market_totals=None)
+        for n in [0,100,False,1.5]:
+            with self.assertRaises(ValueError):demo.allocation_options(n)
+        with self.assertRaises(ValueError):demo.allocation_options(50,1)
+
+    def test_daily_deal_costs_and_account_result(self):
+        from broker import MT5Broker
+        from types import SimpleNamespace as Row
+        broker=object.__new__(MT5Broker)
+        broker.mt5=Mock(DEAL_TYPE_BUY=0,DEAL_TYPE_SELL=1)
+        broker.mt5.history_deals_get.return_value=[
+            Row(symbol='XAUUSDm',type=0,profit=5,commission=-1,swap=0,fee=-1),
+            Row(symbol='BTCUSDm',type=1,profit=-7,commission=-1,swap=-1,fee=0),
+            Row(type=2)]
+        self.assertEqual(broker.day_totals(),(-6,{'XAUUSDm':3,'BTCUSDm':-9}))
+
     def test_market_sizes_apply_to_simultaneous_entries(self):
         m=self.both(NOW)
         self.state['hub_demo']=True
