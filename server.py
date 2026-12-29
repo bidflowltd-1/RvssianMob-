@@ -178,6 +178,22 @@ def update_size_cache(account):
     size_cache.clear()
     size_cache[key]=dict(at=now,items=items)
 
+def market_count(settings,symbol):
+    # Legacy accounts stored only one count. Keep count as the Gold field.
+    count=settings.get('count',3)
+    return settings.get('btc_count',count) if symbol=='BTCUSDm' else count
+
+def instant_sizing(body,preferences):
+    count=body.get('count')
+    if 'btc_count' not in body and market_count(preferences,'BTCUSDm')!=market_count(preferences,'XAUUSDm'):
+        raise ValueError('Refresh Instant Scalp to confirm both group sizes.')
+    btc=body.get('btc_count',count)
+    args=(body.get('max_lot'),body.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),
+          body.get('sizing','auto'),body.get('auto_group',False))
+    gold=instant_demo.sizing_options(count,*args)
+    bitcoin=instant_demo.sizing_options(btc,*args)
+    return dict(gold,btc_count=btc,group_lots=max(gold['group_lots'],bitcoin['group_lots']))
+
 def size_preview(account,options):
     key=instant_demo.identity(account)
     now=time.time()
@@ -187,7 +203,9 @@ def size_preview(account,options):
     for symbol in instant_demo.CONTRACTS:
         item=size_cache.get(key,{}).get('items',{}).get(symbol,{})
         inputs=item.get('inputs') if -1<=now-item.get('stamp',0)<=4 else None
-        result[symbol]=instant_demo.size_result(inputs,**options,account_daily_limit=state.get('daily_limit',100))
+        market=dict(options,count=market_count(options,symbol))
+        market.pop('btc_count',None)
+        result[symbol]=instant_demo.size_result(inputs,**market,account_daily_limit=state.get('daily_limit',100))
     return result
 
 def instant_risk_settings(body,preferences=None):
@@ -198,10 +216,7 @@ def instant_risk_settings(body,preferences=None):
 
 def instant_settings(body, account):
     preferences=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
-    sizing=body.get('sizing','auto')
-    options=instant_demo.sizing_options(body.get('count'),body.get('max_lot'),
-                body.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing,
-                body.get('auto_group',False))
+    options=instant_sizing(body,preferences)
     options.update(instant_risk_settings(body,preferences))
     profile=body.get('profile',preferences.get('profile','standard'))
     if profile not in PROFILES:raise ValueError('Choose Standard or Superficial Mode.')
@@ -274,7 +289,7 @@ def instant_status():
     if all(account):
         prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
         selected=instant_demo_arm if instant_demo_arm.get('account')==account else prefs
-        report.update(adaptive=selected.get('adaptive',False),count=selected.get('count',3),max_lot=selected.get('max_lot'),
+        report.update(btc_count=market_count(selected,'BTCUSDm'),adaptive=selected.get('adaptive',False),count=selected.get('count',3),max_lot=selected.get('max_lot'),
                       profile=selected.get('profile','standard'),triangle=selected.get('triangle',False),
                       triangle_status=selected.get('triangle_status') if report['armed'] else None)
         day_limit=instant_demo.configured_day_limit(state,account)
@@ -312,7 +327,9 @@ def instant_status():
         report['batch_confirmation']=next((r for r in markets.values() if r['id'] and r['sent']),None)
         now=time.time()
         minute,day=instant_demo.budget({'groups':groups},now)
-        report['timing']=instant_timing(book,groups,now,report['count'],day_limit)
+        report['market_timing']={symbol:instant_timing(book,groups,now,market_count(report,symbol),day_limit)
+                                 for symbol in instant_demo.CONTRACTS}
+        report['timing']=report['market_timing']['XAUUSDm']
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=day_limit)
         report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','target_r','triangle_close','timed_exits')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
@@ -493,7 +510,7 @@ def process_instant(account):
             previous_count=len(groups)
             try:
                 message=instant_demo.run(broker.for_symbol(symbol),account,candidate,
-                    armed,instant_demo_arm['count'],state,write_state,log,profile=profile,
+                    armed,market_count(instant_demo_arm,symbol),state,write_state,log,profile=profile,
                     independent=True,adaptive=instant_demo_arm.get('adaptive',False),entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
                     group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'),
                     auto_group=instant_demo_arm.get('auto_group',False),**instant_risk_settings({},instant_demo_arm))
@@ -1417,8 +1434,8 @@ class Handler(BaseHTTPRequestHandler):
                     if (not all(account) or not a.get('is_demo') or not a.get('connected') or snapshot.get('connection')!='connected'
                             or body.get('account')!=instant_demo.identity(account)):
                         raise ValueError('Connect the matching MT5 demo account for sizing.')
-                    options=instant_demo.sizing_options(body.get('count'),body.get('max_lot'),body.get('group_lots'),body.get('sizing'),body.get('auto_group',False))
                     prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
+                    options=instant_sizing(body,prefs)
                     options.update(instant_risk_settings(body,prefs))
                     self.reply(200,size_preview(account,options))
                 return

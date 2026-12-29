@@ -181,6 +181,35 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(m.sent[-1]['symbol'],'BTCUSDm')
 
 
+    def test_market_sizes_apply_to_simultaneous_entries(self):
+        m=self.both(NOW)
+        self.state['hub_demo']=True
+        self.arm.update(server.instant_settings(dict(count=1,btc_count=3),ACCOUNT))
+        self.cycle(NOW)
+        self.assertEqual([r['symbol'] for r in m.sent],['XAUUSDm']+['BTCUSDm']*3)
+        groups=self.state['instant_demo_ledger'][KEY]['groups']
+        self.assertEqual([g['count'] for g in groups],[1,3])
+
+    def test_market_size_validation_and_legacy(self):
+        self.assertEqual(server.instant_settings(dict(count=4),ACCOUNT)['btc_count'],4)
+        for invalid in (0,-1,11,None,True,1.5,'3'):
+            with self.assertRaises(ValueError):
+                server.instant_settings(dict(count=2,btc_count=invalid),ACCOUNT)
+        body=dict(count=2,btc_count=5,max_lot=.1,auto_group=True,sizing='fixed')
+        options=server.instant_settings(body,ACCOUNT)
+        server.save_instant_settings(ACCOUNT,options)
+        self.arm.clear()
+        status=server.instant_status()
+        self.assertEqual((status['count'],status['btc_count']),(2,5))
+        with self.assertRaises(ValueError):
+            server.instant_settings(dict(count=2),ACCOUNT)
+        preview=server.size_preview(ACCOUNT,server.instant_sizing(body,{}))
+        self.assertEqual(preview['XAUUSDm']['requested_total'],.2)
+        self.assertEqual(preview['BTCUSDm']['requested_total'],.5)
+        self.assertEqual(preview['BTCUSDm']['group_cap'],.5)
+        self.assertEqual(preview['XAUUSDm']['group_cap'],.2)
+
+
 class PipelineTests(unittest.TestCase):
     def test_quote_only_read_does_not_touch_scalp_analysis(self):
         feed=LiveFeed()
