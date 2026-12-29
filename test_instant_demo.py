@@ -574,6 +574,76 @@ class Tests(unittest.TestCase):
         self.save.side_effect=lambda:setattr(self.m.a,'trade_mode',2)
         with self.assertRaises(RuntimeError):self.run_group()
         self.assertFalse(self.m.sent)
+    def protected_manual(self,i=0):
+        return R(symbol='XAUUSDm',ticket=800+i,identifier=800+i,magic=0,reason=i,type=0,
+                 comment='',price_open=2000.,price_current=2000.,volume=.01,sl=1999.,tp=0.)
+
+    def independent(self,n=2):
+        return run(self.a,ACCOUNT,self.c,NOW-1,n,self.state,self.save,self.log,independent=True)
+
+    def test_three_manual_gold_positions_allow_both_markets_and_stay_untouched(self):
+        manual=[self.protected_manual(i) for i in range(3)]
+        self.m.positions.extend(manual)
+        self.assertIn('Submitted 2',self.independent())
+        book=self.state['instant_demo_ledger'][identity(ACCOUNT)]
+        self.assertEqual(book['groups'][0]['sized']['reserved_risk'],3.)
+        a,c=self.btc()
+        self.assertIn('Submitted 2',run(a,ACCOUNT,c,NOW-1,2,self.state,self.save,self.log,independent=True))
+        self.assertAlmostEqual(book['groups'][1]['sized']['reserved_risk'],
+                               3+book['groups'][0]['sized']['estimated_stop_loss'])
+        self.m.tick.time=self.m.btc_tick.time=NOW+91
+        for ad in (a,self.a):manage(ad,ACCOUNT,self.state,self.save,self.log,NOW+91)
+        self.assertEqual(self.m.positions,manual)
+        self.assertFalse(any(r.get('position') in (800,801,802) for r in self.m.sent))
+
+    def test_manual_stops_and_identity_required(self):
+        for change,why in [({'sl':0},'no stop-loss'),({'reason':3},'existing'),
+                           ({'magic':526042},'existing'),({'reason':True},'existing'),
+                           ({'comment':'Aurum instant'},'existing'),({'sl':2001},'cannot be verified'),
+                           ({'volume':10},'reserved'),({'identifier':None},'cannot be verified')]:
+            with self.subTest(change=change):
+                p=self.protected_manual()
+                vars(p).update(change)
+                self.m.positions=[p]
+                self.assertIn(why,self.independent())
+                self.assertFalse(self.m.sent)
+
+    def test_protected_manual_does_not_override_realized_guard(self):
+        self.m.positions=[self.protected_manual()]
+        self.a.day_net=lambda:-900.
+        with self.assertRaisesRegex(RuntimeError,'loss budget exhausted'):self.independent()
+        self.assertFalse(self.m.sent)
+
+    def test_manual_stop_crossing_before_send_waits(self):
+        p=self.protected_manual()
+        self.m.positions=[p]
+        self.save.side_effect=lambda:setattr(p,'price_current',p.sl)
+        with self.assertRaisesRegex(EntryWait,'Manual exposure changed'):self.independent()
+        self.assertFalse(self.m.sent)
+
+    def test_short_manual_reserves_only_its_market_and_account(self):
+        p=self.protected_manual()
+        p.type,p.sl=1,2002.
+        self.m.positions=[p]
+        self.a.day_totals=lambda:(0.,{})
+        self.assertIn('Submitted',run(self.a,ACCOUNT,self.c,NOW-1,1,self.state,self.save,self.log,
+                                      independent=True,gold_share=50))
+        sized=self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0]['sized']
+        self.assertEqual(sized['market_remaining'],sized['allocation']-2)
+        self.assertEqual(sized['daily_remaining'],sized['daily_allowance']-2)
+
+    def test_manual_stop_change_interrupts_remaining_children(self):
+        p=self.protected_manual()
+        self.m.positions=[p]
+        send=self.m.order_send
+        def change(request):
+            result=send(request)
+            p.sl=1990.
+            return result
+        self.m.order_send=change
+        self.assertIn('remaining entries skipped',self.independent())
+        self.assertEqual(len(self.m.sent),1)
+
     def test_existing_manual_position_blocks(self):
         self.m.positions=[R(symbol="XAUUSDm",ticket=1,magic=0,comment='manual')]
         self.assertIn("existing",self.run_group())

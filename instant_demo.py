@@ -65,9 +65,45 @@ def entry_portfolio(adapter,account,protected=()):
     return positions,pending_blockers(adapter.mt5,orders,account,protected)
 
 def manual_position(p):
-    return (type(getattr(p,'ticket',None)) is int and p.ticket>0
-            and getattr(p,'magic',None)==0 and getattr(p,'reason',None) in (0,1,2)
-            and getattr(p,'type',None) in (0,1))
+    return (all(type(getattr(p,k,None)) is int for k in ('ticket','magic','reason','type'))
+            and p.ticket>0 and p.magic==0 and p.reason in (0,1,2) and p.type in (0,1)
+            and not str(getattr(p,'comment','')).lower().startswith('aurum'))
+
+def manual_key(p):
+    return (p.symbol,p.ticket,getattr(p,'identifier',None),p.type,p.reason,
+            getattr(p,'volume',None),getattr(p,'price_open',None),getattr(p,'sl',None))
+
+def valid_manual_stop(p):
+    return (all(type(v) in (float,int) and isfinite(v) and v>0 for v in
+                (getattr(p,'volume',None),getattr(p,'price_open',None),
+                 getattr(p,'price_current',None),getattr(p,'sl',None)))
+            and (p.price_current-p.sl)*(1 if p.type==0 else -1)>0)
+
+def manual_reservations(adapter,positions):
+    """On guarded demo accounts, reserve downside without ever taking ownership."""
+    risk=dict.fromkeys(CONTRACTS,0.)
+    keys=set()
+    for p in positions:
+        if not manual_position(p):continue
+        label=f"Manual {p.symbol} #{p.ticket}"
+        if not getattr(p,'sl',None):
+            raise EntryWait(f"{label} has no stop-loss. Cannot reserve daily risk.")
+        if (type(getattr(p,'identifier',None)) is not int or p.identifier<=0
+                or not valid_manual_stop(p)
+                or manual_key(p) in keys):
+            raise EntryWait(f"{label} position or stop cannot be verified.")
+        # A locked profit cannot fund a new batch before it is realized.
+        if (p.price_open-p.sl)*(1 if p.type==0 else -1)>0:
+            loss=adapter.mt5.order_calc_profit(p.type,p.symbol,p.volume,p.price_open,p.sl)
+            if type(loss) not in (float,int) or not isfinite(loss) or loss>=0:
+                raise EntryWait(f"{label} stop risk unavailable from MT5.")
+            risk[p.symbol]-=loss
+        keys.add(manual_key(p))
+    return keys,risk
+
+def batch_positions(positions,keys):
+    """Only the unchanged manual snapshot used at sizing may coexist."""
+    return [p for p in positions if not (manual_position(p) and manual_key(p) in keys)]
 
 def exposure_message(positions,orders,main_magic=526041):
     """Explain verified broker exposure without closing, cancelling or bypassing it."""
@@ -713,7 +749,14 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     positions,orders=entry_portfolio(adapter,account)
     reserved=0
     peer_tickets=()
+    manual=set()
+    manual_risk=dict.fromkeys(CONTRACTS,0.)
     if independent:
+        try:
+            manual,manual_risk=manual_reservations(adapter,positions)
+        except EntryWait as exc:
+            return str(exc)
+        positions=batch_positions(positions,manual)
         positions,reserved,peer_tickets=companion_exposure(book,adapter.symbol,positions)
     if positions or orders:
         return exposure_message(positions,orders,state.get("magic",526041))
@@ -778,9 +821,12 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     realized,totals=daily_totals(adapter)
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,realized)
     inputs['market_totals']=totals
+    reserved+=sum(manual_risk.values())
     inputs["reserved_risk"]=reserved
+    inputs["own_reserved"]=manual_risk[adapter.symbol]
     sized=size_result(inputs,**options,symbol=adapter.symbol,demo_budget=demo_budget,gold_share=gold_share,auto_reduce=auto_reduce,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
-    if reserved and sized.get("daily_exhausted"):return "Daily loss budget reserved by other market."
+    if reserved and sized.get("daily_exhausted") and sized["daily_allowance"]+realized>0:
+        return "Daily loss budget reserved by open positions."
     if sized.get('daily_exhausted'):raise RuntimeError("Daily demo loss budget exhausted.")
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
@@ -814,13 +860,19 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             def verify():
                 entry_tick(adapter,candidate,time.time())
                 existing,pending=entry_portfolio(adapter,account)
+                if manual:
+                    current_manual=[p for p in existing if manual_position(p)]
+                    if (len(current_manual)!=len(manual) or not all(map(valid_manual_stop,current_manual))
+                            or {manual_key(p) for p in current_manual}!=manual):
+                        raise EntryWait("Manual exposure changed. Recheck daily risk before another entry.")
+                    existing=batch_positions(existing,manual)
                 if peer_tickets:
                     existing,_,current_peer=companion_exposure(book,adapter.symbol,existing)
                     if peer_tickets!=current_peer:raise EntryWait("Other market changed. Recheck daily risk.")
                 actual={int(p.ticket) for p in existing}
                 unexpected=[p for p in existing if p.symbol!=adapter.symbol or not owned(p) or int(p.ticket) not in known]
                 if unexpected and not pending and all(manual_position(p) for p in unexpected):
-                    raise EntryWait("A manual position opened; remaining entries skipped until exposure clears.")
+                    raise EntryWait("Manual exposure changed. Recheck daily risk before another entry.")
                 if pending or unexpected:
                     raise RuntimeError("Portfolio exposure changed during the batch.")
                 if actual!=known:
@@ -849,9 +901,10 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
                 return f"Broker accepted {group['sent']}/{count} positions; awaiting receipt confirmation. Remaining entries skipped."
             record_confirmation(group,receipt,found,save)
             pending=pending_blockers(m,pending,account,tuple(r["order"] for r in group["receipts"]))
+            if manual:existing=batch_positions(existing,manual)
             unexpected=[p for p in existing if not owned(p) or (int(p.ticket) not in known and int(p.ticket)!=found["ticket"])]
             if unexpected and not pending and all(manual_position(p) for p in unexpected) and not price_stop(group):
-                raise EntryWait("A manual position opened; remaining entries skipped until exposure clears.")
+                raise EntryWait("Manual exposure changed. Recheck daily risk before another entry.")
             if pending or unexpected:
                 raise RuntimeError("Portfolio changed after Instant fill; inspect MT5.")
             if found["closed"]:
