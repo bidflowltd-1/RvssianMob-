@@ -358,6 +358,34 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
   .page-head{gap:6px}.tools{flex-wrap:wrap}
   main{padding-inline:12px}.view article{padding-inline:14px}
 }
+/* Trendline quote strip and market structure */
+#view-trendline .tl-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:12px 0}
+.tl-tile{display:grid;gap:5px;padding:13px 15px;background:var(--surface-inset);font-variant-numeric:tabular-nums}
+.tl-tile span{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.075em;font-weight:650}
+.tl-tile b{color:var(--ink);font-size:clamp(15px,1.55vw,21px);overflow-wrap:anywhere}
+#view-trendline .tl-up{color:var(--green)}
+#view-trendline .tl-down{color:var(--red)}
+.tl-inspect,.tl-location,.tl-hint,.tl-setup{font-variant-numeric:tabular-nums;line-height:1.6;font-size:13px}
+.tl-inspect{margin-top:9px;white-space:pre-wrap;min-height:1.6em}
+.tl-track{position:relative;background:linear-gradient(90deg,#62cfff,#728cac 50%,#ffd17e);height:5px;border-radius:6px;margin:16px 7px 12px}
+.tl-track i{position:absolute;top:50%;transform:translate(-50%,-50%);width:14px;height:14px;background:var(--ink);border:3px solid var(--paper);box-shadow:0 0 0 1px var(--ink);border-radius:50%}
+@media(prefers-reduced-motion:no-preference){.tl-track i{transition:left .18s ease-out}}
+.tl-hint{color:var(--muted);margin:4px 0 10px}
+.tl-location{font-weight:600}
+#view-trendline canvas{cursor:crosshair}
+.tl-learning{display:block;width:100%;height:8px;accent-color:var(--green);margin:8px 0}
+.tl-setup{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(62px,15%);align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:10px 0}
+.tl-setup span{color:var(--muted)}
+.tl-setup b{text-align:right}
+#trendBTC,#trendGold{min-width:0;padding:6px 0 16px}
+#view-trendline h4{margin:20px 0 8px}
+@media(max-width:700px){
+ #view-trendline .tl-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tl-tile{padding:10px 12px}
+ .tl-inspect,.tl-location,.tl-hint,.tl-setup{font-size:12px}
+ .tl-inspect,.tl-hint{min-height:3.2em}
+ .tl-setup{gap:6px}
+}
 </style>
 </head>
 <body>

@@ -3180,66 +3180,170 @@ for(let i=0;i<3;i++)hub.querySelector('#hb'+i).onclick=()=>hubControl(i);
 hub.querySelector('#hubStop').onclick=()=>hubControl(-1);
 setInterval(()=>{if(!document.hidden)pollHub()},3000);
 const trendPanel=document.createElement('article');
-trendPanel.innerHTML='<h2>Minute study <small>M1 with M5 confirmation</small></h2>'+
-  '<p>Closed M1 candles · M5 direction · Gold and Bitcoin. Main, Scalp and Instant keep their existing rules.</p>'+
+trendPanel.innerHTML='<h2>Live trendlines <small>M1 with M5 confirmation</small></h2>'+
+  '<p>Gold and Bitcoin · Hover or touch a candle for OHLC. Live bars show bids observed since opening this view. Signals use completed candles only.</p>'+
   '<div id="trendGold"></div><hr><div id="trendBTC"></div>'+
-  '<details><summary>How to read this study</summary><p>The two colored boundaries show M1 structure. The original M1 signal, replay and learning results below the chart still use the single selected line. A close away from the line can confirm a bounce or a sweep reclaim. A close through it needs a later retest from the opposite side. The last completed M5 close must agree with the direction relative to three M5 bars earlier.</p>'+
+  '<details><summary>How to read this study</summary><p>The live candle samples dashboard ticks and can differ from MT5. The channel gauge compares the bid with the last confirmed boundaries. Negative distances mean price crossed that edge. The two colored boundaries show M1 structure. The original M1 signal, replay and learning results below the chart still use the single selected line. A close away from the line can confirm a bounce or a sweep reclaim. A close through it needs a later retest from the opposite side. The last completed M5 close must agree with the direction relative to three M5 bars earlier.</p>'+
   '<p>Levels are estimates at signal close. Replay enters at the following open and uses the recorded spread, a 12-bar time limit and stop first if both levels are hit. One simulated position per market. Results exclude fees, swap and slippage. R is the initial price risk. Only setups with the full follow-up window are counted.</p><p>Aurum Intelligence reviews up to 60 days of local examples on the first fresh M1 close each UTC day. It compares four exit plans with an extra 0.03R cost allowance. Filtered setups are logged separately. A candidate must pass three chronological tests, then a prospective simulation over at least three days. A deteriorating research model reverts to the original rules. Chart levels and recent replay always use the original plan. No changes are made to trading engines.</p></details>';
-function trendChart(r,symbol,frame='M1'){
-  const canvas=document.createElement('canvas');
-  canvas.width=1440;canvas.height=480;
-  canvas.style.cssText='width:100%;height:auto;border-radius:12px;background:#101822';
-  canvas.setAttribute('role','img');
-  canvas.setAttribute('aria-label',symbol+' '+frame+' · '+r.line+' · '+r.status);
-  const ctx=canvas.getContext('2d');
-  ctx.scale(2,2);
-  const levels=r.direction?[[r.entry,'Entry','#92bfff'],[r.stop,'SL','#ff9292'],[r.target,'TP','#64e4bc']]:[];
-  const edges=r.edges||{legacy:{...r,touches:[r.start,r.pivot]}};
-  const values=[...r.candles.flatMap(b=>[b[1],b[2]]),...Object.values(edges).flatMap(e=>[e.first,e.last]),...levels.map(l=>l[0])];
-  const lo=Math.min(...values),hi=Math.max(...values);
-  const y=p=>212-190*(p-lo)/(hi-lo||1),x=i=>12+i*7.4;
-  function line(a,b,c,d,col,width=1){
-    ctx.strokeStyle=col;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke();
-  }
-  ctx.font='12px Segoe UI, sans-serif';
-  for(let i=0;i<=4;i++){
-    const p=lo+(hi-lo)*i/4;
-    line(6,y(p),607,y(p),'#273646');
-    ctx.fillStyle='#b9c7d6';ctx.fillText(priceText(symbol,p),615,y(p)+4);
-  }
-  const valueAt=(e,i)=>e.first+(e.last-e.first)*(i-e.start)/(79-e.start);
-  if(edges.upper&&edges.lower){
-    const i=Math.max(edges.upper.start,edges.lower.start);
-    ctx.fillStyle='rgba(96,165,250,.09)';
-    ctx.beginPath();ctx.moveTo(x(i),y(valueAt(edges.upper,i)));
-    ctx.lineTo(x(79),y(edges.upper.last));ctx.lineTo(x(79),y(edges.lower.last));
-    ctx.lineTo(x(i),y(valueAt(edges.lower,i)));ctx.closePath();ctx.fill();
-  }
-  r.candles.forEach(([o,h,l,c],i)=>{
-    const color=c>=o?'#54cfb4':'#eb8585';
-    line(x(i),y(h),x(i),y(l),color);
-    line(x(i),y(o),x(i),y(c)+.5,color,4);
+// The live bar uses only bids observed in this view. It never enters the closed-bar study.
+function trendNode(tag,cls,value){
+  const el=document.createElement(tag);
+  el.className=cls;
+  if(value!=null)el.textContent=value;
+  return el;
+}
+function trendTiles(host,labels){
+  const grid=trendNode('div','tl-tiles');
+  const cells=labels.map(label=>{
+    const cell=trendNode('div','tl-tile'),number=trendNode('b','','—');
+    cell.append(trendNode('span','',label),number);
+    grid.append(cell);
+    return number;
   });
-  for(const [key,e] of Object.entries(edges)){
-    const color=key==='lower'?'#62cfff':'#ffd17e';
-    line(x(e.start),y(e.first),x(e.pivot),y(valueAt(e,e.pivot)),color,2);
-    ctx.setLineDash([5,3]);
-    line(x(e.pivot),y(valueAt(e,e.pivot)),x(79),y(e.last),color,2);
-    ctx.setLineDash([]);
-    for(const i of e.touches){
-      ctx.fillStyle=color;ctx.beginPath();
-      ctx.arc(x(i),y(valueAt(e,i)),3.2,0,2*Math.PI);ctx.fill();
+  host.append(grid);
+  return cells;
+}
+function trendValue(el,value,tone){
+  if(el.textContent!==value)el.textContent=value;
+  if(tone!==undefined&&el.className!==tone)el.className=tone;
+}
+function trendTime(seconds){
+  const n=Math.max(0,Math.ceil(seconds));
+  return Math.floor(n/60)+':'+String(n%60).padStart(2,'0');
+}
+function trendChart(r,symbol,frame='M1',host,closeTime,active){
+  const canvas=document.createElement('canvas');
+  canvas.style.cssText='display:block;width:100%;height:clamp(232px,31vw,364px);border-radius:12px;background:#101822;touch-action:pan-y';
+  canvas.setAttribute('role','img');
+  canvas.setAttribute('aria-label',symbol+' '+frame+' · '+r.line+' · '+(r.status||'Closed candles with live bid when available'));
+  const ctx=canvas.getContext('2d'),bars=r.candles,last=bars.length-1;
+  const edges=r.edges||{legacy:{...r,touches:[r.start,r.pivot]}};
+  const levels=r.direction?[[r.entry,'Entry','#92bfff'],[r.stop,'SL','#ff9292'],[r.target,'TP','#64e4bc']]:[];
+  const values=[...bars.flatMap(b=>[b[1],b[2]]),...Object.values(edges).flatMap(e=>[e.first,e.last]),...levels.map(l=>l[0])].filter(Number.isFinite);
+  const floor=Math.min(...values),ceiling=Math.max(...values);
+  const duration={M1:60,M15:900,H1:3600}[frame],fmt=v=>priceText(symbol,v);
+  let live=null,hover=-1,width=0,height=0,step=0;
+  function line(a,b,c,d,col,weight=1){
+    ctx.strokeStyle=col;ctx.lineWidth=weight;ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke();
+  }
+  function paint(){
+    width=canvas.clientWidth||720;height=canvas.clientHeight||280;
+    const ratio=Math.min(2,globalThis.devicePixelRatio||2);
+    if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){
+      canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
     }
+    ctx.setTransform(ratio,0,0,ratio,0,0);
+    ctx.clearRect(0,0,width,height);ctx.setLineDash([]);
+    const lo=live?Math.min(floor,live[2]):floor,hi=live?Math.max(ceiling,live[1]):ceiling;
+    const axis=width-(width<450?74:92),bottom=height-30;
+    step=(axis-16)/(last+2);
+    const y=p=>bottom-(bottom-20)*(p-lo)/(hi-lo||1),x=i=>8+i*step;
+    const valueAt=(e,i)=>e.first+(e.last-e.first)*(i-e.start)/(last-e.start||1);
+    ctx.font=(width<450?'10':'12')+'px Segoe UI, sans-serif';
+    for(let i=0;i<=4;i++){
+      const p=lo+(hi-lo)*i/4;
+      line(6,y(p),axis,y(p),'#273646');
+      if(!live||Math.abs(y(p)-y(live[3]))>17){
+        ctx.fillStyle='#b9c7d6';ctx.fillText(fmt(p),axis+6,y(p)+4,width-axis-9);
+      }
+    }
+    if(edges.upper&&edges.lower){
+      const i=Math.max(edges.upper.start,edges.lower.start);
+      ctx.fillStyle='rgba(96,165,250,.09)';
+      ctx.beginPath();ctx.moveTo(x(i),y(valueAt(edges.upper,i)));
+      ctx.lineTo(x(last),y(edges.upper.last));ctx.lineTo(x(last),y(edges.lower.last));
+      ctx.lineTo(x(i),y(valueAt(edges.lower,i)));ctx.closePath();ctx.fill();
+    }
+    function candle([o,h,l,c],i){
+      const color=c>=o?'#54cfb4':'#eb8585';
+      line(x(i),y(h),x(i),y(l),color);
+      line(x(i),Math.min(y(o),y(c)),x(i),Math.max(y(o),y(c))+1,color,Math.max(1,step*.56));
+    }
+    bars.forEach(candle);
+    for(const [key,e] of Object.entries(edges)){
+      const color=key==='lower'?'#62cfff':'#ffd17e';
+      line(x(e.start),y(e.first),x(e.pivot),y(valueAt(e,e.pivot)),color,2);
+      ctx.setLineDash([5,3]);
+      line(x(e.pivot),y(valueAt(e,e.pivot)),x(last),y(e.last),color,2);
+      ctx.setLineDash([]);
+      for(const i of e.touches){
+        ctx.fillStyle=color;ctx.beginPath();ctx.arc(x(i),y(valueAt(e,i)),3,0,2*Math.PI);ctx.fill();
+      }
+    }
+    ctx.setLineDash([4,3]);
+    for(const [price,label,color] of levels){
+      line(x(51),y(price),axis,y(price),color,1.5);
+      ctx.fillStyle=color;ctx.fillText(label,x(51)-31,y(price)+3);
+    }
+    if(live){
+      const bid=live[3],pos=y(bid),color=bid>=bars[last][3]?'#64e4bc':'#ff9292';
+      line(6,pos,axis,pos,color);
+      ctx.setLineDash([]);candle(live,last+1);
+      ctx.fillStyle=color;ctx.fillRect(axis,pos-10,width-axis,20);
+      ctx.fillStyle='#101822';ctx.fillText(fmt(bid),axis+6,pos+4,width-axis-9);
+    }
+    if(hover>=0)line(x(hover),10,x(hover),bottom,'#d8e6f8');
+    ctx.fillStyle='#b9c7d6';
+    ctx.fillText(last+1+' closed candles  /  '+frame,10,height-9);
+    if(live)ctx.fillText('Live bid',axis-46,height-9);
   }
-  ctx.setLineDash([4,3]);
-  for(const [price,label,color] of levels){
-    line(x(51),y(price),607,y(price),color,1.5);
-    ctx.fillStyle=color;ctx.fillText(label,x(46),y(price)+3);
+  if(!host){paint();return canvas;}
+  const fields=trendTiles(host,['Bid','Ask','Spread',frame+' closes in']);
+  host.append(canvas);
+  const inspect=trendNode('div','tl-inspect'),track=trendNode('div','tl-track'),marker=trendNode('i','');
+  const position=trendNode('div','tl-location'),hint=trendNode('div','tl-hint');
+  track.append(marker);host.append(inspect);host.append(track);host.append(position);host.append(hint);
+  function inspectBar(){
+    const bar=hover>=0?bars[hover]:live||bars[last];
+    const label=hover>=0?(hover===last?'Last close':(last-hover)+' bars back'):live?'Observed bid':'Last close';
+    trendValue(inspect,label+'   ·   O '+fmt(bar[0])+'   H '+fmt(bar[1])+'   L '+fmt(bar[2])+'   C '+fmt(bar[3]));
   }
-  ctx.fillStyle='#b9c7d6';ctx.fillText('80 closed candles   /   '+frame,10,233);
+  canvas.onpointermove=canvas.onpointerdown=event=>{
+    const i=Math.round((event.offsetX-8)/step);
+    const next=i<0||i>last?-1:i;
+    if(hover!==next){hover=next;paint();inspectBar();}
+  };
+  canvas.onpointerleave=canvas.onpointercancel=()=>{if(hover!==-1){hover=-1;paint();inspectBar();}};
+  let seen=0;
+  function update(){
+    const q=liveData?.quotes?.[symbol],now=liveClock(),end=closeTime+duration;
+    const valid=active&&liveData?.premium_tools===true&&accountKey(liveData)===trendlineAccountKey()&&
+      quoteFresh(symbol)&&q&&!q.error&&Number.isFinite(q.bid)&&q.bid>0&&
+      Number.isFinite(q.ask)&&q.ask>=q.bid&&Number.isFinite(q.time_msc)&&q.time_msc>=seen&&
+      q.time_msc/1000>=closeTime&&q.time_msc/1000<end&&now>=closeTime&&now<end;
+    const prev=live?.[3],close=bars[last][3];
+    if(valid){
+      const p=q.bid;
+      if(!live)live=[p,p,p,p];
+      live[1]=Math.max(p,live[1]);live[2]=Math.min(p,live[2]);live[3]=p;seen=q.time_msc;
+      trendValue(fields[0],fmt(p),p>close?'tl-up':p<close?'tl-down':'');
+      trendValue(fields[1],fmt(q.ask));trendValue(fields[2],fmt(q.ask-p));
+      trendValue(fields[3],trendTime(end-now));
+    }else{
+      live=null;
+      for(const field of fields)trendValue(field,'—');
+    }
+    if(!width||prev!==live?.[3]||(canvas.clientWidth&&canvas.clientWidth!==width)||(canvas.clientHeight&&canvas.clientHeight!==height)){
+      paint();inspectBar();
+    }
+    const high=edges.upper?.last,low=edges.lower?.last,price=live?.[3]??close;
+    const paired=high>low;
+    if(Boolean(track.hidden)===paired)track.hidden=!paired;
+    if(paired){
+      const pc=(price-low)*100/(high-low);
+      const left=Math.max(0,Math.min(100,pc))+'%';
+      if(marker.style.left!==left)marker.style.left=left;
+      const where=pc>100?'Above resistance':pc<0?'Below support':Math.round(pc)+'% through channel';
+      trendValue(position,(live?'Bid':'Close')+' · '+where+' · Support Δ '+fmt(price-low)+' · Resistance Δ '+fmt(high-price));
+    }else trendValue(position,'Waiting for both channel boundaries');
+    trendValue(hint,live?'Live · '+(price>=close?'+':'')+fmt(price-close)+' vs last close · Last tick '+new Date(seen).toISOString().slice(11,19)+' UTC':
+      'Closed candles only · waiting for a current quote and matching study');
+  }
+  (host._trendUpdates??=[]).push(update);
+  update();
   return canvas;
 }
-function showChannel(host,r,symbol,frame){
+function showChannel(host,r,symbol,frame,closeTime,active){
   const legend=document.createElement('div');
   legend.className='boundary-key';
   for(const key of ['upper','lower']){
@@ -3251,7 +3355,7 @@ function showChannel(host,r,symbol,frame){
     row.append(label,note);legend.append(row);
   }
   host.append(legend);
-  host.append(trendChart(r,symbol,frame));
+  trendChart(r,symbol,frame,host,closeTime,active);
   if(Number.isFinite(r.location)){
     const note=document.createElement('p');
     note.className='training-note';
@@ -3289,7 +3393,8 @@ function renderTrendline(){
     const closed=marketState(symbol)==='closed';
     const reason=closed?'Market closed · last completed M1 chart.':!quoteFresh(symbol)?'Waiting for a fresh '+symbol+' quote.':current?.as_of?'Waiting for the latest M1 close.':current?.status||market?.status||'Collecting candle history.';
     const signature=JSON.stringify([key,fresh,closed,r,reason]);
-    if(el._lastStudy===signature)continue;
+    if(el._lastStudy===signature){for(const update of el._trendUpdates||[])update();continue;}
+    el._trendUpdates=[];
     el.replaceChildren();
     function add(tag,value){const node=document.createElement(tag);node.textContent=value;el.append(node)}
     add('h3',name+' · '+symbol);
@@ -3298,18 +3403,29 @@ function renderTrendline(){
     if(!fresh)add('small','Last completed M1 close · '+stamp(r.as_of));
     if(r.channel?.edges&&r.candles){
       add('p',r.channel.line+' · '+stamp(r.as_of));
-      showChannel(el,{...r.channel,candles:r.candles,direction:0},symbol,'M1');
+      showChannel(el,{...r.channel,candles:r.candles,direction:0},symbol,'M1',r.as_of,fresh);
     }
     add('p','M1 benchmark · '+(r.line?r.line+' · ':'')+r.status);
     if(fresh&&r.direction)add('strong',(r.direction>0?'BUY':'SELL')+' study · Entry '+priceText(symbol,r.entry)+' · SL '+priceText(symbol,r.stop)+' · TP '+priceText(symbol,r.target));
-    if(r.candles&&!r.channel?.edges)el.append(trendChart(fresh?r:{...r,direction:0},symbol));
+    if(r.candles&&!r.channel?.edges)trendChart(fresh?r:{...r,direction:0},symbol,'M1',el,r.as_of,fresh);
     const stats=r.stats;
-    add('p','Replay · '+r.history+' bars · '+stats.count+' completed · '+stats.wins+' wins · '+stats.net_r.toFixed(2)+'R');
+    add('h4','Historical replay · '+r.history+' bars');
+    const summary=trendTiles(el,['Completed','Wins','Win rate','Net R']);
+    trendValue(summary[0],String(stats.count));trendValue(summary[1],String(stats.wins));
+    trendValue(summary[2],stats.count?(100*stats.wins/stats.count).toFixed(1)+'%':'—');
+    trendValue(summary[3],stats.net_r.toFixed(2)+'R',stats.net_r>0?'tl-up':stats.net_r<0?'tl-down':'');
     const ai=r.intelligence;
     if(ai){
       add('h4','Aurum Intelligence · '+(ai.active?'Validated research model':'Baseline rules'));
       add('p',ai.decision+(ai.day?' · Reviewed '+new Date(ai.day*1000).toISOString().slice(0,10)+' UTC':''));
       if(ai.validation){
+        if(Number.isFinite(ai.samples)){
+          const meter=trendNode('progress','tl-learning');
+          meter.max=120;meter.value=Math.min(120,ai.samples);
+          meter.setAttribute('aria-label','Independent setups reviewed toward 120 minimum');
+          el.append(meter);
+          add('small',ai.samples+' / 120 independent setups · minimum 3 UTC days');
+        }
         add('p',ai.resolved+' resolved observations (90 days) · '+ai.samples+' independent setups at review · '+ai.filtered+' filtered examples');
         const v=ai.validation,f=ai.forward;
         add('p',v.cases?'Walk-forward · '+v.selected+' selected from '+v.cases+' · '+v.net.toFixed(2)+'R · Change vs baseline '+v.gain.toFixed(2)+'R':'Learning requires 120 independent setups over at least three UTC days.');
@@ -3321,7 +3437,14 @@ function renderTrendline(){
       }
     }
     add('h4','Recent replay by setup');
-    for(const [name,item] of Object.entries(stats.by_setup))add('p',name+' · '+item.count+' setups · '+item.net_r.toFixed(2)+'R');
+    const rows=Object.entries(stats.by_setup);
+    if(!rows.length)add('p','No completed setups in the current replay.');
+    for(const [name,item] of rows){
+      const row=trendNode('div','tl-setup');
+      row.append(trendNode('strong','',name),trendNode('span','',item.count+' setups'),
+        trendNode('b',item.net_r>0?'tl-up':item.net_r<0?'tl-down':'',item.net_r.toFixed(2)+'R'));
+      el.append(row);
+    }
     el._lastStudy=signature;
   }
 }
@@ -3342,7 +3465,8 @@ function drawHigher(){
   const fresh=Boolean(r&&higherCurrent.has(symbol)&&quoteFresh(symbol)&&liveClock()>=r.as_of&&liveClock()-r.as_of<900);
   const closed=marketState(symbol)==='closed';
   const signature=JSON.stringify([symbol,mode,fresh,closed,r,higherData?.account,higherData?.server]);
-  if(host.signature===signature)return;
+  if(host.signature===signature){for(const update of host._trendUpdates||[])update();return;}
+  host._trendUpdates=[];
   host.replaceChildren();
   const add=(tag,t)=>{const node=document.createElement(tag);node.textContent=t;host.append(node);return node};
   if(!r||r.error){
@@ -3364,11 +3488,11 @@ function drawHigher(){
     }
     if(plan?.candles){
       add('p',(hourly?'H1':'M15')+' · '+plan.line);
-      showChannel(host,fresh&&passes?plan:{...plan,direction:0},symbol,hourly?'H1':'M15');
+      showChannel(host,fresh&&passes?plan:{...plan,direction:0},symbol,hourly?'H1':'M15',hourly?r.hour_close:r.as_of,fresh);
     }
     if(!hourly&&mode!=='solo'&&r.h1?.candles){
       add('p','H1 · '+r.h1.line);
-      showChannel(host,{...r.h1,direction:0},symbol,'H1');
+      showChannel(host,{...r.h1,direction:0},symbol,'H1',r.hour_close,fresh);
     }
     const c=r.comparison;
     if(c?.rows){
