@@ -38,6 +38,7 @@ import instant_demo
 from instant_intelligence import SignalJournal, PriorityCycle
 from instant_scalp import choose_candidate, PROFILES, Observer as InstantObserver
 signal_journal=SignalJournal()
+host_started_at=time.time()
 instant_demo_arm={}
 instant_demo_status={'armed':False,'message':'Demo entries off.','open':0,'stop_reason':None,'stopped_at':None,'last_entry_wait':None,'last_entry_wait_at':None}
 demo_arm={}
@@ -312,7 +313,7 @@ def approve_instant_batch(account,approval,batches=1):
 def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
-    report=dict(instant_demo_status,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
+    report=dict(instant_demo_status,host_started_at=host_started_at,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
                 budget=None,recent=[],open=None,performance=None,timing=None,exposure=None,hub_receipt=False,conflict=instant_conflict(),max_lot=instant_demo_arm.get("max_lot"))
     if all(account):
         prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
@@ -466,13 +467,21 @@ def process_instant(account):
         legacy=instant_fill_events() if any('receipts' not in g and g.get('status')!='complete' for g in groups) else None
         managed=0
         stale=[]
+        deferred=[]
         for symbol in sorted(active):
             try:
                 managed+=instant_demo.manage(broker.for_symbol(symbol),account,state,write_state,log,legacy_events=legacy)
             except instant_demo.QuoteUnavailable:
                 stale.append(symbol)
+            except instant_demo.TrailDeferred as exc:
+                deferred.append(str(exc))
         if stale:
             raise instant_demo.QuoteUnavailable(', '.join(stale))
+        if deferred:
+            message=' '.join(deferred)
+            instant_demo_status.update(message=message,last_entry_wait=message,last_entry_wait_at=time.time())
+            signal_journal.receipt(key,message)
+            return
         instant_demo_status['open']=managed
         if had_legacy and not any('receipts' not in g and g.get('status')!='complete' for g in groups):
             msg='Legacy Instant history reconciled from verified closed MT5 records. Arm Demo to resume.'
@@ -495,8 +504,15 @@ def process_instant(account):
             return
         conflict=instant_conflict()
         if conflict:raise RuntimeError(conflict)
-        if training_status['status'] in ('queued','running') or restart_required or update_lock.locked():
+        if training_status['status'] in ('queued','running') or restart_required:
             raise RuntimeError('Training or restart active; Instant demo disarmed.')
+        if update_lock.locked():
+            message='Instant armed · entries paused during update check. Waiting for a fresh signal.'
+            instant_demo_status['message']=message
+            signal_journal.receipt(key,message)
+            for lane in instant_demo_arm['permissions'].values():
+                lane['at']=max(lane['at'],time.time())
+            return
         instant_demo.guard(broker,account)
         signal_journal.receipt(key)
         if state.get('hub_receipts',{}).get(key):
@@ -1299,12 +1315,22 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self,status,payload):
         body=json.dumps(payload,default=str,separators=(',',':')).encode()
         self.send_response(status)
+        if getattr(self,'phone_cookie_header',None):self.send_header('Set-Cookie',self.phone_cookie_header)
         if getattr(self,'phone_access',False):self.send_header('X-Aurum-Controls','private')
         self.send_header('Content-Type','application/json; charset=utf-8')
         self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)))
         self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(body)
     def authorized(self):
-        return TOKEN and hmac.compare_digest(self.headers.get('X-Admin-Token',''),TOKEN)
+        if 'X-Admin-Token' in self.headers:
+            return bool(TOKEN and hmac.compare_digest(self.headers.get('X-Admin-Token',''),TOKEN))
+        return (mobile_controls.single(self.headers,'X-Aurum-Session')=='phone'
+                and mobile_controls.phone_session(self,TOKEN))
+    def require_session(self):
+        if self.authorized():return True
+        if getattr(self,'owner_lookup_delayed',False):
+            self.reply(503,{'error':'Waiting for private phone identity. Retry shortly.'})
+        else:self.reply(401,{'error':'Enter the admin token.'})
+        return False
     def json_body(self):
         length=int(self.headers.get('Content-Length','0'))
         if length>16384:raise ValueError('Request too large.')
@@ -1324,7 +1350,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers();self.wfile.write(body);return
         if path=='/dashboard.js':return self.dashboard_asset('dashboard.js','text/javascript')
         if path=='/':return self.dashboard_asset('dashboard.html','text/html')
-        if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
+        if not self.require_session():return
         self.phone_access=mobile_controls.private_owner(self,write=False)
         if path=='/api/flow':
             self.reply(200,flow_observer.read() if flow_observer else dict(enabled=False,status='Flow research unavailable.'))
@@ -1484,10 +1510,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
         self.reply(404,{'error':'Unknown route.'})
     def do_POST(self):
-        if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
+        if not self.require_session():return
         try:
             body=self.json_body()
-            # Admin token is checked above. Verify the mobile identity again on every write.
+            if self.path=='/api/phone-session':
+                action=body.get('action')
+                if (action not in ('start','end') or (action=='start' and 'X-Admin-Token' not in self.headers)
+                        or not mobile_controls.phone_session(self,TOKEN,action)):
+                    self.reply(403,{'error':'Use the private HTTPS link with the host owner’s Tailscale account.'})
+                    return
+                self.reply(200,{'remembered':action=='start'})
+                return
+            # Dashboard authorization is checked above. Verify the mobile identity again on every write.
             protected = self.path in ('/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
             protected |= self.path in ('/api/instant-demo','/api/hub-main') and body.get('armed') is True
             protected |= self.path=='/api/scalp-demo' and body.get('variant') is not None

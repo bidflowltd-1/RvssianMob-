@@ -25,6 +25,9 @@ RECEIPT_WAIT_LIMIT = 120
 class EntryWait(RuntimeError):
     """Expected entry invalidation; no unconfirmed order may be retried."""
 
+class TrailDeferred(RuntimeError):
+    """The broker rejected a tighter stop. Recheck the existing protection."""
+
 class PositionGone(RuntimeError):
     """A management request found no position. Require independent broker proof."""
 
@@ -151,6 +154,9 @@ def checked_send(adapter, account, request, reserve, verify, entry=False, before
         if not entry and check is not None and request.get("position"):
             if check.retcode==getattr(m,"TRADE_RETCODE_POSITION_CLOSED",10036):
                 raise PositionGone()
+            if (request['action']==m.TRADE_ACTION_SLTP and
+                    check.retcode==getattr(m,'TRADE_RETCODE_INVALID_STOPS',10016)):
+                raise TrailDeferred()
             # A stop/target can trigger between the initial snapshot and preflight.
             # Only a missing ticket can enter reconciliation. Other errors stay hard.
             verify()
@@ -177,7 +183,9 @@ def checked_send(adapter, account, request, reserve, verify, entry=False, before
     if (not entry and request.get("position") and result is not None
             and result.retcode==getattr(m,"TRADE_RETCODE_INVALID_STOPS",10016)
             and not getattr(result,"deal",0) and not getattr(result,"order",0)):
-        verify()  # An unchanged, still-open ticket retains the normal hard stop below.
+        if request['action']==m.TRADE_ACTION_SLTP:
+            raise TrailDeferred()
+        verify()  # Never retry an uncertain close.
     if (result is None or result.retcode!=m.TRADE_RETCODE_DONE
             or (request['action']==m.TRADE_ACTION_DEAL and not result.deal)):
         code=f" MT5 code {result.retcode}." if result is not None else " No MT5 response."
@@ -1025,6 +1033,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
     if not info:
         raise RuntimeError("Instant contract unavailable for exit.")
     closed_during_check=set()
+    deferred=[]
     for p in own:
         ticket=str(p.ticket)
         if ticket in book["exits"] or any(getattr(o,"position_id",0)==p.ticket for o in orders):
@@ -1099,14 +1108,28 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                 minimum=max(info.trade_stops_level,getattr(info,"trade_freeze_level",0))*info.point
                 if direction*(proposed-p.sl)>info.trade_tick_size and direction*(current-proposed)>=minimum:
                     request=dict(action=m.TRADE_ACTION_SLTP,position=int(ticket),symbol=adapter.symbol,sl=proposed,tp=float(p.tp),magic=MAGIC)
-                    def verify_trail():
-                        actual,_=inventory(adapter)
+                    def verify_trail(rejected=False):
+                        actual,pending=inventory(adapter)
                         match=[q for q in actual if int(q.ticket)==int(ticket) and owned(q) and position_id(q)==position_id(p)]
                         if not match and not any(q.ticket==p.ticket or position_id(q)==position_id(p) for q in actual):
                             raise PositionGone()
                         if len(match)!=1 or direction*(proposed-match[0].sl)<=0:
                             raise RuntimeError("Position changed before trailing update.")
-                    try:checked_send(adapter,account,request,lambda:None,verify_trail)
+                        if rejected:
+                            guard(adapter,account)
+                            q=match[0]
+                            r=next((r for r in group.get('receipts',[]) if r.get('confirmed') and
+                                    not r.get('closed') and r['position_id']==position_id(q) and r['ticket']==q.ticket),None)
+                            if (not r or q.type!=r['side'] or q.volume!=r['volume'] or q.sl!=p.sl or
+                                    q.tp!=r['tp'] or not all(isfinite(v) and v>0 for v in (q.sl,q.tp)) or
+                                    direction*(q.sl-r['sl'])<0 or any(getattr(o,'position_id',0)==q.ticket for o in pending)):
+                                raise RuntimeError("Cannot verify existing protection after rejected trail.")
+                    try:
+                        try:checked_send(adapter,account,request,lambda:None,verify_trail)
+                        except TrailDeferred:
+                            verify_trail(rejected=True)
+                            deferred.append(ticket)
+                            continue
                     except PositionGone:
                         wait_for_close(group,p,book,now,save)
                         closed_during_check.add(ticket)
@@ -1116,4 +1139,6 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         for group in groups:
             if group['status']=='verifying_close':
                 verify_closes(adapter,account,book,group,now,save,log)
+    if deferred:
+        raise TrailDeferred(f"{adapter.symbol} · MT5 rejected a tighter stop (10016). Existing stops verified. Entries paused for this check.")
     return len(own)-sum(book['exits'][ticket]=='complete' for ticket in closed_during_check)

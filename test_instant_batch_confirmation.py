@@ -79,6 +79,46 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(server.instant_status()['batch_confirmation']['sent'],1)
         self.assertTrue(self.arm)
 
+    def test_update_check_preserves_both_lanes_and_excludes_old_signal(self):
+        self.candidate(NOW)
+        with server.update_lock:self.cycle(NOW)
+        self.assertIn('update check',server.instant_demo_status['message'])
+        self.assertEqual([x['remaining'] for x in self.arm['permissions'].values()],[1,1])
+        self.cycle(NOW+1)
+        self.assertFalse(self.adapter.mt5.sent)
+        self.candidate(NOW+2)
+        self.cycle(NOW+2)
+        self.assertEqual(len(self.adapter.mt5.sent),2)
+
+    def test_rejected_tighter_stop_does_not_clear_permissions(self):
+        self.candidate(NOW)
+        self.cycle(NOW)
+        mt=self.adapter.mt5
+        mt.tick.bid,mt.tick.ask=2000.30,2000.31
+        mt.order_check=Mock(return_value=Row(retcode=10016))
+        self.cycle(NOW+1)
+        self.assertEqual(mt.order_check.call_count,2)
+        self.assertTrue(self.arm)
+        self.assertIn('10016',server.instant_demo_status['message'])
+        self.assertEqual(len(mt.sent),2)
+        mt.positions[0].sl-=.01
+        self.cycle(NOW+2)
+        self.assertFalse(self.arm)
+        self.assertIn('protection',server.instant_demo_status['stop_reason'])
+
+    def test_rejected_trail_after_send_requires_verified_broker_stop(self):
+        self.candidate(NOW)
+        self.cycle(NOW)
+        mt=self.adapter.mt5
+        mt.tick.bid,mt.tick.ask=2000.30,2000.31
+        mt.order_send=Mock(return_value=Row(retcode=10016,order=0,deal=0))
+        self.cycle(NOW+1)
+        self.assertIn('10016',server.instant_demo_status['message'])
+        self.assertTrue(self.arm)
+        mt.order_send.return_value=None
+        self.cycle(NOW+2)
+        self.assertFalse(self.arm)
+
     def test_stale_management_quote_holds_without_disarming_or_sending(self):
         self.candidate(NOW);self.cycle(NOW)
         self.candidate(NOW+5);self.cycle(NOW+5)

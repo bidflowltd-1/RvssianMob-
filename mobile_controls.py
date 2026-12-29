@@ -61,6 +61,7 @@ def private_owner(request, *, write):
         return False
     identity = local_identity()
     if not identity:
+        request.owner_lookup_delayed=True
         return False
     host,owner = identity
     if login!=owner or single(h,'Host')!=host:
@@ -69,3 +70,49 @@ def private_owner(request, *, write):
         if key in h and single(h,key)!=expected:
             return False
     return (not write and 'Origin' not in h) or single(h,'Origin')=='https://'+host
+
+
+# Opt-in phone sessions live only in the current host process. Every request
+# still requires Tailscale Serve to identify the owner and the original host.
+PHONE_TTL = 8 * 3600
+_COOKIE = '__Host-AurumPhone'
+_sessions = {}
+_session_lock = threading.Lock()
+
+
+def phone_cookie(request):
+    from http.cookies import SimpleCookie, CookieError
+    try:
+        cookie = SimpleCookie(single(request.headers, 'Cookie') or '')
+        return cookie[_COOKIE].value if _COOKIE in cookie else ''
+    except CookieError:
+        return ''
+
+
+def phone_session(request, token, action='check'):
+    import hashlib
+    import secrets
+    h = request.headers
+    if not token or not private_owner(request, write=request.command == 'POST'):
+        return False
+    owner = single(h,'Host'), single(h,'Tailscale-User-Login'), hashlib.sha256(token.encode()).digest()
+    key = phone_cookie(request)
+    now = time.monotonic()
+    with _session_lock:
+        for old, (_, expiry) in list(_sessions.items()):
+            if expiry <= now:
+                del _sessions[old]
+        valid = key in _sessions and _sessions[key][0] == owner
+        if action == 'check':
+            return valid
+        if valid:
+            del _sessions[key]
+        age, value = 0, ''
+        if action == 'start':
+            if len(_sessions) >= 32:
+                del _sessions[next(iter(_sessions))]
+            age, value = PHONE_TTL, secrets.token_urlsafe(32)
+            _sessions[value] = owner, now + age
+        request.phone_cookie_header = (f'{_COOKIE}={value}; Path=/; Max-Age={age}; '
+                                       'HttpOnly; Secure; SameSite=Strict')
+        return True
