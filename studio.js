@@ -907,8 +907,10 @@ globalThis.AurumStudio=(()=>{
       }
       const right=w-76,bottom=h-28;
       const watched=active()&&position(record),personal=!hidden&&position(selected());
-      // Keep the candle grid fixed when selecting a tool or switching plans.
-      const plotWidth=right-Math.min(145,right*.25);
+      // Reserve label space for plans, including while switching between drawings.
+      // Other charts and replay selection use the full width for candle picking.
+      const hasPlans=watched||(!replay?.picking&&(tool==='long'||tool==='short'||shapes.some(position)));
+      const plotWidth=right-(hasPlans?Math.min(145,right*.25):0);
       const capacity=limit=>Math.max(4,Math.min(limit,Math.floor(plotWidth/3)));
       const n=capacity(count);
       const viewport=drag?.handle&&drag.axes;
