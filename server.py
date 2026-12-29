@@ -154,6 +154,8 @@ def update_size_cache(account):
         a=instant_demo.guard(broker,account)
         markets=instant_observer.read().get('markets',{})
         realized=None
+        positions,_=instant_demo.portfolio(broker)
+        _,manual_risk=instant_demo.manual_reservations(broker,positions)
         for symbol,base in instant_demo.CONTRACTS.items():
             sample=(markets.get(symbol) or {}).get('size_sample') or {}
             if sample.get('account')!=key or not -1<=now-sample.get('stamp',0)<=3:continue
@@ -175,7 +177,7 @@ def update_size_cache(account):
                     estimates.append(instant_demo.size_inputs(ad,a,state,info,m.ORDER_TYPE_BUY if buy else m.ORDER_TYPE_SELL,worst,stop,realized))
                 inputs=max(estimates,key=lambda x:x['loss_per_lot'])
                 groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
-                reserved=own=0.
+                reserved,own=sum(manual_risk.values()),manual_risk[symbol]
                 for group in groups:
                     if group.get('outstanding'):
                         risk=group['sized']['estimated_stop_loss']

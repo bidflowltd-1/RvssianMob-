@@ -2801,11 +2801,12 @@ function drawInstant(data){
     'MT5 Gold / Bitcoin inventory unavailable or stale.'+(lastInventory?' Last verified: '+lastInventory.positions+' open · '+lastInventory.orders+' pending · '+intelTime(lastInventory.checked_at):''));
   setText('instantBrokerReconcile',!matching?'':demo.hub_receipt?'Another engine has an unresolved broker receipt. It may have no visible pending order.':
     demo.timing?.outstanding?'Open batches hold their own market. Unverified receipts hold both.':
+    inventory?.positions>0?'Verified manual positions can stay open with a valid stop-loss. Their estimated loss counts toward the daily budget. Other or unverified positions may block entry.':
     inventory&&inventory.positions===0&&inventory.orders>0&&inventory.blocking_orders===0?'Verified manual pending orders do not block demo entries. All broker safeguards still apply.':
     inventory&&inventory.positions===0&&inventory.orders===0?'No open or pending Gold / Bitcoin orders at last broker check. Previous 6/6 outcomes are historical.':'');
   const timing=demo.timing;
   const gates=[];
-  if(inventory&&(inventory.positions||(inventory.blocking_orders??inventory.orders)))gates.push('Broker inventory still has exposure');
+  if(inventory&&(inventory.blocking_orders??inventory.orders))gates.push('Broker inventory still has exposure · check pending orders');
   if(matching&&demo.hub_receipt)gates.push('Another engine’s broker receipt must be verified');
   if(demo.armed)for(const lane of Object.values(demo.batch_markets||{}))gates.push(lane.symbol+' · '+lane.remaining+' remaining');
 
