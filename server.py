@@ -216,16 +216,24 @@ def size_preview(account,options):
         item=size_cache.get(key,{}).get('items',{}).get(symbol,{})
         inputs=item.get('inputs') if -1<=now-item.get('stamp',0)<=4 else None
         market=dict(options,count=market_count(options,symbol))
-        market.pop('btc_count',None)
+        for name in ('btc_count','gold_pause','btc_pause'):market.pop(name,None)
         result[symbol]=instant_demo.size_result(inputs,symbol=symbol,**market,account_daily_limit=state.get('daily_limit',100))
     return result
 
 def instant_risk_settings(body,preferences=None):
     prefs=preferences or {}
+    if body and any(prefs.get(k) not in (None,instant_demo.COOLDOWN) for k in ('gold_pause','btc_pause')) and not {'gold_pause','btc_pause'}<=body.keys():
+        raise ValueError('Refresh Instant Scalp and confirm both cooldowns.')
+    if body and prefs.get('demo_budget') and 'demo_budget' not in body:
+        raise ValueError('Refresh Instant Scalp and confirm your daily budget.')
     policy=instant_demo.allocation_options(body.get('gold_share',prefs.get('gold_share')),
                                            body.get('auto_reduce',prefs.get('auto_reduce',False)))
     if body and (prefs.get('auto_reduce') or prefs.get('gold_share') is not None) and not {'auto_reduce','gold_share'}<=body.keys():
         raise ValueError('Refresh Instant Scalp to confirm allocation and downsizing.')
+    policy.update(instant_demo.demo_policy(
+        body.get('demo_budget',prefs.get('demo_budget')),
+        body.get('gold_pause',prefs.get('gold_pause',instant_demo.COOLDOWN)),
+        body.get('btc_pause',prefs.get('btc_pause',instant_demo.COOLDOWN))))
     return dict(policy,**instant_demo.risk_options(
         body.get('group_risk_percent',prefs.get('group_risk_percent',instant_demo.DEFAULT_GROUP_RISK_PERCENT)),
         body.get('daily_risk_percent',prefs.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT))))
@@ -234,6 +242,8 @@ def instant_settings(body, account):
     preferences=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
     options=instant_sizing(body,preferences)
     options.update(instant_risk_settings(body,preferences))
+    if options['demo_budget'] and body.get('confirm_budget')!=f"DEMO-{options['demo_budget']}":
+        raise ValueError('Confirm the elevated Instant Demo daily budget.')
     profile=body.get('profile',preferences.get('profile','standard'))
     if profile not in PROFILES:raise ValueError('Choose Standard or Superficial Mode.')
     options['profile']=profile
@@ -311,7 +321,7 @@ def instant_status():
         day_limit=instant_demo.configured_day_limit(state,account)
         report.update(group_lots=selected.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),
                       sizing=selected.get('sizing','auto'),auto_group=selected.get('auto_group',False),account=instant_demo.identity(account))
-        report.update(instant_risk_settings({},selected),max_risk_percent=instant_demo.MAX_DEMO_RISK_PERCENT,
+        report.update(instant_risk_settings({},selected),demo_presets=[3,5],max_risk_percent=instant_demo.MAX_DEMO_RISK_PERCENT,
                       account_daily_limit=state.get('daily_limit',100))
         report.update(day_limit=day_limit,max_day_limit=instant_demo.MAX_DAILY_ATTEMPTS,
                       max_position_lots=instant_demo.MAX_POSITION_LOTS,max_group_lots=instant_demo.DEMO_GROUP_LIMIT)
@@ -345,6 +355,9 @@ def instant_status():
         minute,day=instant_demo.budget({'groups':groups},now)
         report['market_timing']={symbol:instant_timing(book,groups,now,market_count(report,symbol),day_limit)
                                  for symbol in instant_demo.CONTRACTS}
+        for symbol,timing in report['market_timing'].items():
+            pause=report['gold_pause' if symbol==instant_demo.SYMBOL else 'btc_pause']
+            timing['cooldown_seconds']=max(0,ceil(instant_demo.flat_time(book,symbol)+pause-now))
         report['timing']=report['market_timing']['XAUUSDm']
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=day_limit)

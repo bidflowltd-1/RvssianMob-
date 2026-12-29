@@ -505,6 +505,14 @@ MAX_DEMO_RISK_PERCENT = 1.0
 DEFAULT_GROUP_RISK_PERCENT = GROUP_RISK*100
 DEFAULT_DAILY_RISK_PERCENT = DAILY_RISK*100
 
+def demo_policy(demo_budget=None,gold_pause=COOLDOWN,btc_pause=COOLDOWN):
+    if demo_budget is not None and (type(demo_budget) is not int or demo_budget not in (3,5)):
+        raise ValueError('Select the standard daily guard, 3% or 5% for Instant Demo.')
+    for seconds in (gold_pause,btc_pause):
+        if type(seconds) is not int or seconds not in (COOLDOWN,30,60,180,300):
+            raise ValueError('Select a valid re-entry cooldown.')
+    return dict(demo_budget=demo_budget,gold_pause=gold_pause,btc_pause=btc_pause)
+
 def risk_options(group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT):
     for value,name in ((group_risk_percent,'Group equity risk'),(daily_risk_percent,'Daily loss limit')):
         if type(value) not in (int,float) or not isfinite(value) or not 0<value<=MAX_DEMO_RISK_PERCENT:
@@ -554,7 +562,8 @@ def daily_totals(adapter):
 
 def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',auto_group=False,
                 group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,
-                account_daily_limit=None,gold_share=None,auto_reduce=False,symbol=None):
+                account_daily_limit=None,gold_share=None,auto_reduce=False,symbol=None,demo_budget=None):
+    demo_policy(demo_budget)
     allocation_options(gold_share,auto_reduce)
     options=sizing_options(count,max_lot,group_lots,sizing,auto_group)
     group_lots=options['group_lots']
@@ -568,10 +577,15 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
     if inputs:
         if 'equity' in inputs:
             account_limit=inputs['account_daily_limit'] if account_daily_limit is None else account_daily_limit
-            effective=min(daily_risk_percent,float(account_limit))
+            # An explicitly confirmed demo preset replaces the standard daily
+            # percentage only for Instant. The entire account P/L still counts.
+            effective=demo_budget or min(daily_risk_percent,float(account_limit))
             if not isfinite(effective) or effective<=0:raise RuntimeError("Account daily loss limit unavailable.")
             risk=inputs['equity']*(group_risk_percent/100)
-            remaining=(inputs['balance']-inputs['realized'])*(effective/100)+inputs['realized']
+            opening=inputs['balance']-inputs['realized']
+            result.update(daily_allowance=opening*effective/100,day_net=inputs['realized'],
+                          reserved_risk=inputs.get('reserved_risk',0))
+            remaining=result['daily_allowance']+inputs['realized']
             remaining-=inputs.get("reserved_risk",0)
             if gold_share is not None:
                 totals=inputs.get('market_totals')
@@ -682,7 +696,9 @@ def adaptive_exit(age,gain,locked,spread):
     return None
 
 def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',entry_allowed=None,profile='standard',auto_group=False,
-        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,independent=False,adaptive=False,gold_share=None,auto_reduce=False):
+        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,independent=False,adaptive=False,gold_share=None,auto_reduce=False,
+        demo_budget=None,gold_pause=COOLDOWN,btc_pause=COOLDOWN):
+    demo_policy(demo_budget,gold_pause,btc_pause)
     now=time.time() if now is None else now
     if adapter.symbol not in CONTRACTS:raise RuntimeError("Unsupported Instant symbol.")
     a=guard(adapter,account)
@@ -719,8 +735,9 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     if any(group_symbol(g)==adapter.symbol and g["stamp"]>=candidate["stamp"] for g in book["groups"]):
         return "Candidate already attempted."
     last_flat=flat_time(book,adapter.symbol)
-    if now-last_flat<COOLDOWN:
-        return f"Re-entry cooldown. {COOLDOWN-(now-last_flat):.1f}s left."
+    cooldown=gold_pause if adapter.symbol==SYMBOL else btc_pause
+    if now-last_flat<cooldown:
+        return f"Re-entry cooldown. {cooldown-(now-last_flat):.1f}s left."
     minute,day=budget(book,now)
     daily=configured_day_limit(state,account)
     limits=[]
@@ -762,7 +779,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,realized)
     inputs['market_totals']=totals
     inputs["reserved_risk"]=reserved
-    sized=size_result(inputs,**options,symbol=adapter.symbol,gold_share=gold_share,auto_reduce=auto_reduce,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
+    sized=size_result(inputs,**options,symbol=adapter.symbol,demo_budget=demo_budget,gold_share=gold_share,auto_reduce=auto_reduce,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
     if reserved and sized.get("daily_exhausted"):return "Daily loss budget reserved by other market."
     if sized.get('daily_exhausted'):raise RuntimeError("Daily demo loss budget exhausted.")
     volume=sized['volume']
