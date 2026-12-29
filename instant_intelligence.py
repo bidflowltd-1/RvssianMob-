@@ -55,18 +55,21 @@ class SignalJournal:
         self.history={s:deque(maxlen=180) for s in SYMBOLS}
         self.last={}
         self.armed=None
+        self.zones=False
         self.receipt_wait=None
         self.wake=Event()
 
-    def arm(self,key,profile,at):
+    def arm(self,key,profile,at,zones=False):
         with self.lock:
             self.armed=(key,profile,at)
+            self.zones=zones and profile=='standard'
             self.receipt_wait=None
             self.wake.set()
 
     def disarm(self,reason):
         with self.lock:
             self.armed=None
+            self.zones=False
             self.receipt_wait=None
             for rows in self.history.values():
                 if rows and rows[0]['state']=='ready':
@@ -102,8 +105,12 @@ class SignalJournal:
                 self._record(rows[0],state='skipped',reason=reason)
             if not key or not t or not ready['available'] or self.last.get(symbol)==(key,t):return
             self.last[symbol]=(key,t)
-            if ready['passed']!=6:return
             armed=self.armed
+            if ready['passed']!=6:
+                # Wake the same serial owner without labelling a pullback as a 6/6.
+                if self.zones and armed and armed[0]==key and t>armed[2] and market.get('zone_signal'):
+                    self.wake.set()
+                return
             profile=armed[1] if armed and armed[0]==key else 'off'
             candidate=study['candidate'] if profile=='superficial' else market['candidate']
             side=market['size_sample']['direction']

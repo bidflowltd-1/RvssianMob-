@@ -3,6 +3,7 @@ Called only by the existing serial MT5 owner; no independent MT5 connection.
 """
 from math import ceil, floor, isfinite
 import time
+import instant_zones as zones
 from broker import select_filling, pending_blockers
 from instant_scalp import HORIZON, MID_HOLD, RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD
 
@@ -240,8 +241,12 @@ def entry_tick(adapter,candidate,now):
         raise EntryWait(f"Signal age {age:.2f}s outside the allowed −1 to {MAX_AGE}s window.")
     if moved>.10*distance:
         raise EntryWait(f"Price moved {moved:.5f}, above the {distance*.10:.5f} limit.")
+    if 'zone_reference' in candidate and direction*(price-candidate['zone_reference'])>.10*distance:
+        raise EntryWait("Price moved beyond the risk allowance for this zone plan.")
     if spread>.20*distance:
         raise EntryWait(f"Spread widened to {spread:.5f}, above the {distance*.20:.5f} limit.")
+    if candidate.get('zone_entry') and not zones.in_zone(candidate['zone_context'],direction,price):
+        raise EntryWait("Price left the five-minute entry zone.")
     return tick,price
 
 def position_id(p):
@@ -741,13 +746,15 @@ ADAPTIVE_LIMIT=300
 # Minimum gain and broker-confirmed stop lock in multiples of original fill risk.
 EXIT_GATES=((90,.45,.10),(150,.75,.35),(210,1.05,.60))
 
-def adaptive_exit(age,gain,locked,spread):
+def adaptive_exit(age,gain,locked,spread,*,zone_plan=False):
     """Continuously recheck progress, protection and retracement after each checkpoint."""
-    if age>=ADAPTIVE_LIMIT:return "300s time limit"
+    limit=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
+    if age>=limit:return f"{limit}s time limit"
     if age<HOLD:return None
     if not all(isfinite(n) for n in (gain,locked,spread)) or spread<0 or spread>.20:
         return "Extension ended because spread or quote quality failed"
-    for seconds,min_gain,min_lock in reversed(EXIT_GATES):
+    gates=EXIT_GATES+zones.LATE_GATES if zone_plan else EXIT_GATES
+    for seconds,min_gain,min_lock in reversed(gates):
         if age<seconds:continue
         if locked+1e-9<min_lock:return f"{seconds}s check · stop locked less than {min_lock:g}R"
         if gain+1e-9<min_gain:return f"{seconds}s check · gain below {min_gain:g}R"
@@ -757,7 +764,7 @@ def adaptive_exit(age,gain,locked,spread):
     return None
 
 def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',entry_allowed=None,profile='standard',auto_group=False,
-        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,independent=False,adaptive=False,gold_share=None,auto_reduce=False,
+        group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,independent=False,adaptive=False,zone_plan=False,gold_share=None,auto_reduce=False,
         demo_budget=None,gold_pause=COOLDOWN,btc_pause=COOLDOWN):
     demo_policy(demo_budget,gold_pause,btc_pause)
     now=time.time() if now is None else now
@@ -796,6 +803,11 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         return "Waiting for a new matching candidate after arming."
     if profile not in ('standard','superficial') or candidate.get('profile','standard')!=profile:
         return "Waiting for a matching Instant profile."
+    if candidate.get('zone_entry') and zone_plan is not True:
+        return "Adaptive zones are off."
+    if zone_plan and (profile!='standard' or adaptive or candidate.get('studio_rule') or candidate.get('studio_reason')
+                      or not zones.valid(candidate.get('zone_context'),candidate['stamp'])):
+        return "Waiting for a fresh Standard zone plan."
     if profile=='superficial':
         trends=(candidate.get('trend_120'),candidate.get('trend_180'))
         if not all(type(v) in (float,int) and .15<=candidate['direction']*v<=1 for v in trends):
@@ -822,9 +834,16 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     side=m.ORDER_TYPE_BUY if buy else m.ORDER_TYPE_SELL
     tick,entry=entry_tick(adapter,candidate,now)
     distance=candidate["distance"]
-    stop=price_round(entry-direction*distance,info,not buy)
     score=candidate.get('runner_score')
     runner=(candidate.get('runner') is True and type(score) in (int,float) and RUNNER_THRESHOLD<=score<=1)
+    target_r=None
+    if zone_plan:
+        minimum=max(info.trade_stops_level*info.point,info.trade_tick_size)
+        distance,target_r=zones.plan(candidate['zone_context'],direction,entry,tick.ask-tick.bid,distance,minimum,runner)
+        # All child checks use the tighter distance and the quote used to size
+        # this group. Preserve the original signal price for the drift check.
+        candidate=dict(candidate,distance=distance,zone_reference=entry)
+    stop=price_round(entry-direction*distance,info,not buy)
     hold=RUNNER_HOLD if runner else HOLD
     if profile=='superficial':
         limit=candidate.get('hold_seconds')
@@ -848,12 +867,12 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             raise EntryWait('Align entry, stop and target to the broker tick size.')
         if (adaptive or runner or count!=1 or direction*(entry-stop)<=0 or direction*(target-worst)<=0):
             raise EntryWait('Insufficient room for the drawn protections and fill allowance.')
-    target_r=None
-    if adaptive is True:
-        target_r=2.0 if runner else 1.5
+    quick=zone_plan and target_r==.39
+    if adaptive is True or (zone_plan and not quick):
+        if not zone_plan:target_r=2.0 if runner else 1.5
         # Include the permitted adverse fill and rounded stop in the planned reward.
         target=price_round(worst+direction*target_r*abs(worst-stop),info,buy)
-        hold=ADAPTIVE_LIMIT
+        hold=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
     realized,totals=daily_totals(adapter)
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,realized)
     inputs['market_totals']=totals
@@ -871,7 +890,10 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     count=sized['approved_count']
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
     # Display metadata travels with the existing reservation, with no extra writes.
-    if target_r:group.update(exit_policy=ADAPTIVE_EXIT,target_r=target_r)
+    if target_r:group.update(exit_policy=zones.QUICK if quick else zones.POLICY if zone_plan else ADAPTIVE_EXIT,target_r=target_r)
+    if zone_plan:
+        group.update(zone_entry=bool(candidate.get('zone_entry')),zone_context=candidate['zone_context'],
+                     planned_stop=stop,planned_target=target)
     group['entry_side']='Buy' if buy else 'Sell'
     if drawn:
         group['studio_plan']=dict(entry=plan['points'][0][1],stop=stop,target=target,lots=volume,
@@ -1103,17 +1125,21 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         if type(limit) is not int or limit not in (MID_HOLD,RUNNER_HOLD):limit=HOLD
         protected=(runner and p.sl>0 and p.tp>0 and direction*(p.sl-p.price_open)>=.09*cost_distance
                    and movement>=.39*cost_distance and now-p.time<limit)
-        adaptive=group.get("exit_policy")==ADAPTIVE_EXIT
+        if group.get("exit_policy")==zones.QUICK:
+            cost_distance=group["initial_distance"]
+        zone_plan=group.get("exit_policy")==zones.POLICY
+        adaptive=zone_plan or group.get("exit_policy")==ADAPTIVE_EXIT
         reason=None
         if adaptive:
             receipt=next(r for r in group["receipts"] if r.get("confirmed") and r.get("position_id")==position_id(p))
             cost_distance=direction*(p.price_open-receipt["sl"])
-            valid=(group.get("hold_seconds")==ADAPTIVE_LIMIT and group.get("target_r") in (1.5,2.)
+            valid=(group.get("hold_seconds")==(zones.LIMIT if zone_plan else ADAPTIVE_LIMIT)
+                   and group.get("target_r") in (zones.TARGETS if zone_plan else (1.5,2.))
                    and isfinite(cost_distance) and cost_distance>0 and p.type==receipt["side"]
                    and p.sl>0 and p.tp>0 and abs(p.tp-receipt["tp"])<=receipt["tick_size"]/2)
             if valid:
                 reason=adaptive_exit(now-p.time,movement/cost_distance,
-                    direction*(p.sl-p.price_open)/cost_distance,(tick.ask-tick.bid)/cost_distance)
+                    direction*(p.sl-p.price_open)/cost_distance,(tick.ask-tick.bid)/cost_distance,zone_plan=zone_plan)
             elif now-p.time>=HOLD:reason="Adaptive plan or broker protection could not be verified"
             else:continue
         if reason or (not adaptive and now-p.time>=HOLD and not protected):

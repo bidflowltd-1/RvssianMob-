@@ -66,6 +66,34 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(len(self.adapter.mt5.sent),4)
         self.assertNotEqual(server.instant_status()['batch_confirmation']['id'],waiting['id'])
 
+    def test_zones_adds_fresh_opportunities_without_replacing_normal_signals(self):
+        from test_instant_zones import sample
+        from instant_scalp import zone_signal
+        q,ctx=sample()
+        market=dict(zone_context=ctx,zone_signal=zone_signal('XAUUSDm',q,ctx))
+        self.observer.read.return_value=dict(markets={'XAUUSDm':market},candidates={})
+        self.cycle(NOW)
+        self.assertFalse(self.adapter.mt5.sent)
+        self.arm['zones']=True
+        self.cycle(NOW)
+        groups=demo.ledger(self.state,ACCOUNT)['groups']
+        self.assertEqual(len(groups),1)
+        self.assertTrue(groups[0]['zone_entry'])
+        self.assertEqual(self.arm['permissions']['XAUUSDm']['remaining'],0)
+        self.cycle(NOW)
+        self.assertEqual(len(self.adapter.mt5.sent),2)
+
+    def test_normal_instant_still_qualifies_outside_discount(self):
+        self.arm['zones']=True
+        self.candidate(NOW)
+        ctx=dict(stamp=NOW,low=1998.,high=2000.5,support=1999.5,resistance=2000.3)
+        self.observer.read.return_value['markets']['XAUUSDm']=dict(zone_context=ctx)
+        self.cycle(NOW)
+        group=demo.ledger(self.state,ACCOUNT)['groups'][0]
+        self.assertFalse(group['zone_entry'])
+        self.assertEqual(group['target_r'],.39)
+        self.assertEqual(group['hold_seconds'],90)
+
     def test_partial_batch_consumes_one_permission(self):
         self.candidate(NOW)
         original=self.adapter.mt5.order_send

@@ -339,6 +339,7 @@ def instant_status():
         selected=instant_demo_arm if instant_demo_arm.get('account')==account else prefs
         report.update(btc_count=market_count(selected,'BTCUSDm'),adaptive=selected.get('adaptive',False),count=selected.get('count',3),max_lot=selected.get('max_lot'),
                       profile=selected.get('profile','standard'),triangle=selected.get('triangle',False),
+                      zones=selected.get('zones',False),
                       triangle_status=selected.get('triangle_status') if report['armed'] else None)
         day_limit=instant_demo.configured_day_limit(state,account)
         report.update(group_lots=selected.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),
@@ -395,7 +396,7 @@ def instant_status():
         report['timing']=report['market_timing']['XAUUSDm']
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=day_limit)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','target_r','triangle_close','studio_reason','timed_exits')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','target_r','triangle_close','studio_reason','timed_exits','zone_entry','planned_stop','planned_target')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):
@@ -596,6 +597,14 @@ def process_instant(account):
                 except Exception:
                     candidate,note=None,'Triangle analysis unavailable. Normal signals remain active.'
                 instant_demo_arm['triangle_status']=note
+            zones=instant_demo_arm.get('zones') is True and profile=='standard'
+            if zones:
+                market=scoped['markets'].get(symbol,{})
+                if not candidate and market.get('zone_signal') and not market.get('candidate'):
+                    candidate=choose_candidate({'candidates':{symbol:market['zone_signal']}},
+                                               account,armed,selected_at,last_symbol,profile)
+                if candidate:
+                    candidate=dict(candidate,zone_context=market.get('zone_context'))
             if not candidate:
                 messages.append(symbol+' · Waiting for a fresh qualifying signal.')
                 continue
@@ -603,7 +612,7 @@ def process_instant(account):
             try:
                 message=instant_demo.run(broker.for_symbol(symbol),account,candidate,
                     armed,market_count(instant_demo_arm,symbol),state,write_state,log,profile=profile,
-                    independent=True,adaptive=instant_demo_arm.get('adaptive',False),entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
+                    independent=True,adaptive=instant_demo_arm.get('adaptive',False),zone_plan=zones,entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
                     group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'),
                     auto_group=instant_demo_arm.get('auto_group',False),**instant_risk_settings({},instant_demo_arm))
             except instant_demo.EntryWait as exc:
@@ -1788,10 +1797,13 @@ class Handler(BaseHTTPRequestHandler):
                         # The UI can request arming only for the currently connected account; no order is sent here.
                         adaptive=body.get('adaptive',False)
                         if type(adaptive) is not bool:raise ValueError('Confirm the Instant exit mode.')
+                        zones=body.get('zones',False)
+                        if type(zones) is not bool or zones and (adaptive or options['profile']!='standard'):
+                            raise ValueError('Adaptive zones require Standard Instant Scalp and a single exit plan.')
                         permissions=market_permissions(body.get('batches'),time.time())
                         save_instant_settings(account,options)
-                        instant_demo_arm.update(account=account,at=time.time(),permissions=permissions,adaptive=adaptive,**options)
-                        signal_journal.arm(instant_demo.identity(account),options['profile'],instant_demo_arm['at'])
+                        instant_demo_arm.update(account=account,at=time.time(),permissions=permissions,adaptive=adaptive,zones=zones,**options)
+                        signal_journal.arm(instant_demo.identity(account),options['profile'],instant_demo_arm['at'],zones=zones)
                         instant_demo_status.update(message='Demo requested; checking matching hedging account and new signals.',stop_reason=None,stopped_at=None,last_entry_wait=None,last_entry_wait_at=None)
                     self.reply(200,instant_status())
                 return

@@ -1,5 +1,6 @@
 """Read-only view of current Instant positions. A quote or an order intent is never a fill."""
 from math import isfinite
+import instant_zones as zones
 from instant_demo import group_symbol, CONTRACTS, ADAPTIVE_EXIT, ADAPTIVE_LIMIT, EXIT_GATES
 
 
@@ -39,6 +40,8 @@ def describe(groups, positions, as_of):
         profile=g.get('profile','standard')
         if g.get('studio_reason'):
             reason=g['studio_reason']
+        elif g.get('zone_entry'):
+            reason=('Discount buy' if side=='Buy' else 'Premium sell')+' · five-minute range with a two-minute pullback and renewed momentum.'
         elif triangle:
             reason=('Price bounced from M2 support' if side=='Buy' else 'Price reversed at M2 resistance')
             reason+=' with aligned live momentum and spread checks.'
@@ -54,6 +57,12 @@ def describe(groups, positions, as_of):
         if type(limit) is not int or limit not in (90,120,180):limit=None
         target=g.get('target_r') if g.get('exit_policy')==ADAPTIVE_EXIT else None
         gates=[]
+        if g.get('exit_policy')==zones.QUICK:
+            reason+=f" Quick zone plan · 0.39R · initial SL {g.get('planned_stop')} · TP {g.get('planned_target')}."
+        if g.get('exit_policy')==zones.POLICY and g.get('hold_seconds')==zones.LIMIT and g.get('target_r') in zones.TARGETS:
+            limit=zones.LIMIT
+            gates=[dict(seconds=t,gain=gain,lock=lock) for t,gain,lock in EXIT_GATES+zones.LATE_GATES]
+            reason+=f" Adaptive zones · {g['target_r']:g}R · initial SL {g.get('planned_stop')} · TP {g.get('planned_target')}."
         if target in (1.5,2.) and g.get('hold_seconds')==ADAPTIVE_LIMIT:
             limit=ADAPTIVE_LIMIT
             gates=[dict(seconds=t,gain=gain,lock=lock) for t,gain,lock in EXIT_GATES]
@@ -65,5 +74,5 @@ def describe(groups, positions, as_of):
             levels=None
         result[symbol]=dict(profile=profile,limit=limit,gates=gates,elapsed=max(0,int(as_of-newest)),
             oldest=max(0,int(as_of-oldest)),opened=oldest,as_of=as_of,count=len(items),
-            strategy='studio' if g.get('studio_reason') else 'triangle' if triangle else 'normal',side=side,reason=reason,levels=levels)
+            strategy='studio' if g.get('studio_reason') else 'triangle' if triangle else 'zone' if g.get('zone_entry') else 'normal',side=side,reason=reason,levels=levels)
     return result

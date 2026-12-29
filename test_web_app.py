@@ -79,7 +79,14 @@ class WebAppTests(unittest.TestCase):
             post('scalp-demo',account='Demo:42',variant='daily')
             with self.assertRaises(HTTPError):
                 post('instant-demo',batches=dict(XAUUSDm=1,BTCUSDm=1),count=3,adaptive='false',**body)
+            for extra in [dict(zones='yes'),dict(zones=True,adaptive=True),dict(zones=True,profile='superficial')]:
+                with self.assertRaises(HTTPError):
+                    post('instant-demo',batches=dict(XAUUSDm=1,BTCUSDm=1),count=3,**extra,**body)
+            post('instant-demo',batches=dict(XAUUSDm=1,BTCUSDm=1),count=3,zones=True,**body)
+            self.assertTrue(server.instant_status()['zones'])
+            post('instant-demo',armed=False)
             post('instant-demo',batches=dict(XAUUSDm=1,BTCUSDm=1),count=3,adaptive=True,**body)
+            self.assertFalse(server.instant_status()['zones'])
             self.assertTrue(server.instant_status()['adaptive'])
             with urlopen(Request(self.url+'/api/engine-hub',headers=headers)) as resp:hub=json.load(resp)
             self.assertTrue(hub['main_demo'] and hub['instant']['armed'] and hub['scalp'])

@@ -1,5 +1,25 @@
 # Instant Scalp: MT5 execution modes
 
+## Adaptive zones (optional, Standard Instant on MT5 Demo)
+
+While disarmed, select **Standard → Trade plan → Adaptive zones** before confirming a demo session. The choice applies to that session only. Original exits remain the default. The separate Adaptive TP setting retains its five-minute limit. Chart Studio drawings and Superficial Mode use their own rules.
+
+Normal entries still have priority, followed by enabled M2 triangle entries. If neither qualifies, Aurum checks for a recovery in the five-minute midpoint range. A Buy needs the ask in the lower half, a positive five-minute move and a negative two-minute move. A Sell needs the bid in the upper half with the directions reversed. Each needs a 30-second impulse of at least 0.20 times the baseline stop distance and the usual spread, quote quality and model checks. Quote pressure, efficiency and range position must agree over the last minute or the last 20 seconds. A quote leaving the zone cancels any remaining submissions for that recovery. The dashboard reports these fills separately from normal signals.
+
+The stop uses the last 20 seconds of bid lows or ask highs with a buffer for spread and volatility. Its planned distance stays between 65% and 100% of the original volatility distance, subject to spread and broker checks. Sizing uses the actual rounded stop and adverse fill allowance. A quick scalp keeps the 0.39R target and 90-second limit when there is less than 1.5R of room to the five-minute extreme. Otherwise the planned target steps from 1.5R to 2R, 2.5R or 3R with available room. A validated runner has a minimum 2R target. Extended targets include adverse fill allowance, so they can lie beyond the observed extreme. R measures initial risk distance. Targets are set when submitting and trailing stops only tighten.
+
+Longer holds require both executable progress and a confirmed broker stop. These checks continue between checkpoints. An excessive spread, retracement toward the stop or failed progress check ends the extension. The maximum is 480 seconds. Broker stops and targets remain active if the host disconnects. Timed exits require the connected host.
+
+| Age | Minimum gain | Minimum profit protected by stop |
+| --- | --- | --- |
+| 90s | 0.45R | 0.10R |
+| 150s | 0.75R | 0.35R |
+| 210s | 1.05R | 0.60R |
+| 300s | 1.25R | 0.85R |
+| 390s | 1.55R | 1.10R |
+
+There is no extra waiting period. Gold and Bitcoin keep separate approvals and cooldowns. An open group still occupies its own market. Shared risk controls, daily limits and receipt checks apply throughout. The existing historical exit benchmark evaluates a different policy.
+
 ## Superficial Mode (optional, MT5 Demo only)
 
 On the host, open **Instant Scalp → Instant strategy → Superficial Mode · 2m + 3m** while disarmed. **Save demo settings** stores the profile per account without authorizing orders. The Engine Hub reuses the saved choice. Existing installations default to Standard. Switching profiles never changes an existing group's exit policy. Both profiles share position limits, attempt budgets, broker protections and the daily loss guard.
