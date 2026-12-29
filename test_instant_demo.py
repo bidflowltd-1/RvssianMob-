@@ -655,6 +655,19 @@ class Tests(unittest.TestCase):
         self.m.tick.ask=2000.5
         with self.assertRaises(RuntimeError):self.run_group()
         self.assertFalse(self.m.sent)
+    def test_price_rejection_requires_no_fill_evidence_and_clean_inventory(self):
+        for change in ({'order':800},{'deal':900},{'volume':.01},{'retcode':10012},{'retcode_external':1},{}):
+            with self.subTest(change=change):
+                self.state={}
+                result=dict(retcode=10020,deal=0,order=0,volume=0.)
+                result.update(change)
+                def reply(req):
+                    if not change:self.m.positions.append(R(ticket=44,magic=MAGIC,symbol='XAUUSDm',comment='Aurum instant'))
+                    return R(**result)
+                self.m.order_send=reply
+                with self.assertRaises(RuntimeError):self.run_group()
+                self.assertIn('pending_send',self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0])
+
     def test_ambiguous_submit_blocks_retries(self):
         self.m.fail=True
         with self.assertRaises(RuntimeError):self.run_group()

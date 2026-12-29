@@ -25,6 +25,9 @@ RECEIPT_WAIT_LIMIT = 120
 class EntryWait(RuntimeError):
     """Expected entry invalidation; no unconfirmed order may be retried."""
 
+class EntryDeclined(EntryWait):
+    """An explicit, unfilled price rejection. No resend of this child."""
+
 class TrailDeferred(RuntimeError):
     """The broker rejected a tighter stop. Recheck the existing protection."""
 
@@ -186,6 +189,13 @@ def checked_send(adapter, account, request, reserve, verify, entry=False, before
         if request['action']==m.TRADE_ACTION_SLTP:
             raise TrailDeferred()
         verify()  # Never retry an uncertain close.
+    # Limit recovery to explicit price/stop refusals with no execution identifiers.
+    # Timeouts, missing fields, partial fills and accepted orders stay unresolved.
+    if (entry and result is not None and result.retcode in (10004,10015,10016,10020,10021)
+            and getattr(result,'order',None)==0 and getattr(result,'deal',None)==0
+            and getattr(result,'volume',None)==0 and getattr(result,'retcode_external',0)==0):
+        guard(adapter,account)
+        raise EntryDeclined(f"MT5 declined entry (code {result.retcode}). No fill. Waiting for a new signal.")
     if (result is None or result.retcode!=m.TRADE_RETCODE_DONE
             or (request['action']==m.TRADE_ACTION_DEAL and not result.deal)):
         code=f" MT5 code {result.retcode}." if result is not None else " No MT5 response."
@@ -867,6 +877,8 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
                          sl=stop,tp=target,deviation=deviation,magic=MAGIC,comment=TAG,type_filling=filling(m,info))
             def verify():
                 entry_tick(adapter,candidate,time.time())
+                verify_inventory()
+            def verify_inventory():
                 existing,pending=entry_portfolio(adapter,account)
                 if manual:
                     current_manual=[p for p in existing if manual_position(p)]
@@ -891,7 +903,16 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
                 group["pending_send"]=dict(child=i+1,side=side,volume=volume,sl=stop,tp=target,
                     worst=worst,tick_size=float(info.trade_tick_size),time=time.time())
                 save()
-            result=checked_send(adapter,account,request,reserve_group,verify,entry=True,before_send=before_send)
+            try:
+                result=checked_send(adapter,account,request,reserve_group,verify,entry=True,before_send=before_send)
+            except EntryDeclined as exc:
+                # Recheck the entire inventory against the pre-send snapshot, including
+                # any earlier children, before retiring this one unfilled intent.
+                verify_inventory()
+                guard(adapter,account)
+                group["declined"]=dict(child=i+1,reason=str(exc),time=time.time())
+                group.pop("pending_send")
+                raise
             if not getattr(result,"order",0):
                 raise RuntimeError("Instant broker did not return an opening order identifier; inspect MT5.")
             receipt=dict(group["pending_send"],order=int(result.order),deal=int(result.deal),accepted_at=time.time(),confirmed=False)
