@@ -172,17 +172,25 @@ function mountQuotes(parent){
   parent.append(panel);
   quoteContainers.push(panel);
 }
+function activePage(){
+  const key=location.hash.slice(1);
+  if(['strategies','updates','riskPanel'].includes(key))return 'settings';
+  return appViews.some(v=>v.key===key)?key:'trading';
+}
+function feedScope(page){
+  return ['instant','scalp','accountTrades','trendline'].includes(page)?page:'quotes';
+}
 function updateLiveViews(){
+  const page=activePage();
   renderPremiumAccess();
   const summary=marketFeedSummary();
-  $('feedState').dataset.fresh=String(summary.fresh);
+  if($('feedState').dataset.fresh!==String(summary.fresh))$('feedState').dataset.fresh=String(summary.fresh);
   setText('feedState',summary.text);
-  renderScalpSignal();
-  renderTrendline();
-  drawHigher();
-  renderRegimes();
-  pollInstant();
-  for(const panel of quoteContainers){
+  if(page==='scalp')renderScalpSignal();
+  if(page==='trendline'){renderTrendline();drawHigher();}
+  if(page==='instant')pollInstant();
+  if(page==='accountTrades'&&!lastTrades)renderRegimes();
+  if(page==='trading')for(const panel of quoteContainers){
     panel.querySelector('.quote-status').textContent=liveData?.error||
       (!feedFresh()?'Live reader delayed, unavailable or waiting for account sync.':
       liveData?.quote_source==='existing_mt5_connection'?'Using fresh prices from existing MT5 connection while independent reader recovers.':'');
@@ -206,6 +214,7 @@ function updateLiveViews(){
         (feedFresh()?'':' · feed delayed'):(liveData?.quotes?.[symbol]?.error||'Waiting for MT5');
     }
   }
+  if(page!=='analyzer')return;
   updateMarketButtons();
   for(const node of signalNodes){
     const {symbol,strategy,report,heading,reason,quoteLine}=node;
@@ -224,7 +233,8 @@ function updateLiveViews(){
     const selected=report.selection?.setup===strategy.name;
     const feedbackBlocked=signal.zone && signal.assessment?.probability<strategy.entry_floor;
     const entryReady=selected && inside && !feedbackBlocked;
-    heading.textContent=entryReady?signal.side:'WAIT';
+    const direction=entryReady?signal.side:'WAIT';
+    if(heading.textContent!==direction)heading.textContent=direction;
     heading.dataset.side=heading.textContent;
     reason.textContent=report.timing&&!report.timing.ready?report.timing.reason:
       feedbackBlocked?`Closed-trade feedback requires ${(strategy.entry_floor*100).toFixed(1)}% target probability.`:
@@ -252,23 +262,23 @@ function updateLiveViews(){
 async function pollLive(){
   clearTimeout(liveTimer);
   if(!token||document.hidden||liveRequest)return;
-  const requestedToken=token;
+  const requestedToken=token,scope=feedScope(activePage());
   const controller=new AbortController();
   liveRequest=controller;
   const timeout=setTimeout(()=>controller.abort(),4000);
   try{
-    const data=await api('live',undefined,controller.signal);
-    if(token!==requestedToken)return;
+    const data=await api('live?view='+scope,undefined,controller.signal);
+    if(token!==requestedToken||document.hidden||scope!==feedScope(activePage()))return;
     liveData=data;liveReceived=performance.now();observePremiumAccess(data);
     updateLiveViews();
-    if(lastTrades&&!lastTrades.error)renderTrades(lastTrades);
+    if(lastTrades&&!lastTrades.error&&['trading','accountTrades'].includes(activePage()))renderTrades(lastTrades);
   }catch(err){
-    if(token!==requestedToken)return;
+    if(token!==requestedToken||document.hidden||scope!==feedScope(activePage()))return;
     if(err.status===401)clearSession();
     else{liveData={error:'Live feed unreachable. Reconnecting…',stale:true};updateLiveViews();}
   }finally{
     clearTimeout(timeout);liveRequest=null;
-    if(token&&!document.hidden)liveTimer=setTimeout(pollLive,500);
+    if(token&&!document.hidden)liveTimer=setTimeout(pollLive,scope===feedScope(activePage())?500:0);
   }
 }
 const tradePanel=document.createElement('article');
@@ -293,13 +303,15 @@ tradePanel.innerHTML=`
   <p class="training-note">Account records come from MT5. History lists executions, including partial fills and exits. Source follows each MT5 record. Manual means the identifier is zero. Other means the identifier is missing or unrecognized.</p>`;
 $('learning').parentElement.before(tradePanel);
 let lastTrades=null;
+const lotsFormatter=new Intl.NumberFormat(undefined,{maximumFractionDigits:8});
+const cashFormatter=new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 let historySignature='',ordersSignature='',tradeHistoryDelayed=false;
 function clearTradeViews(){
   lastTrades=null;historySignature=ordersSignature='';tradeHistoryDelayed=false;
   setText('botPositionSummary','Waiting for matching MT5 positions.');
   setText('tradeHistoryCoverage','');
   for(const id of ['runningTrades','pendingTrades','executedTrades','tradeReview']){
-    const el=$(id);if(el){el.replaceChildren();el._cards=null;el._review=null;}
+    const el=$(id);if(el){el.replaceChildren();el._cards=null;el._review=null;el._deals=el._orders=el._reviewData=null;}
   }
 }
 $('tradeMarket').onchange=$('tradeSource').onchange=()=>{if(lastTrades)renderTrades(lastTrades);};
@@ -431,18 +443,19 @@ function renderTrades(data){
     data={...data,positions:liveData.positions,
       positions_updated_at:liveData.sampled_at};
   }
+
   lastTrades=data;
-  renderRegimes();
-  renderAutopsy(data);
   const stale=(liveClock()||Date.now()/1000)-(data.positions_updated_at||data.updated_at)>5;
   setText('tradeAccountStatus',`${data.server} · account ${data.account} · positions ${stamp(data.positions_updated_at||data.updated_at)} · history ${stamp(data.updated_at)}${stale?' · positions delayed':''}${tradeHistoryDelayed?' · history update delayed; showing last verified records':''}`);
   const market=$('tradeMarket').value,source=$('tradeSource').value;
   const include=row=>(!market||row.symbol===market)&&(!source||row.source===source);
-  const number=value=>new Intl.NumberFormat(undefined,{maximumFractionDigits:8}).format(value);
-  const money=value=>new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}).format(value)+' '+data.currency;
+  const number=value=>lotsFormatter.format(value);
+  const money=value=>cashFormatter.format(value)+' '+data.currency;
   const price=(symbol,value)=>value?priceText(symbol,value):'—';
-  const positions=data.positions.filter(include),orders=data.orders.filter(include),deals=data.deals.filter(include);
   setText('botPositionSummary',`${data.positions.length} open positions · ${data.orders.length} pending · floating ${money(data.positions.reduce((total,p)=>total+p.profit+p.swap,0))}${stale?' · stale':''}`);
+  if(typeof location!=='undefined'&&location.hash!=='#accountTrades')return;
+  renderRegimes();
+  const positions=data.positions.filter(include);
   const add=(parent,tag,text)=>{const item=document.createElement(tag);item.textContent=text;parent.append(item);return item;};
   // Keep the same nodes for an open broker ticket while its price or P/L changes.
   const host=$('runningTrades'),identity=accountKey(data);
@@ -472,6 +485,12 @@ function renderTrades(data){
   }
   host._cards=cards;
   if(host.children.length!==ordered.length||ordered.some((node,i)=>host.children[i]!==node))host.replaceChildren(...ordered);
+  const filters=JSON.stringify([market,source,data.currency,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
+  if(host._deals===data.deals&&host._orders===data.orders&&host._reviewData===data.review&&host._filters===filters)return;
+  host._deals=data.deals;host._orders=data.orders;host._reviewData=data.review;
+  renderAutopsy(data);
+  host._filters=filters;
+  const orders=data.orders.filter(include),deals=data.deals.filter(include);
   const nextOrders=JSON.stringify([market,source,orders,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
   if(nextOrders!==ordersSignature){
     ordersSignature=nextOrders;$('pendingTrades').replaceChildren();
@@ -1516,6 +1535,11 @@ function refreshNotice(message){
   if(el.textContent!==message)el.textContent=message;
   el.hidden=!message;
 }
+function panelNeeded(name,page){
+  const pages={strategies:['settings','analyzer','trading'],analyzer:['analyzer','sandbox'],
+    events:['trading'],training:['learning'],trades:['accountTrades','trading'],comparison:['learning']};
+  return pages[name]?.includes(page)??true;
+}
 async function refreshRead(path){
   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);
   try{return await api(path,undefined,controller.signal);}
@@ -1528,7 +1552,7 @@ async function refresh(background=false){
  statusRefreshBusy=true;
  let statusReceived=false;
  try{
-  const data=await refreshRead('status');
+  const data=await refreshRead('status?view=dashboard');
   statusReceived=true;
   if(!stillCurrent())return;
   $('login').hidden=true;$('workspace').hidden=false;
@@ -1580,8 +1604,7 @@ async function refresh(background=false){
     catch(e){notice(e.message)}
     finally{db.disabled=false}
   };
-  renderScalpSignal();
-  if(location.hash==='#scalp')renderScalpResearch();
+  if(location.hash==='#scalp'){renderScalpSignal();renderScalpResearch();}
   const scalpStatus=r.demo_variant?'MT5 demo entries armed for Gold and Bitcoin':access?.status||(!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
     access.enabled?'Enabled · Gold and Bitcoin paper signals':'Off');
   for(const id of ['scalpOverview','scalpDetail']){
@@ -1624,7 +1647,10 @@ async function refresh(background=false){
   setText('backgroundStatus',r.background?'Windows background mode is running.':'Running from the foreground launcher.');
   const pair=accountKey(expectedAccount);
   const currentPanel=()=>stillCurrent()&&accountKey(expectedAccount)===pair;
-  const loadPanel=(name,draw)=>refreshRead(name).then(value=>{if(currentPanel())draw(value);});
+  const page=activePage();
+  const loadPanel=(name,draw)=>panelNeeded(name,page)
+    ?refreshRead(name).then(value=>{if(currentPanel()&&page===activePage())draw(value);})
+    :Promise.resolve();
   const panels=await Promise.allSettled([
     loadPanel('strategies',renderStrategies),
     loadPanel('analyzer',renderMarketReports),
@@ -1633,14 +1659,14 @@ async function refresh(background=false){
     loadPanel('trades',value=>{if(!value?.error)tradeHistoryDelayed=false;renderTrades(value);}),
     loadPanel('comparison',renderStrategyComparison),
   ]);
-  if(!currentPanel())return;
+  if(!currentPanel()||page!==activePage())return;
   const delayed=[];
   ['Strategies','Market analysis','Activity log','Training','Account trades','Comparison'].forEach((name,i)=>{
     if(panels[i].status==='rejected')delayed.push(name);
   });
   if(panels[1].status==='rejected'){
     delayedMarketReports=new Set(['XAUUSDm','BTCUSDm']);updateLiveViews();
-  }else if(delayedMarketReports.size&&!delayed.includes('Market analysis'))delayed.push('Market analysis');
+  }else if(panelNeeded('analyzer',page)&&delayedMarketReports.size&&!delayed.includes('Market analysis'))delayed.push('Market analysis');
   if(panels[4].status==='rejected'){tradeHistoryDelayed=true;if(lastTrades)renderTrades(lastTrades);}
   if(panels[1].status==='rejected')delayed[delayed.indexOf('Market analysis')]=panels[1].reason?.name==='AbortError'?'Market analysis timed out':'Market analysis request or display failed';
   refreshNotice(delayed.length?'Update delayed: '+delayed.join(', ')+'. Retrying automatically.':'');
@@ -1814,7 +1840,7 @@ let appearancePending=false;
 appearancePanel.innerHTML='<h2>Appearance</h2><label>Dashboard design<select id="appearanceChoice"><option value="ambient">Ambient</option><option value="classic">Classic</option></select></label><button class="primary" id="saveAppearance" disabled>Save appearance</button><p id="appearanceStatus" role="status"></p>';
 function applyAppearance(value){
   const theme=value==='classic'?'classic':'ambient';
-  document.documentElement.dataset.theme=theme;
+  if(document.documentElement.dataset.theme!==theme)document.documentElement.dataset.theme=theme;
   $('appearanceChoice').value=theme;
 }
 appearancePanel.querySelector('select').onchange=event=>{
@@ -3019,14 +3045,18 @@ function drawHub(h,research){
     for(let i=0;i<6;i++){const seg=document.createElement('i');if(i<n)seg.className='pass';bar.append(seg)}
     meters.append(bar);
   }
-  hubResults(h);
+  const signature=JSON.stringify([h.account,h.currency,h.updated,h.deals]);
+  if($('hubChart')._history!==signature){
+    hubResults(h);
+    $('hubChart')._history=signature;
+  }
 }
 async function pollHub(){
-  if(!token||location.hash!=='#engines'||hubBusy||hubLoading)return;
+  if(!token||document.hidden||location.hash!=='#engines'||hubBusy||hubLoading)return;
   const version=hubVersion,auth=token;hubLoading=true;
   try{
-    const h=await api('engine-hub');
-    const r=h.instant.locked?null:await api('instant-scalp').catch(()=>null);
+    const h=await refreshRead('engine-hub');
+    const r=h.instant.locked?null:h;
     if(version!==hubVersion||auth!==token)return;
     hubState=h;drawHub(h,r);
   }catch(err){hubState=null;setText('hubGate','Status unavailable · '+err.message);for(let i=0;i<3;i++)$('hb'+i).disabled=true;}
@@ -3035,13 +3065,13 @@ async function pollHub(){
 async function hubControl(i){
   if(hubBusy||(!hubState&&i!==-1))return;
   const h=hubState,arm=i>=0&&![h.main||h.broker,!!h.scalp,h.instant.armed][i];
-  if(arm&&!confirm('Arm Aurum '+hubNames[i]+' on MT5 DEMO '+h.account+'? '+(i===2?(h.instant.profile==='superficial'?'Superficial Mode, protected holds up to 180s. ':'Standard. ')+(h.instant.triangle?'M2 triangle fallback enabled. ':'')+h.instant.count+' positions per group. '+h.instant.sizing+' sizing: '+(h.instant.max_lot??'automatic')+' each, group cap '+h.instant.group_lots+' lots; '+(h.instant.group_risk_percent??0.1)+'% group equity risk; '+(h.instant.daily_risk_percent??0.5)+'% daily loss guard (subject to account limit); '+(h.instant.day_limit??120)+' daily position attempts. ':i===1?'Gold and Bitcoin · Strategy: '+scalpVariant.value+'. ':'')+(i===2?'Original exits. One batch per market. Both can open together. Choose adaptive exits or more batches in Instant Scalp.':'Orders may be sent automatically.')))return;
+  if(arm&&!confirm('Arm Aurum '+hubNames[i]+' on MT5 DEMO '+h.account+'? '+(i===2?(h.instant.profile==='superficial'?'Superficial Mode, protected holds up to 180s. ':'Standard. ')+(h.instant.triangle?'M2 triangle fallback enabled. ':'')+'Gold × '+h.instant.count+', Bitcoin × '+(h.instant.btc_count??h.instant.count)+' per group. '+(h.instant.gold_share==null?'Shared risk. ':'Gold '+h.instant.gold_share+'%, Bitcoin '+(100-h.instant.gold_share)+'%. ')+(h.instant.auto_reduce?'Smaller groups allowed. ':'Full groups only. ')+h.instant.sizing+' sizing: '+(h.instant.max_lot??'automatic')+' each, group cap '+h.instant.group_lots+' lots; '+(h.instant.group_risk_percent??0.1)+'% group equity risk; '+(h.instant.daily_risk_percent??0.5)+'% daily loss guard (subject to account limit); '+(h.instant.day_limit??120)+' daily position attempts. ':i===1?'Gold and Bitcoin · Strategy: '+scalpVariant.value+'. ':'')+(i===2?'Original exits. One batch per market. Both can open together. Choose adaptive exits or more batches in Instant Scalp.':'Orders may be sent automatically.')))return;
   hubBusy=true;hubVersion++;
   try{
     if(i===-1)await api('settings',{armed:false});
     if(i===0)await api('hub-main',arm?{armed:true,confirm:'DEMO',account:h.account}:{armed:false});
     if(i===1)await api('scalp-demo',{variant:arm?scalpVariant.value:null,account:h.account});
-    if(i===2)await api('instant-demo',arm?{armed:true,batches:{XAUUSDm:1,BTCUSDm:1},count:h.instant.count,max_lot:h.instant.max_lot??null,group_lots:h.instant.group_lots,sizing:h.instant.sizing,auto_group:!!h.instant.auto_group,group_risk_percent:h.instant.group_risk_percent??0.1,daily_risk_percent:h.instant.daily_risk_percent??0.5,profile:h.instant.profile||'standard',triangle:!!h.instant.triangle,day_limit:h.instant.day_limit,confirm:'DEMO',account:h.account}:{armed:false});
+    if(i===2)await api('instant-demo',arm?{armed:true,batches:{XAUUSDm:1,BTCUSDm:1},count:h.instant.count,btc_count:h.instant.btc_count??h.instant.count,gold_share:h.instant.gold_share??null,auto_reduce:!!h.instant.auto_reduce,max_lot:h.instant.max_lot??null,group_lots:h.instant.group_lots,sizing:h.instant.sizing,auto_group:!!h.instant.auto_group,group_risk_percent:h.instant.group_risk_percent??0.1,daily_risk_percent:h.instant.daily_risk_percent??0.5,profile:h.instant.profile||'standard',triangle:!!h.instant.triangle,day_limit:h.instant.day_limit,confirm:'DEMO',account:h.account}:{armed:false});
     setText('hubNotice',arm?'Demo requested. Checking broker readiness.':'Entries stopped. Existing positions were not closed.');
   }catch(err){setText('hubNotice',err.message)}
   finally{hubBusy=false;await pollHub();await refresh()}
@@ -3141,7 +3171,7 @@ function resetTrendlineCache(){
 function renderTrendline(){
   const key=trendlineAccountKey();
   if(!key){minuteCache.clear();return}
-  // Capture complete results even when another tab is selected.
+  // Keep the latest verified study for this pairing.
   for(const symbol of ['XAUUSDm','BTCUSDm']){
     const r=liveData?.premium_tools===true&&accountKey(liveData)===key?liveData?.scalp?.markets?.[symbol]?.trendline:null;
     const prior=minuteCache.get(symbol);
@@ -3395,10 +3425,18 @@ function selectView(){
   renderPremiumAccess();
   const requested=location.hash.slice(1);
   const key=['strategies','updates','riskPanel'].includes(requested)?'settings':requested;
-  if(key==='engines' && token)pollHub();
+  if(key==='engines'&&token){
+    hubState=null;
+    for(let i=0;i<3;i++)$('hb'+i).disabled=true;
+    pollHub();
+  }
   if(key==='trendline'){renderTrendline();drawHigher();pollHigher()}
   if(key==='scalp'){if($('notice').textContent.includes('approved. Waiting for a fresh signal.'))notice('');if(token)renderScalpResearch();}
-  if(key==='instant' && token)pollInstant(true);
+  if(key==='instant'&&token){
+    instantCurrent=false;
+    if(instantData)drawInstantMode();
+    pollInstant(true);
+  }
   if(key==='flow' && token)pollFlow();
   const active=appViews.find(view=>view.key===key)||appViews[0];
   for(const view of appViews)view.section.hidden=view!==active;
@@ -3509,7 +3547,19 @@ function syncPanel(){
 window.addEventListener('hashchange',syncPanel);
 syncPanel();
 
-window.addEventListener('hashchange',selectView);
+let navigationTimer;
+window.addEventListener('hashchange',()=>{
+  selectView();
+  clearTimeout(navigationTimer);
+  if(!token||document.hidden)return;
+  refreshNotice('');
+  if(activePage()==='analyzer'){
+    delayedMarketReports=new Set(['XAUUSDm','BTCUSDm']);
+    updateLiveViews();
+  }
+  if(!liveRequest)pollLive();
+  navigationTimer=setTimeout(()=>{if(token&&!document.hidden)refresh();},120);
+});
 $('lineMarket').onchange=$('lineMode').onchange=drawHigher;
 setInterval(pollHigher,8000);
 selectView();
@@ -3548,7 +3598,7 @@ if('serviceWorker' in navigator && window.isSecureContext){
 setInterval(()=>{if(token&&!document.hidden)refresh(true)},15000);
 document.addEventListener('visibilitychange',()=>{
   clearTimeout(liveTimer);liveTimer=null;
-  if(document.hidden){if(liveRequest)liveRequest.abort();}
-  else if(token){pollLive();refresh();}
+  if(document.hidden){clearTimeout(navigationTimer);if(liveRequest)liveRequest.abort();}
+  else if(token){pollLive();refresh();pollHub();pollHigher();pollFlow();}
 });
 if(token)refresh();

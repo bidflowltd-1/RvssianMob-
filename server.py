@@ -1,6 +1,8 @@
 """Local MT5 worker and mobile admin dashboard. Run on the same Windows PC as MT5."""
 from __future__ import annotations
 import argparse
+import gzip
+from functools import lru_cache
 import mobile_controls
 from math import ceil
 import sqlite3
@@ -1223,9 +1225,64 @@ def refresh_account_trades(mt5,checkpoint=None):
     with lock:
         account_trades=report
 
+def dashboard_feed(reader,view):
+    """Keep full reports for legacy clients. Only project copies of worker data."""
+    if not reader:return {'error':'Live reader is starting.'}
+    if view=='quotes':
+        data=dict(reader.read_quotes(),server_time=time.time())
+    else:
+        data=reader.read()
+    result=member_feed(label_live_positions(data,state['magic']))
+    fields={'instant':{'triangle_levels'},'accountTrades':{'regime'},
+            'trendline':{'trendline','trendline_current'}}
+    scalp=result.get('scalp')
+    if (view in fields or view=='scalp') and scalp and 'markets' in scalp:
+        def project(report):
+            if view=='scalp':
+                return {k:v for k,v in report.items() if k not in ('trendline','triangle','triangle_levels')}
+            return {k:report[k] for k in fields[view] if k in report}
+        result['scalp']=dict(scalp,markets={k:project(v) for k,v in scalp['markets'].items()})
+    return result
+
+
+def accepts_gzip(header):
+    for part in header.lower().split(','):
+        name,*params=part.strip().split(';')
+        if name.strip()!='gzip':continue
+        for param in params:
+            key,_,value=param.partition('=')
+            if key.strip()=='q':
+                try:return 0<float(value)<=1
+                except ValueError:return False
+        return True
+    return False
+
+
+@lru_cache(maxsize=2)
+def compressed_asset(path,mtime_ns,size):
+    return gzip.compress(path.read_bytes(),compresslevel=5,mtime=0)
+
+
 class Handler(BaseHTTPRequestHandler):
+    def dashboard_asset(self,name,content_type):
+        path=ROOT/name
+        compressed=accepts_gzip(self.headers.get('Accept-Encoding',''))
+        stat=path.stat()
+        body=compressed_asset(path,stat.st_mtime_ns,stat.st_size) if compressed else path.read_bytes()
+        self.send_response(200)
+        self.send_header('Vary','Accept-Encoding')
+        if compressed:self.send_header('Content-Encoding','gzip')
+        self.send_header('Content-Type',content_type+'; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Length',str(len(body)))
+        self.send_header('X-Content-Type-Options','nosniff')
+        if name=='dashboard.html':
+            self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
+        self.end_headers()
+        self.wfile.write(body)
+
     def reply(self,status,payload):
-        body=json.dumps(payload,default=str).encode()
+        body=json.dumps(payload,default=str,separators=(',',':')).encode()
         self.send_response(status)
         if getattr(self,'phone_access',False):self.send_header('X-Aurum-Controls','private')
         self.send_header('Content-Type','application/json; charset=utf-8')
@@ -1250,18 +1307,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length',str(len(body)))
             self.send_header('X-Content-Type-Options','nosniff')
             self.end_headers();self.wfile.write(body);return
-        if path=='/dashboard.js':
-            body=(ROOT/'dashboard.js').read_bytes()
-            self.send_response(200);self.send_header('Content-Type','text/javascript; charset=utf-8')
-            self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)))
-            self.end_headers();self.wfile.write(body);return
-        if path=='/':
-            body=(ROOT/'dashboard.html').read_bytes()
-            self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8')
-            self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)))
-            self.send_header('X-Content-Type-Options','nosniff')
-            self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
-            self.end_headers();self.wfile.write(body);return
+        if path=='/dashboard.js':return self.dashboard_asset('dashboard.js','text/javascript')
+        if path=='/':return self.dashboard_asset('dashboard.html','text/html')
         if not self.authorized():self.reply(401,{'error':'Enter the admin token.'});return
         self.phone_access=mobile_controls.private_owner(self,write=False)
         if path=='/api/flow':
@@ -1272,7 +1319,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,json.loads(report.read_text(encoding='utf8')) if report.exists() else {})
             return
         if path=='/api/live':
-            self.reply(200,member_feed(label_live_positions(live_feed.read(), state['magic'])) if live_feed else {'error':'Live reader is starting.'})
+            view=parse_qs(urlparse(self.path).query).get('view',[''])[0]
+            self.reply(200,dashboard_feed(live_feed,view))
             return
         if path in ('/api/instant-scalp','/api/trendline-main') and not premium():
             self.reply(403,{'error':'Active Premium and a matching paired terminal are required.'})
@@ -1327,6 +1375,12 @@ class Handler(BaseHTTPRequestHandler):
                 pass  # A missing research cache does not block account history.
             self.reply(200,trades)
             return
+        meters={}
+        if path=='/api/engine-hub' and isinstance(instant_observer,InstantObserver):
+            # Read only the two readiness meters without opening research archives.
+            for symbol,item in instant_observer.read_execution()['markets'].items():
+                ready=item.get('readiness') or {}
+                meters[symbol]=dict(readiness={k:ready.get(k) for k in ('available','evaluated','passed','as_of')})
         with lock:
             if path=='/api/engine-hub':
                 a=snapshot.get('account') or {}
@@ -1336,20 +1390,30 @@ class Handler(BaseHTTPRequestHandler):
                 fresh=(snapshot.get('connection')=='connected' and a.get('connected') and not metrics.get('error')
                        and (metrics.get('account'),metrics.get('server'))==(a.get('account'),a.get('server'))
                        and 0<=time.time()-metrics.get('updated_at',0)<=20)
-                self.reply(200,dict(account=key,connected=bool(a.get('connected') and snapshot.get('connection')=='connected'),
+                entitled=premium()
+                self.reply(200,dict(account=key,markets=meters if entitled else {},connected=bool(a.get('connected') and snapshot.get('connection')=='connected'),
                     demo=bool(a.get('is_demo')),allowed=bool(a.get('trade_allowed')),currency=a.get('currency'),
                     main=bool(state['armed']),broker=bool(state['live']),main_demo=bool(state.get('hub_demo')==key and state['live']),
                     main_reason=(snapshot.get('decision') or {}).get('reason'),symbols=snapshot.get('execution_symbols'),
                     scalp=demo_arm.get('variant'),scalp_reason=snapshot.get('demo_status'),access=scalp_access(),
-                    instant=instant_status() if premium() else dict(armed=bool(instant_demo_arm),locked=True,
+                    instant=instant_status() if entitled else dict(armed=bool(instant_demo_arm),locked=True,
                             conflict='Premium required for Instant entries.'),pending=('Scalp' if pending.get('magic')==demo.MAGIC else 'Main') if pending else None,
                     positions=metrics.get('positions') if fresh else None,orders=metrics.get('orders') if fresh else None,
                     deals=metrics.get('deals',[]) if fresh else [],updated=metrics.get('updated_at') if fresh else None,
                     daily=min(state['daily_limit'],instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else state['daily_limit'],risk=state['risk_percent']))
                 return
             if path=='/api/status':
+                settings=state
+                if parse_qs(urlparse(self.path).query).get('view')==['dashboard']:
+                    # Keep the order ledger and unrelated account settings off the dashboard poll.
+                    fields=('appearance','armed','daily_limit','hub_demo','live','max_lots','risk_percent')
+                    settings={k:state[k] for k in fields if k in state}
+                    account=snapshot.get('account') or {}
+                    key=instant_demo.identity((account.get('account'),account.get('server')))
+                    last=state.get('scalp_last_attempt',{}).get(key)
+                    if last:settings['scalp_last_attempt']={key:last}
                 self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access(),demo_variant=demo_arm.get('variant'),
-                              member_paper_main=bool(paired_controls(snapshot.get('account')).get('main'))),'settings':state})
+                              member_paper_main=bool(paired_controls(snapshot.get('account')).get('main'))),'settings':settings})
                 return
             if path=='/api/training':self.reply(200,training_status);return
 
