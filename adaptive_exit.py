@@ -13,7 +13,7 @@ import time
 
 from instant_scalp import (EXTRA_COST_R, HORIZON, MAX_GAP, RUNNER_HOLD,
                            RUNNER_TARGET, RUNNER_THRESHOLD, continuation_vector,
-                           entry_factors, features, fit_continuation, observe_exits,
+                           entry_factors, features, fit_continuation, historical_weights, observe_exits,
                            predict, vector)
 
 DAY = 86400
@@ -297,9 +297,7 @@ def train_market(mt5, account, worker, day, guard, progress, days=7):
     ticks=missing=gaps=incomplete=0
     rows=[]
     with closing(sqlite3.connect(worker.path, timeout=3)) as db:
-        weights={d:json.loads(w) for d,w in db.execute(
-            "SELECT day,weights FROM model_history WHERE account=? AND day>=? AND day<?",
-            (key,day-days,day))}
+        weights=historical_weights(db,key,symbol,day-days,day)
         for date in range(day-days,day):
             begin=date*DAY
             # Reconstruct the prior continuation evidence for that date only.

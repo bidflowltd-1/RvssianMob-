@@ -60,7 +60,7 @@ class DemoBudgets(unittest.TestCase):
         for i,profit in enumerate([11,-4,-4]):
             for side in [0,1]:
                 deals.append(Row(symbol='BTCUSDm',entry=side,magic=demo.MAGIC,
-                    position_id=i,time_msc=i*1000+side,time=i,volume=.01,fee=0,
+                    position_id=i+1,ticket=2*i+side+1,type=side,price=100,time_msc=i*1000+side,time=i,volume=.01,fee=0,
                     commission=-.5,swap=0,profit=profit*side))
         r=account_trades.instant_performance(deals,[])['BTCUSDm']
         self.assertEqual((r['expectancy'],r['profit_factor'],r['loss_streak']),(0,1,2))

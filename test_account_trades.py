@@ -100,6 +100,7 @@ class TradeTests(unittest.TestCase):
     def test_instant_performance_is_separate_and_includes_linked_manual_exits(self):
         def deal(pid,symbol,entry,magic,profit,when,volume=.1):
             return Row(position_id=pid,symbol=symbol,entry=entry,magic=magic,profit=profit,
+                       ticket=10*pid+entry,type=entry,price=100,
                        time=when,time_msc=when*1000,volume=volume,commission=-.5,swap=0.,fee=-.1)
         rows=[
             deal(1,'XAUUSDm',0,INSTANT_MAGIC,0,10),

@@ -1,7 +1,7 @@
 """Dedicated Instant Scalp DEMO broker executor. Never permits a real account.
 Called only by the existing serial MT5 owner; no independent MT5 connection.
 """
-from math import ceil, floor, isfinite
+from math import ceil, floor, isfinite, isclose
 import time
 import instant_zones as zones
 from broker import select_filling, pending_blockers
@@ -656,6 +656,8 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
             account_limit=inputs['account_daily_limit'] if account_daily_limit is None else account_daily_limit
             # An explicitly confirmed demo preset replaces the standard daily
             # percentage only for Instant. The entire account P/L still counts.
+            if demo_budget is None and (not isfinite(float(account_limit)) or float(account_limit)<=0):
+                raise RuntimeError("Account daily loss limit unavailable.")
             effective=demo_budget or min(daily_risk_percent,float(account_limit))
             if not isfinite(effective) or effective<=0:raise RuntimeError("Account daily loss limit unavailable.")
             risk=inputs['equity']*(group_risk_percent/100)
@@ -909,6 +911,16 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     if drawn and abs(volume-plan['lots'])>1e-9:
         raise EntryWait('Broker step or risk limit would change the requested lots. Adjust the drawing.')
     count=sized['approved_count']
+    # The account-currency cost for one minimum lot can be rounded. Price the
+    # actual child size too, then reserve the more conservative group estimate.
+    pnl=m.order_calc_profit(side,adapter.symbol,volume,worst,stop)
+    if type(pnl) not in (int,float) or not isfinite(pnl) or pnl>=0:
+        raise RuntimeError('Broker loss estimate unavailable for the approved lots.')
+    loss=max(sized['estimated_stop_loss'],-pnl*count)
+    budget_limit=min(sized['group_risk_budget'],sized['daily_remaining'],sized.get('market_remaining',float('inf')))
+    if loss>budget_limit and not isclose(loss,budget_limit,rel_tol=1e-12):
+        raise EntryWait('Loss at the stop for the approved lots exceeds the group or daily risk budget.')
+    sized['estimated_stop_loss']=loss
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
     # Display metadata travels with the existing reservation, with no extra writes.
     if target_r:group.update(exit_policy=zones.FAST if quick else zones.POLICY if zone_plan else ADAPTIVE_EXIT,target_r=target_r)
@@ -934,19 +946,28 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             book["groups"].append(group)
         save()
     known=set()
+    minimum=max(float(info.trade_stops_level)*float(info.point),float(info.trade_tick_size))
+    if not isfinite(minimum) or minimum<=0:
+        raise RuntimeError('Invalid broker protection distance.')
+    def checked_price():
+        tick,price=entry_tick(adapter,candidate,time.time())
+        # The signal and first sizing tick can be on opposite sides of the
+        # permitted drift band. Keep the full deviation inside the priced risk.
+        if direction*(price-entry)>.10*distance+1e-10:
+            raise EntryWait('Price moved beyond the sized risk allowance.')
+        current=float(tick.bid if buy else tick.ask)
+        if direction*(current-stop)<minimum or direction*(target-current)<minimum:
+            which="stop" if direction*(current-stop)<minimum else "target"
+            raise EntryWait(f"Broker protection distance not met. The {which} needs at least {minimum:.5f}.")
+        return price
     try:
         for i in range(count):
-            tick,price=entry_tick(adapter,candidate,time.time())
-            current=float(tick.bid if buy else tick.ask)
-            minimum=max(float(info.trade_stops_level)*float(info.point),float(info.trade_tick_size))
-            if direction*(current-stop)<minimum or direction*(target-current)<minimum:
-                which="stop" if direction*(current-stop)<minimum else "target"
-                raise EntryWait(f"Broker protection distance not met. The {which} needs at least {minimum:.5f}.")
+            price=checked_price()
             request=dict(action=m.TRADE_ACTION_DEAL,symbol=adapter.symbol,volume=volume,type=side,price=price,
                          sl=stop,tp=target,deviation=deviation,magic=MAGIC,comment=TAG,type_filling=filling(m,info))
             def verify():
-                entry_tick(adapter,candidate,time.time())
                 verify_inventory()
+                checked_price()
             def verify_inventory():
                 existing,pending=entry_portfolio(adapter,account)
                 if manual:
@@ -966,12 +987,27 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
                     raise RuntimeError("Portfolio exposure changed during the batch.")
                 if actual!=known:
                     raise EntryWait("A confirmed position closed before the next child; remaining entries skipped.")
+                for p in existing:
+                    r=next((r for r in group["receipts"] if r.get('ticket')==p.ticket),None)
+                    if (not r or position_id(p)!=r['position_id'] or p.type!=r['side']
+                            or not all(isfinite(v) and v>0 for v in (p.volume,p.sl,p.tp,p.price_open))
+                            or abs(p.volume-r['volume'])>1e-8 or abs(p.sl-r['sl'])>r['tick_size']/2
+                            or abs(p.tp-r['tp'])>r['tick_size']/2
+                            or direction*(p.price_open-r['worst'])>r['tick_size']/2):
+                        raise EntryWait("Earlier child position or protection changed. Remaining entries skipped.")
             def before_send():
                 if entry_allowed is not None and not entry_allowed():
                     raise EntryWait('Premium ended before submission. New entries stopped.')
                 group["pending_send"]=dict(child=i+1,side=side,volume=volume,sl=stop,tp=target,
                     worst=worst,tick_size=float(info.trade_tick_size),time=time.time())
                 save()
+                try:
+                    verify()
+                except EntryWait:
+                    # The native send has not been called yet. Retire only this
+                    # unsent intent through the normal complete-group path.
+                    group.pop("pending_send")
+                    raise
             try:
                 result=checked_send(adapter,account,request,reserve_group,verify,entry=True,before_send=before_send)
             except EntryDeclined as exc:

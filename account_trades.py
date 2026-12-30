@@ -1,8 +1,10 @@
 """Read positions, pending orders and execution history from the signed-in MT5 account."""
 from datetime import datetime, timedelta, timezone
 from time import time
+from math import isfinite
+from types import SimpleNamespace
 from demo_execution import MAGIC as SCALP_MAGIC
-from instant_demo import MAGIC as INSTANT_MAGIC
+from instant_demo import MAGIC as INSTANT_MAGIC, identity
 from broker import hedging_demo,manual_entry_pending
 
 SYMBOLS = ('XAUUSDm','BTCUSDm')
@@ -35,35 +37,17 @@ def label_live_positions(feed, main_magic):
 
 
 def instant_performance(deals, positions):
-    """Summarize completed Instant positions only; include all linked execution costs.
-    History may start mid-position. Missing/ambiguous records are excluded, never guessed.
-    Drawdown is measured on closed-position net outcomes, not account equity.
-    """
-    by_position = {}
-    active = {(p.symbol, int(getattr(p, 'identifier', p.ticket))) for p in positions}
-    for d in deals:
-        by_position.setdefault((d.symbol, int(d.position_id)), []).append(d)
+    """Apply the same closed-position validation as Trade Autopsy."""
+    from trade_review import summarize
+    return instant_results(summarize(None,deals,positions,lambda d:trade_source(d.magic,None),full=True))
+
+
+def instant_results(review):
     out = {}
     for symbol in SYMBOLS:
-        closed, incomplete = [], 0
-        for key, rows in by_position.items():
-            if key[0] != symbol:
-                continue
-            entries = [d for d in rows if d.entry == 0]
-            if not any(d.magic == INSTANT_MAGIC for d in entries):
-                continue
-            if key in active:
-                continue
-            exits = [d for d in rows if d.entry in (1, 3)]
-            if (not exits or any(d.magic != INSTANT_MAGIC for d in entries)
-                    or any(d.entry not in (0, 1, 3) for d in rows)
-                    or abs(sum(d.volume for d in entries)-sum(d.volume for d in exits)) > 1e-7):
-                incomplete += 1
-                continue
-            cost = sum(float(d.commission+d.swap+d.fee) for d in rows)
-            net = sum(float(d.profit) for d in rows) + cost
-            closed.append((max(d.time_msc for d in exits), key[1], net, cost,
-                           max(d.time for d in exits)-min(d.time for d in entries)))
+        incomplete = review['rejected'][symbol]
+        closed=[(p['_closed_msc'],int(p['position']),p['net'],p['costs'],p['seconds'])
+                for p in review['positions'] if p['symbol']==symbol and p['source']=='Aurum Instant Scalp']
         closed.sort()
         total = peak = drawdown = 0.
         for _, _, net, _, _ in closed:
@@ -91,7 +75,7 @@ def instant_performance(deals, positions):
             excluded_incomplete=incomplete)
     return out
 
-def trade_snapshot(mt5, magic):
+def trade_snapshot(mt5, magic, ledger=None, *, compute=None):
     before = mt5.account_info()
     terminal = mt5.terminal_info()
     if not before or not terminal or not terminal.connected:
@@ -126,6 +110,31 @@ def trade_snapshot(mt5, magic):
              blocks_aurum=not (hedging_demo(mt5,after) and manual_entry_pending(o)))
         for o in orders if o.symbol in SYMBOLS
     ]
+    # Snapshot receipt facts on the owner. Never hand the CPU pool the MT5
+    # module or a mutable batch that can change while urgent orders are managed.
+    book=(ledger or {}).get(identity((after.login,after.server)),{})
+    groups=tuple(dict(g,receipts=tuple(dict(r) for r in g.get('receipts',())))
+                 for g in book.get('groups',()))
+    reasons=SimpleNamespace(**{name:getattr(mt5,name) for name in (
+        'DEAL_REASON_SL','DEAL_REASON_TP','DEAL_REASON_SO','DEAL_REASON_CLIENT',
+        'DEAL_REASON_MOBILE','DEAL_REASON_WEB','DEAL_REASON_EXPERT') if hasattr(mt5,name)})
+    args=(reasons,tuple(deals),tuple(positions),groups,magic)
+    stats=compute(history_stats,*args) if compute else history_stats(*args)
+    if compute:
+        current=mt5.account_info()
+        if not current or (current.login,current.server)!=(after.login,after.server):
+            raise RuntimeError('MT5 account changed during review. Waiting for a fresh snapshot.')
+    return dict(**stats,positions_updated_at=captured,updated_at=time(),account=int(after.login),
+                server=after.server,currency=after.currency,positions=open_positions,orders=pending_orders,
+                total_positions=len(positions),total_orders=len(orders),history_from=int(start.timestamp()),
+                floating=sum(p['profit']+p['swap'] for p in open_positions))
+
+
+def history_stats(reasons, deals, positions, groups, magic):
+    """Pure analysis of the same broker snapshot for all three account views."""
+    def origin(row):
+        return trade_source(getattr(row, 'magic', None), magic)
+
     executions = sorted([d for d in deals if d.symbol in SYMBOLS and d.type in (0,1)],
                         key=lambda d:(d.time_msc,d.ticket),reverse=True)
     history = [
@@ -134,16 +143,20 @@ def trade_snapshot(mt5, magic):
              time=int(d.time),volume=float(d.volume),price=float(d.price),
              profit=float(d.profit),commission=float(d.commission),swap=float(d.swap),
              fee=float(d.fee),net=float(d.profit+d.commission+d.swap+d.fee),source=origin(d))
-        for d in executions[:500]
+        for d in executions[:500] if all(map(isfinite,(d.time,d.volume,d.price,d.profit,d.commission,
+            d.swap,d.fee,d.profit+d.commission+d.swap+d.fee)))
     ]
+    review=performance=lab=None
     try:
-        from trade_review import summarize
-        review=summarize(mt5,executions,positions,origin)
+        from trade_review import summarize, LIMIT
+        full=summarize(reasons,executions,positions,origin,full=True)
+        review=dict(total=full['total'],excluded=full['excluded'],positions=[
+            {k:v for k,v in p.items() if not k.startswith('_')} for p in full['positions'][:LIMIT]])
+        performance=instant_results(full)
+        from performance_lab import analyze
+        lab=analyze(full['positions'],groups)
     except Exception:
-        review=None  # Diagnostics must never suppress the broker snapshot.
-    return dict(review=review,positions_updated_at=captured,updated_at=time(),account=int(after.login),server=after.server,currency=after.currency,
-                positions=open_positions,orders=pending_orders,deals=history,
-                total_positions=len(positions),total_orders=len(orders),
-                history_from=int(start.timestamp()),history_total=len(executions),
-                instant_performance=instant_performance(executions,positions),
-                floating=sum(p['profit']+p['swap'] for p in open_positions))
+        pass  # An unavailable review must never suppress the broker snapshot.
+    return dict(review=review,performance_lab=lab,deals=history,history_total=len(executions),
+                history_invalid=min(len(executions),500)-len(history),
+                instant_performance=performance)
