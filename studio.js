@@ -520,8 +520,12 @@ globalThis.AurumStudio=(()=>{
       if(position(selected())&&axes){
         const t=candleTime(selected().points[0][0],frame);
         const i=axes.data.findIndex(r=>r[0]===t);
-        say('Error',i<0?'Entry candle unavailable in loaded history. Try a longer interval.':'');
-        if(i>=0&&!axes.bars.includes(axes.data[i]))offset=Math.max(0,axes.data.length-i-Math.ceil(axes.bars.length/2));
+        const ahead=(t-axes.data.at(-1)[0])/(60*frame);
+        say('Error',i<0&&ahead<=0?'Entry candle unavailable in loaded history. Try a longer interval.':'');
+        if(ahead>0&&axes.at(t)<0){
+          count=Math.min(240,Math.max(count,2*ahead));
+          offset=-ahead;
+        }else if(i>=0&&!axes.bars.includes(axes.data[i]))offset=Math.max(0,axes.data.length-i-Math.ceil(axes.bars.length/2));
         hidden=false;priceRange=null;
       }
       choose('pan');list();save();status();draw();
@@ -634,7 +638,7 @@ globalThis.AurumStudio=(()=>{
       drag={id:e.pointerId,x:e.offsetX,y:e.offsetY,offset,axes,range:priceRange,scale:onScale(e)};
       if(h){
         index=h.index;
-        Object.assign(drag,{index,handle:h.handle==='body'?'entry':h.handle,base:shapes[index],before:snapshot()});
+        Object.assign(drag,{index,handle:h.handle==='body'?'entry':h.handle,vertex:h.vertex,base:shapes[index],before:snapshot()});
         list();status();draw();
       }
     };
@@ -644,10 +648,22 @@ globalThis.AurumStudio=(()=>{
         priceRange=dy?priceZoom(a,drag.y,Math.exp(dy*2/a.bottom),tick()):drag.range;
       }else if(drag.handle){
         if(active()||request||index!==drag.index)return;
-        const d=drag.base,handle=drag.handle,[t,entry]=d.points[0];
+        const d=drag.base,handle=drag.handle,[t,entry]=d.points[drag.vertex??0];
         // Move from the original grab point, including a grab on the far label.
-        const i=a.bars.findIndex(r=>r[0]===candleTime(t,frame));
-        const j=Math.max(0,Math.min(a.bars.length-1,i+Math.round(dx/a.step)));
+        const i=a.at(t);
+        if(i<0)return;
+        const j=Math.max(0,Math.min(a.lastSlot,i+Math.round(dx/a.step)));
+        if(handle==='vertex'){
+          const points=d.points.slice();
+          let value=snap(entry-dy*(a.max-a.min)/a.bottom);
+          if(snapOn&&dy&&a.bars[j])value=a.nearest(a.bars[j],value);
+          points[drag.vertex]=[i===j?t:a.timeAt(j),dy?value:entry];
+          const trial={...d,points};
+          if(value<=0||(['line','channel'].includes(d.shape)&&points[0][0]===points[1][0])||
+             (['zone','fib'].includes(d.shape)&&points[0][1]===points[1][1])||
+             (d.shape==='channel'&&Math.abs(channelPrice(trial,t,'upper')-channelPrice(trial,t,'lower'))<tick()/2))return;
+          shapes[index]=trial;return;
+        }
         if(!dy&&(handle!=='entry'||i===j)){
           shapes[index]=d;syncPlan(d);planSummary(d);return;
         }
@@ -659,7 +675,7 @@ globalThis.AurumStudio=(()=>{
           const sign=direction(d)*(handle==='stop'?-1:1);
           if(sign*(value-entry)<tick())value=snap(entry+sign*tick());
         }
-        const p=[j===i||handle!=='entry'?t:candle[0],Math.max(tick(),value)];
+        const p=[j===i||handle!=='entry'?t:a.timeAt(j),Math.max(tick(),value)];
         const next=movePlan(d,handle,p,snap);
         if(next){shapes[index]=next;syncPlan(next);planSummary(next)}
       }else if(tool==='pan'){
@@ -675,7 +691,7 @@ globalThis.AurumStudio=(()=>{
       hover={x:e.offsetX,y:e.offsetY};
       const handle=drag?.handle||(!drag&&tool==='pan'&&hit(e)?.handle);
       canvas.style.cursor=drag?.scale||!drag&&onScale(e)?'ns-resize':
-        handle==='entry'||handle==='body'?'move':handle?'ns-resize':drag&&tool==='pan'?'grabbing':'crosshair';
+        ['entry','body','vertex'].includes(handle)?'move':handle?'ns-resize':drag&&tool==='pan'?'grabbing':'crosshair';
       if(drag)moveDrag(e);
       draw();
     };
@@ -695,6 +711,7 @@ globalThis.AurumStudio=(()=>{
       if(finished.scale){hover=null;draw();return}
       if(finished.handle){
         offset=finished.offset;
+        if(finished.handle==='vertex')list();
         if(finished.before!==snapshot()){checkpoint(finished.before);save()}
         status();draw();return;
       }
@@ -907,10 +924,8 @@ globalThis.AurumStudio=(()=>{
       }
       const right=w-76,bottom=h-28;
       const watched=active()&&position(record),personal=!hidden&&position(selected());
-      // Reserve label space for plans, including while switching between drawings.
-      // Other charts and replay selection use the full width for candle picking.
-      const hasPlans=watched||(!replay?.picking&&(tool==='long'||tool==='short'||shapes.some(position)));
-      const plotWidth=right-(hasPlans?Math.min(145,right*.25):0);
+      // Adding a drawing must not rescale the timeline under the pointer.
+      const plotWidth=right;
       const capacity=limit=>Math.max(4,Math.min(limit,Math.floor(plotWidth/3)));
       const n=capacity(count);
       const viewport=drag?.handle&&drag.axes;
@@ -923,26 +938,40 @@ globalThis.AurumStudio=(()=>{
       const start=Math.max(0,end-n+gap),bars=data.slice(start,end);
       const study=studyData(data,end);
       const range=bars.flatMap(r=>[r[2],r[3]]);
-      const at=t=>bars.findIndex(r=>r[0]===candleTime(t,frame));
+      const step=plotWidth/(n+3),x=i=>plotWidth-(bars.length+gap+1.5-i)*step;
+      // Future slots are drawing coordinates only. Keep them out of OHLC,
+      // snapping, study data and replay selection.
+      const last=bars.length-1,latest=bars[last][0],interval=frame*60;
+      const lastSlot=offset>0||replay?.picking?last:Math.max(last,Math.floor((right-5-x(0))/step));
+      const timeAt=i=>i<0||i>lastSlot?null:bars[i]?.[0]??latest+(i-last)*interval;
+      const at=t=>{
+        const stamp=candleTime(t,frame);
+        if(stamp<=latest)return bars.findIndex(r=>r[0]===stamp);
+        const i=last+(stamp-latest)/interval;
+        return i<=lastSlot?i:-1;
+      };
       const plan=watched?record:personal?selected():null;
       if(plan&&metrics(plan)&&(at(plan.points[0][0])>=0||watched&&offset<=0))range.push(plan.stop,plan.target);
       if(live&&offset<=0&&live.stop>0&&live.target>0)range.push(live.stop,live.target);
       const low=Math.min(...range),high=Math.max(...range);
       const pad=Math.max((high-low)*.12,10**(-digits)*8);
       const {min,max}=viewport||priceRange||{min:low-pad,max:high+pad};
-      const step=plotWidth/(n+3),x=i=>plotWidth-(bars.length+gap+1.5-i)*step,y=p=>bottom*(max-p)/(max-min);
+      const y=p=>bottom*(max-p)/(max-min);
       const ix=a=>Math.round((a-x(0))/step);
       const value=b=>snap(max-Math.min(bottom,Math.max(0,b))*(max-min)/bottom);
       const nearest=(candle,v)=>snap(candle.slice(1).reduce((best,p)=>Math.abs(p-v)<Math.abs(best-v)?p:best));
       const point=(a,b)=>{
-        const candle=bars[ix(a)];
-        if(!candle||b<0||b>bottom)return null;
+        if(a<0||a>=right||b<0||b>bottom)return null;
+        const i=lastSlot===last?ix(a):Math.min(ix(a),lastSlot),stamp=timeAt(i),candle=bars[i];
+        if(stamp==null)return null;
         const v=value(b);
-        return [candle[0],snapOn?nearest(candle,v):v];
+        return [stamp,snapOn&&candle?nearest(candle,v):v];
       };
-      axes={step,point,min,max,right,bottom,nearest,bars,data,plotWidth,capacity,ix,offset};
+      axes={step,point,min,max,right,bottom,nearest,bars,data,plotWidth,capacity,ix,offset,at,timeAt,lastSlot};
       const focus=hover&&bars[ix(hover.x)]||bars.at(-1);
-      say('Tape',time(focus[0])+' UTC   ·   '+['O','H','L','C'].map((k,i)=>k+' '+price(focus[i+1])).join('    '));
+      const cursor=hover&&point(hover.x,hover.y);
+      say('Tape',cursor&&cursor[0]>latest?time(cursor[0])+' UTC   ·   Projected time   ·   '+price(cursor[1]):
+        time(focus[0])+' UTC   ·   '+['O','H','L','C'].map((k,i)=>k+' '+price(focus[i+1])).join('    '));
       for(let i=0;i<8;i++){
         const p=min+(max-min)*(i+.5)/8;
         if(grid)line(0,y(p),right,y(p),'#1e2a39');
@@ -975,7 +1004,7 @@ globalThis.AurumStudio=(()=>{
           const i=at(d.points[0][0]);
           if(!m||(i<0&&(d!==record||offset>0))||(watched&&d!==record&&
             d.points[0][1]===record.points[0][1]&&record.stop===d.stop&&record.target===d.target))continue;
-          const left=i<0?8:Math.max(5,Math.min(x(i),right-86)),end=Math.min(right-2,left+Math.max(135,step*20));
+          const left=i<0?8:Math.max(5,x(i)),end=Math.min(right-2,left+Math.max(135,step*20));
           const entry=y(m.entry),target=y(d.target),stop=y(d.stop),selectedBox=d===plan;
           ctx.fillStyle=selectedBox?'#2cc89b42':'#2cc89b18';ctx.fillRect(left,entry,end-left,target-entry);
           ctx.fillStyle=selectedBox?'#ed706348':'#ed70631a';ctx.fillRect(left,entry,end-left,stop-entry);
@@ -1023,9 +1052,12 @@ globalThis.AurumStudio=(()=>{
           ctx.lineTo(right,y(level(d,bars.at(-1)[0]+frame*60*(right-x(bars.length-1))/step)));ctx.stroke();
         }
         if(d===selected()||d===record){
-          for(const [t,p] of d.points){
+          for(const [vertex,[t,p]] of d.points.entries()){
             const i=at(t);
-            if(i>=0){ctx.fillStyle=color;ctx.beginPath();ctx.arc(x(i),y(p),4,0,Math.PI*2);ctx.fill()}
+            if(i>=0){
+              ctx.fillStyle=color;ctx.beginPath();ctx.arc(x(i),y(p),4,0,Math.PI*2);ctx.fill();
+              if(d===selected()&&!active()&&!request)handles.push({index,handle:'vertex',vertex,y:y(p),left:x(i)-10,right:x(i)+10});
+            }
           }
         }
       }
@@ -1074,11 +1106,12 @@ globalThis.AurumStudio=(()=>{
           ['entry',entry,(d.side==='Buy'?'Long ':'Short ')+price(m.entry),color]];
         for(const [handle,b,label,tint] of rows){
           line(left,b,end,b,tint);
-          if(!active()&&!request)handles.unshift({index:shapes.indexOf(d),handle,y:b,left:left-10,right:end+8});
+          const w=ctx.measureText(label).width+12;
+          const labelX=end-left<w+10?left-w-8:end-w;
+          if(!active()&&!request)handles.unshift({index:shapes.indexOf(d),handle,y:b,left:Math.min(left-10,labelX),right:end+8});
           if(selectedBox){
-            const w=ctx.measureText(label).width+12;
-            ctx.fillStyle='#101a26f2';ctx.fillRect(end-w,b-10,w,20);
-            text(label,end-w+6,b,tint);
+            ctx.fillStyle='#101a26f2';ctx.fillRect(labelX,b-10,w,20);
+            text(label,labelX+6,b,tint);
             ctx.fillStyle=tint;ctx.beginPath();ctx.arc(left,b,5,0,2*Math.PI);ctx.fill();
             if(handle==='entry'&&end-left>w+52)text(m.ratio.toFixed(2)+'R',left+9,b-11,color);
           }
@@ -1096,11 +1129,11 @@ globalThis.AurumStudio=(()=>{
           text(price(quote.bid),right+7,p,'#08121c');
         }
       }
-      if(hover&&!drag&&point(hover.x,hover.y)){
-        const a=x(ix(hover.x)),b=hover.y;
+      if(cursor&&!drag){
+        const a=x(Math.min(lastSlot,ix(hover.x))),b=hover.y;
         line(a,0,a,bottom,muted,[4,4]);line(0,b,right,b,muted,[4,4]);
         ctx.fillStyle='#35465a';ctx.fillRect(right,b-10,76,20);
-        text(price(point(hover.x,b)[1]),right+7,b,'#fff');
+        text(price(cursor[1]),right+7,b,'#fff');
       }
     }
     async function history(){

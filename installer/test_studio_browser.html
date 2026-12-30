@@ -58,12 +58,56 @@ label,input,select {display:block;width:100%}
     check(lastX()===shifted&&labels.some(([v,x])=>x===c.clientWidth-69&&v==='2000.000'),'live candle or price lost');
     down(500,145);move(100,145);c.onpointercancel(event(100,145));
     check(lastX()===shifted,'cancel restored gap');
+    document.querySelector('[data-tool="short"]').click();
+    down(shifted,190);up(shifted,190);
+    const [bx,by]=arcs[2],inside=(by+arcs[0][1])/2;
+    down(bx+30,inside);move(bx+165,inside);up(bx+165,inside);
+    const saved=plan(),projected=arcs[2][0];
+    check(Math.abs(projected-bx-135)<12,'Short box stuck at live candle');
+    move(projected,by);check(el('Tape').textContent.includes('Projected time'),'missing projected time');
+    quote.time_msc+=120000;update();
+    check(arcs[2][0]<projected&&JSON.stringify(plan())===JSON.stringify(saved),'new bar changed drawing timestamp');
+    down(arcs[2][0],by);up(shifted-65,by);
+    check(arcs[2][0]<shifted,'cannot drag back onto candles');
+    el('Remove').click();
     el('Reset').click();check(lastX()===initial,'Latest reset');
     if(focus)el('Focus').click();
   }
   for(const frame of [1,2,3,5,15,60,240]){
     document.querySelector('[data-frame="'+frame+'"]').click();
     await new Promise(r=>setTimeout(r,0));
+    down(520,155);move(255,155);up(255,155);
+    const liveX=lastX(),edge=c.clientWidth-76;
+    for(const tool of ['long','short']){
+      document.querySelector('[data-tool="'+tool+'"]').click();
+      const py=(c.clientHeight-28)/2;
+      down(liveX,py);up(liveX,py);
+      const initial=plan(),[x,y]=arcs[2],dest=edge-45;
+      down(x,y);move(dest,y);up(dest,y);
+      const shifted=plan();
+      check(Math.abs(arcs[2][0]-dest)<10&&shifted.points[0][0]>initial.points[0][0],frame+'m drag past last candle');
+      check(shifted.stop===initial.stop&&shifted.target===initial.target&&shifted.points[0][1]===initial.points[0][1],'horizontal drag changed prices');
+      update();check(Math.abs(arcs[2][0]-dest)<10,'refresh lost future plan');
+      el('Undo').click();check(plan().points[0][0]===initial.points[0][0],'undo future drag');
+      el('Redo').click();check(plan().points[0][0]===shifted.points[0][0],'redo future drag');
+      const [sx,sy]=arcs[1];
+      down(sx,sy);up(sx,sy+12);
+      check(plan().stop!==initial.stop&&plan().points[0][0]===shifted.points[0][0],'future SL resize');
+      el('Reset').click();el('Find').click();check(arcs.length===3,'find future plan');
+      el('Remove').click();
+      el('Reset').click();down(520,155);move(255,155);up(255,155);
+    }
+    el('Snap').click();
+    document.querySelector('[data-tool="short"]').click();
+    down(edge-120,190);up(edge-120,190);
+    check(arcs.length===3&&Math.abs(arcs[2][0]-edge+120)<10,'place in right gap with snap');
+    el('Remove').click();el('Snap').click();
+    document.querySelector('[data-tool="line"]').click();
+    down(liveX,200);up(liveX,200);down(liveX+110,215);up(liveX+110,215);
+    const [tx,ty]=arcs[1],beforeTime=plan().points[1][0];
+    down(tx,ty);up(tx+100,ty+10);
+    check(plan().points[1][0]>beforeTime&&Math.abs(arcs[1][0]-tx-100)<10,'drag trend endpoint into right gap');
+    el('Remove').click();el('Reset').click();
     for(const tool of ['long','short']){
       document.querySelector('[data-tool="'+tool+'"]').click();
       const y=(c.clientHeight-28)/2;
@@ -114,6 +158,9 @@ label,input,select {display:block;width:100%}
   const beforeReplay=span();
   await el('Replay').onclick();
   check(el('Watch').disabled&&el('ReplayBox').hidden===false,'replay');
+  const empty=c.clientWidth-78;
+  down(empty,125);up(empty,125);
+  check(el('Date').disabled===false&&el('Stamp').textContent.includes('closed bars'),'blank click selected a replay bar');
   el('Exit').click();update();
   check(span()===beforeReplay&&JSON.stringify(plan())===JSON.stringify(original),'restore live');
   el('Layout').value='split';el('Layout').onchange();update();
@@ -125,6 +172,6 @@ label,input,select {display:block;width:100%}
   check(span()===beforeReplay,'independent axes');
   el('Focus').click();el('Focus').click();
   check(JSON.stringify(plan())===JSON.stringify(original),'focus lost plan');
-  document.body.textContent='PASS 14 plan and price scale scenarios, capture, navigation, focus, replay and comparison';
+  document.body.textContent='PASS all seven frames, future plans and anchors, price scales, capture, navigation, focus, replay and comparison';
 })().catch(e=>document.body.textContent='FAIL '+e.stack);
 </script>
