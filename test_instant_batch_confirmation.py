@@ -91,11 +91,11 @@ class BatchTests(unittest.TestCase):
         self.cycle(NOW)
         group=demo.ledger(self.state,ACCOUNT)['groups'][0]
         self.assertFalse(group['zone_entry'])
-        self.assertEqual(group['target_r'],.50)
+        self.assertEqual(group['target_r'],1.25)
         self.assertEqual(group['hold_seconds'],90)
         p=self.adapter.mt5.positions[0]
         risk=group['initial_distance']
-        self.assertAlmostEqual(p.tp-p.price_open,.5*risk,delta=.011)
+        self.assertAlmostEqual(p.tp-p.price_open,1.25*risk,delta=.011)
         tick=self.adapter.mt5.tick
         tick.time=NOW+2
         tick.bid=p.price_open+.22*risk

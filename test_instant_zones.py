@@ -24,6 +24,34 @@ def sample(side=1):
 
 
 class ZoneTests(unittest.TestCase):
+    @patch('time.time',return_value=NOW)
+    def test_quick_loss_review_after_restart(self,clock):
+        self.assertIsNone(zones.fast_exit(60,-.5))
+        self.assertIsNone(zones.fast_exit(90,-.6))
+        for side in (1,-1):
+            for policy in (zones.FAST,zones.PREVIOUS_FAST):
+                q,ctx=sample(side)
+                c=dict(symbol=SYMBOL,account=KEY,stamp=NOW,direction=side,
+                       price=q['ask'] if side==1 else q['bid'],distance=1.,
+                       zone_context=dict(ctx,low=1999.6,high=2000.4))
+                a=Adapter()
+                state={}
+                demo.run(a,ACCOUNT,c,NOW-1,1,state,Mock(),Mock(),zone_plan=True)
+                state=json.loads(json.dumps(state))
+                group=demo.ledger(state,ACCOUNT)['groups'][0]
+                self.assertEqual(group['exit_policy'],zones.FAST)
+                group['exit_policy']=policy
+                p=a.mt5.positions[0]
+                tick=a.mt5.tick
+                tick.bid=p.price_open-side*.6*group['initial_distance']-(.01 if side<0 else 0.)
+                tick.ask=tick.bid+.01
+                for age in (59,60):
+                    tick.time=NOW+age
+                    demo.manage(a,ACCOUNT,state,Mock(),Mock(),NOW+age)
+                    if age==60 and policy==zones.FAST:
+                        self.assertEqual(group['timed_exits'][0]['reason'],zones.fast_exit(age,-.6))
+                    else:self.assertFalse(group.get('timed_exits'))
+
     def test_only_completed_minutes_without_gaps_count(self):
         for side in (1,-1):
             tracker=zones.MinuteRange()
@@ -144,7 +172,7 @@ class ZoneTests(unittest.TestCase):
     def test_swing_distance_and_room_change_with_quotes(self):
         q,ctx=sample()
         self.assertEqual(zones.plan(ctx,1,2000,.01,1.,.01,False),(.65,3.))
-        self.assertEqual(zones.plan(dict(ctx,support=1998.,high=2001.),1,2000,.01,1.,.01,False),(1.,.50))
+        self.assertEqual(zones.plan(dict(ctx,support=1998.,high=2001.),1,2000,.01,1.,.01,False),(1.,1.25))
         self.assertEqual(zones.plan(dict(ctx,support=1998.,high=2001.),1,2000,.01,1.,.01,True),(1.,2.))
         self.assertAlmostEqual(zones.plan(ctx,-1,2000,.18,1.,.01,False)[0],.90)
 

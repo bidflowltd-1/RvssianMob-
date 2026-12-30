@@ -9,14 +9,21 @@ LATE_GATES = ((300, 1.25, .85), (390, 1.55, 1.10))
 TARGETS = (1.5, 2., 2.5, 3.)
 STRUCTURE = 'instant_structure_v2'
 LEGACY_STRUCTURE = 'instant_structure_v1'
-FAST = 'instant_zones_quick_v2'
-FAST_TARGET = .50
-FAST_START = .20
+PREVIOUS_FAST = 'instant_zones_quick_v2'
+FAST = 'instant_zones_quick_v3'
+FAST_TARGET = 1.25
+FAST_START = .18
 FAST_GAP = .10
 # Hold ceiling -> completed minutes of context and minimum target in R.
 HORIZONS = {1800:(15,3.),10800:(60,5.)}
 PROGRESS = ((480,1.75,1.25),(900,2.,1.5),(1800,2.5,2.),
             (3600,3.,2.5),(7200,3.5,3.))
+
+
+def fast_exit(age, gain):
+    if 60 <= age < 90 and gain < -.50:
+        return "Quick loss exceeded 0.50R after 60s"
+    return None
 
 
 class MinuteRange:

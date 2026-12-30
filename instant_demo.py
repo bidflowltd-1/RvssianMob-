@@ -1139,7 +1139,8 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         if type(limit) is not int or limit not in (MID_HOLD,RUNNER_HOLD):limit=HOLD
         protected=(runner and p.sl>0 and p.tp>0 and direction*(p.sl-p.price_open)>=.09*cost_distance
                    and movement>=.39*cost_distance and now-p.time<limit)
-        fast=group.get("exit_policy")==zones.FAST
+        new_fast=group.get("exit_policy")==zones.FAST
+        fast=new_fast or group.get("exit_policy")==zones.PREVIOUS_FAST
         if fast or group.get("exit_policy")==zones.QUICK:
             cost_distance=group["initial_distance"]
         structure=group.get("exit_policy") in (zones.STRUCTURE,zones.LEGACY_STRUCTURE)
@@ -1163,6 +1164,8 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                     zone_plan=zone_plan,structure_limit=structure_limit)
             elif now-p.time>=HOLD:reason="Adaptive plan or broker protection could not be verified"
             else:continue
+        elif new_fast and cost_distance>0:
+            reason=zones.fast_exit(now-p.time,movement/cost_distance)
         if reason or (not adaptive and now-p.time>=HOLD and not protected):
             request=dict(action=m.TRADE_ACTION_DEAL,position=int(ticket),symbol=adapter.symbol,volume=float(p.volume),
                  type=m.ORDER_TYPE_SELL if buy else m.ORDER_TYPE_BUY,price=current,deviation=10,magic=MAGIC,
@@ -1181,7 +1184,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                 wait_for_close(group,p,book,now,save)
                 closed_during_check.add(ticket)
                 continue
-            if not adaptive:
+            if not adaptive and not reason:
                 if not runner:reason="90s time limit"
                 elif now-p.time>=limit:reason=f"{limit}s time limit"
                 elif p.sl<=0 or p.tp<=0:reason="Extension ended because broker protection was missing"
@@ -1194,7 +1197,8 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
             log("instant_demo_exit",detail)
         elif p.sl>0 and p.tp>0:
             # Trail only when it tightens the broker stop and remains outside freeze/stops levels.
-            if cost_distance>0 and movement>=(.40 if adaptive else zones.FAST_START if fast else .24)*cost_distance:
+            activation=zones.FAST_START if new_fast else .20 if fast else .40 if adaptive else .24
+            if cost_distance>0 and movement>=activation*cost_distance:
                 if adaptive:
                     # More space at speed. Tighten again as the target approaches.
                     gain=movement/cost_distance
