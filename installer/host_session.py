@@ -140,6 +140,10 @@ def host():
                         with server.lock:
                             reason = "Legacy engine selected." if ENGINE != BASE else blocker(server, time.time())
                             if not reason:
+                                if server.instant_demo_arm:
+                                    server.save_batches()
+                                    server.signal_journal.disarm("Desktop update. Saved remaining Instant batches.")
+                                    server.instant_demo_arm.clear()
                                 server.restart_required = True
                         if reason:
                             emit(update_deferred=reason)

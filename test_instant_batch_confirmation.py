@@ -1,5 +1,8 @@
 """One user-authorized demo batch, genuine quote timestamps and guarded continuation."""
 import sqlite3
+import json
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import Mock,patch
 from types import SimpleNamespace as Row
@@ -13,6 +16,7 @@ from test_instant_scalp import report
 import server
 
 KEY=demo.identity(ACCOUNT)
+write_to_disk=server.write_state
 
 class BatchTests(unittest.TestCase):
     def setUp(self):
@@ -345,6 +349,81 @@ class BatchTests(unittest.TestCase):
                 server.service_instant_cycle()
                 self.assertFalse(self.arm)
                 self.assertFalse(self.adapter.mt5.sent)
+
+    def persistent_session(self,gold=10,btc=5):
+        opts=server.instant_settings(dict(count=2,btc_count=1,triangle=True),ACCOUNT)
+        server.save_instant_settings(ACCOUNT,opts)
+        self.arm.update(**opts,account=ACCOUNT,at=NOW-1,persistent=True,zones=False,adaptive=False,
+            permissions=server.market_permissions(dict(XAUUSDm=gold,BTCUSDm=btc),NOW-1))
+        server.save_batches()
+        self.adapter.status=Mock(return_value=self.snapshot['account'].copy())
+
+    def test_disk_restart_resumes_exact_counts_and_never_reuses_a_signal(self):
+        with tempfile.TemporaryDirectory() as folder,patch.multiple(server,DATA=Path(folder),
+                STATE_FILE=Path(folder)/'state.json',LOG_FILE=Path(folder)/'events.jsonl',
+                write_state=write_to_disk,strategy_book=None,studio=Mock(items={})):
+            self.persistent_session()
+            for n in range(3):
+                t=NOW+n*70
+                m=self.both(t);self.cycle(t)
+                m.positions.clear();self.cycle(t+1)
+            self.assertEqual(len(m.sent),9)
+            self.arm.clear();self.journal.disarm('restart')
+            server.load_market('XAUUSDm')
+            self.assertTrue(self.arm['resume_pending'])
+            self.assertEqual([self.arm['permissions'][s]['remaining'] for s in demo.CONTRACTS],[7,2])
+            self.assertTrue(self.arm['triangle'])
+            with patch('time.time',return_value=NOW+200):server.service_instant_cycle()
+            self.assertNotIn('resume_pending',self.arm)
+            self.assertEqual(len(m.sent),9)
+            for n in range(3,11):
+                t=NOW+n*70
+                self.both(t);self.cycle(t)
+                m.positions.clear();self.cycle(t+1)
+            self.assertEqual(len(m.sent),25)
+            self.assertNotIn('instant_demo_resume',json.loads(server.STATE_FILE.read_text()))
+            self.arm.clear();server.load_market('XAUUSDm')
+            self.assertFalse(self.arm)
+
+    def test_first_receipt_and_batch_debit_are_saved_together(self):
+        self.persistent_session()
+        images=[]
+        server.write_state.side_effect=lambda:images.append(json.loads(json.dumps(self.state)))
+        self.candidate(NOW);self.cycle(NOW)
+        self.assertTrue(images)
+        for image in images:
+            group=image['instant_demo_ledger'][KEY]['groups'][0]
+            lane=image['instant_demo_resume']['markets']['XAUUSDm']
+            self.assertEqual(lane['remaining'],9 if group['sent'] else 10)
+        self.arm.clear()
+        uncertain=next(v for v in images if v['instant_demo_ledger'][KEY]['groups'][0].get('pending_send'))
+        with patch.object(server,'state',uncertain),patch.object(server,'write_state'):
+            server.load_batches()
+            self.assertFalse(self.arm)
+            self.assertNotIn('instant_demo_resume',uncertain)
+
+    def test_resume_rejects_wrong_account_invalid_counts_and_manual_disarm(self):
+        for case in ('different','live','invalid','stop'):
+            self.persistent_session()
+            if case=='stop':server.stop_instant('Stopped',blocked=False)
+            if case=='invalid':self.state['instant_demo_resume']['markets']['XAUUSDm']['remaining']=11
+            self.arm.clear();server.load_batches()
+            if case in ('different','live'):
+                self.adapter.status.return_value.update({'server':'Other'} if case=='different' else {'is_demo':False})
+                with patch.object(server,'studio',Mock(items={})):server.service_instant_cycle()
+            self.assertFalse(self.arm)
+            self.assertNotIn('instant_demo_resume',self.state)
+            self.assertFalse(self.adapter.mt5.sent)
+
+    def test_restart_after_breached_fill_cannot_resume(self):
+        self.persistent_session()
+        self.candidate(NOW);self.cycle(NOW)
+        group=self.state['instant_demo_ledger'][KEY]['groups'][0]
+        group.update(outstanding=False,status='complete')
+        group['receipts'][0].update(closed=True,price_breach=True,fill_price=2010.)
+        self.arm.clear();server.load_batches()
+        self.assertFalse(self.arm)
+        self.assertNotIn('instant_demo_resume',self.state)
 
     def test_ten_batches_do_not_roll_over(self):
         self.arm['permissions']=server.market_permissions(dict(XAUUSDm=5,BTCUSDm=10),NOW-1)

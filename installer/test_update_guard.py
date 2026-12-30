@@ -13,6 +13,18 @@ class UpdateGuardTests(unittest.TestCase):
                 positions=[],orders=[],total_positions=0,total_orders=0))
     def test_safe(self):
         self.assertIsNone(blocker(self.server,self.now))
+
+    def test_persisted_demo_approvals_allow_only_verified_flat_update(self):
+        self.server.instant_demo_arm=dict(account=(123,'demo'),persistent=True)
+        self.assertIsNotNone(blocker(self.server,self.now))
+        self.server.snapshot['account'].update(is_demo=True,trade_allowed=True)
+        self.assertIsNone(blocker(self.server,self.now))
+        self.server.instant_demo_arm['resume_pending']=True
+        self.assertIsNotNone(blocker(self.server,self.now))
+        self.server.instant_demo_arm.pop('resume_pending')
+        for group in [dict(outstanding=True),dict(pending_send={'child':1}),dict(status='awaiting_confirmation')]:
+            self.server.state['instant_demo_ledger']={'demo:123':dict(groups=[group])}
+            self.assertIsNotNone(blocker(self.server,self.now))
     def test_armed(self):
         for key in ("armed","live"):
             self.server.state[key]=True

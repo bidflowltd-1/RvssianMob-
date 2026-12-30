@@ -122,6 +122,8 @@ def stop_instant(reason, blocked=True):
     was_armed=bool(instant_demo_arm)
     signal_journal.disarm(reason)
     instant_demo_arm.clear()
+    if state.pop('instant_demo_resume',None) is not None:
+        write_state()
     previous=instant_demo_status.get('message')
     instant_demo_status.update(message=reason,stop_reason=reason if blocked else None,
                                stopped_at=time.time() if blocked else None)
@@ -279,6 +281,79 @@ def market_permissions(counts,at):
         raise ValueError('Refresh Instant Scalp and confirm both market allowances.')
     return {symbol:dict(remaining=batch_count(count),at=at,token=uuid4().hex) for symbol,count in counts.items()}
 
+
+def checkpoint_batches():
+    """Update the same atomic state image as the order receipts, never a second file."""
+    arm=instant_demo_arm
+    if not arm.get('persistent'):return
+    lanes=arm['permissions']
+    if not any(lane['remaining'] for lane in lanes.values()):
+        state.pop('instant_demo_resume',None)
+        return
+    account=instant_demo.identity(arm['account'])
+    options=state['instant_demo_preferences'][account]
+    if any(arm.get(k)!=v for k,v in options.items()):
+        raise RuntimeError('Instant settings changed during the approved session.')
+    state['instant_demo_resume']=dict(version=1,account=list(arm['account']),options=dict(options),
+        adaptive=arm['adaptive'],zones=arm['zones'],
+        markets={s:{k:lane[k] for k in ('remaining','stamp','paused') if k in lane}
+                 for s,lane in lanes.items()})
+
+
+def save_batches():
+    try:
+        checkpoint_batches()
+        write_state()
+    except Exception:
+        stop_instant('Could not save Instant approvals. Check storage before rearming.')
+        raise
+
+
+def load_batches():
+    """Stage saved approvals only. The broker worker must verify the account first."""
+    saved=state.get('instant_demo_resume')
+    if saved is None:return
+    try:
+        if not isinstance(saved,dict) or saved['version']!=1:raise ValueError
+        login,server=saved['account']
+        if type(login) is not int or login<=0 or not isinstance(server,str) or not server:raise ValueError
+        account=(login,server)
+        key=instant_demo.identity(account)
+        prefs=state['instant_demo_preferences'][key]
+        if not isinstance(prefs,dict) or saved['options']!=prefs:raise ValueError
+        options=instant_settings(dict(prefs,confirm_budget=f"DEMO-{prefs.get('demo_budget')}"),account)
+        if options!=prefs:raise ValueError
+        adaptive,zones=saved['adaptive'],saved['zones']
+        if type(adaptive) is not bool or type(zones) is not bool or ((zones or adaptive) and
+                (zones and adaptive or options['profile']!='standard')):raise ValueError
+        markets=saved['markets']
+        if not isinstance(markets,dict) or set(markets)!=set(instant_demo.CONTRACTS):raise ValueError
+        lanes={}
+        for symbol,lane in markets.items():
+            remaining=lane['remaining']
+            if type(remaining) is not int or not 0<=remaining<=10:raise ValueError
+            if 'paused' in lane and (lane['paused'] is not True or remaining):raise ValueError
+            if 'stamp' in lane and (type(lane['stamp']) not in (int,float) or not 0<lane['stamp']<float('inf')):raise ValueError
+            lanes[symbol]=dict(remaining=remaining,token=uuid4().hex,at=time.time())
+            if 'stamp' in lane:lanes[symbol]['stamp']=lane['stamp']
+            if not remaining:lanes[symbol].update(paused=True,id=uuid4().hex)
+        if not any(lane['remaining'] for lane in lanes.values()):raise ValueError
+        groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
+        if any(g.get('pending_send') for g in groups):raise ValueError
+        # A crash may follow a closed out-of-limit fill before the normal stop
+        # clears the grant. Only consider receipts belonging to this approval.
+        for symbol,lane in lanes.items():
+            if 'stamp' not in lane:continue
+            group=next((g for g in reversed(groups) if instant_demo.group_symbol(g)==symbol
+                        and g.get('stamp')==lane['stamp'] and g.get('sent')),None)
+            if not group or instant_demo.price_stop(group):raise ValueError
+    except (KeyError,ValueError,TypeError,AttributeError,OverflowError):
+        stop_instant('Saved Instant approvals or order receipts could not be verified. Review MT5 before rearming.')
+        return
+    instant_demo_arm.update(account=account,at=time.time(),permissions=lanes,persistent=True,
+                            resume_pending=True,adaptive=adaptive,zones=zones,**options)
+    instant_demo_status.update(message='Saved batches paused. Verifying the original MT5 demo account.')
+
 def batch_markets(account,groups):
     if instant_demo_arm.get('account')!=account:return {}
     result={}
@@ -309,6 +384,7 @@ def approve_instant_batch(account,approval,batches=1):
         raise ValueError('Matching trade-enabled Premium demo account and idle host required.')
     symbol=review['symbol']
     instant_demo_arm['permissions'][symbol]=dict(remaining=batches,at=time.time(),token=uuid4().hex)
+    save_batches()
     instant_demo_status.update(message=f'{symbol} · {batches} approved. Waiting for a new signal.',last_entry_wait=None,last_entry_wait_at=None)
     log('instant_demo_next_batch',dict(account=key,symbol=symbol,batches=batches,approval=approval))
 
@@ -485,7 +561,7 @@ def process_instant(account):
     if instant_demo_arm and instant_demo_arm['account']!=account:
         stop_instant('Account changed; Instant demo disarmed.')
         instant_demo_status['open']=0
-    if instant_demo_arm and not premium(account):
+    if instant_demo_arm and not instant_demo_arm.get('resume_pending') and not premium(account):
         stop_instant('Premium unavailable. New entries off. Managing existing positions.')
     if not instant_demo_arm and instant_demo.identity(account) not in state.get('instant_demo_ledger',{}):
         return
@@ -548,6 +624,17 @@ def process_instant(account):
             instant_demo_status['message']='Broker accepted an Instant order. Armed, waiting for verified receipt; new entries temporarily held.'
             signal_journal.receipt(key,instant_demo_status['message'])
             return
+        if instant_demo_arm.get('resume_pending'):
+            if not instant_observer or not premium(account):
+                instant_demo_status['message']='Saved batches paused. Waiting for Instant and matching Premium access.'
+                return
+            instant_demo.guard(broker,account)
+            resumed=time.time()
+            instant_demo_arm.update(at=resumed)
+            for lane in instant_demo_arm['permissions'].values():lane['at']=resumed
+            signal_journal.arm(key,instant_demo_arm['profile'],resumed,zones=instant_demo_arm['zones'])
+            instant_demo_arm.pop('resume_pending')
+            log('instant_batches_resumed',{s:l['remaining'] for s,l in instant_demo_arm['permissions'].items()})
         conflict=instant_conflict()
         if conflict:raise RuntimeError(conflict)
         if training_status['status'] in ('queued','running') or restart_required:
@@ -609,9 +696,22 @@ def process_instant(account):
                 messages.append(symbol+' · Waiting for a fresh qualifying signal.')
                 continue
             previous_count=len(groups)
+            charged=False
+            def save_attempt():
+                nonlocal charged
+                current=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
+                if not charged and len(current)>previous_count:
+                    new=current[-1]
+                    if new.get('sent') and instant_demo.group_symbol(new)==symbol and new['stamp']==candidate['stamp']:
+                        # The first accepted child spends exactly one batch, even
+                        # if the process exits before confirmation or later children.
+                        lane.update(remaining=lane['remaining']-1,id=uuid4().hex,stamp=new['stamp'],at=max(time.time(),new['stamp']))
+                        charged=True
+                        checkpoint_batches()
+                write_state()
             try:
                 message=instant_demo.run(broker.for_symbol(symbol),account,candidate,
-                    armed,market_count(instant_demo_arm,symbol),state,write_state,log,profile=profile,
+                    armed,market_count(instant_demo_arm,symbol),state,save_attempt,log,profile=profile,
                     independent=True,adaptive=instant_demo_arm.get('adaptive',False),zone_plan=zones,entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
                     group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'),
                     auto_group=instant_demo_arm.get('auto_group',False),**instant_risk_settings({},instant_demo_arm))
@@ -621,8 +721,7 @@ def process_instant(account):
                 instant_demo_status.update(last_entry_wait=message,last_entry_wait_at=time.time())
             groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
             group=next((g for g in reversed(groups) if instant_demo.group_symbol(g)==symbol),None)
-            if len(groups)>previous_count and group and group.get('sent') and group['stamp']==candidate['stamp']:
-                lane.update(remaining=lane['remaining']-1,id=uuid4().hex,stamp=group['stamp'],at=max(time.time(),group['stamp']))
+            if charged:
                 instant_demo_status['open']+=group['sent'] if group.get('outstanding') else 0
             messages.append(symbol+' · '+message)
             if candidate.get('triangle_close'):instant_demo_arm['triangle_status']='M2 triangle · '+message
@@ -1123,18 +1222,18 @@ def service_instant_cycle():
     if not status['connected']:raise RuntimeError('Cannot verify MT5 connection.')
     with lock:
         pair=(status['account'],status['server'])
-        if instant_demo_arm.get('link_paused'):
+        if instant_demo_arm.get('link_paused') or instant_demo_arm.get('resume_pending'):
             if pair!=instant_demo_arm['account'] or not status.get('is_demo') or not status.get('trade_allowed'):
                 stop_instant('Reconnect requires the same trade-enabled MT5 demo account.')
             else:
                 # Refresh the verified pairing before process_instant checks Premium.
                 # Keep counts and receipt IDs. No pre-disconnect candidate can fire.
                 snapshot.update(connection='connected',account=status,last_error=None)
-                instant_demo_arm.pop('link_paused')
+                restored_link=instant_demo_arm.pop('link_paused',False)
                 instant_demo_arm['at']=max(instant_demo_arm['at'],time.time())
                 for lane in instant_demo_arm['permissions'].values():
                     lane['at']=max(lane['at'],instant_demo_arm['at'])
-                log('instant_link_restored','Rechecking permissions, exposure and receipts before new signals.')
+                if restored_link:log('instant_link_restored','Rechecking permissions, exposure and receipts before new signals.')
         if state.get('hub_receipts',{}).get(instant_demo.identity(pair)) and status.get('is_demo') and status['trade_allowed']:
             hub_wait(broker,pair)
         process_instant(pair)
@@ -1308,7 +1407,8 @@ def worker(symbol,stop=None):
                 demo_arm.clear()
                 studio.clear()
                 paused=pause_instant_link(exc)
-                if not paused and (instant_demo_arm or instant_demo_status.get('open')):
+                waiting_for_terminal=broker is None and instant_demo_arm.get('resume_pending')
+                if not paused and not waiting_for_terminal and (instant_demo_arm or instant_demo_status.get('open')):
                     stop_instant('MT5 connection interrupted; demo entries disarmed. '+str(exc)[:140])
                 if state['armed'] or state['live']:
                     state['armed']=False
@@ -1701,6 +1801,7 @@ class Handler(BaseHTTPRequestHandler):
                             or not lane.get('token') or lane['token']!=body.get('token')):
                         raise ValueError('Refresh the current Instant market controls.')
                     lane.update(remaining=0,paused=True,id=uuid4().hex,token=uuid4().hex)
+                    save_batches()
                     log('instant_market_paused',dict(symbol=symbol,account=body['account']))
                     self.reply(200,instant_status())
                 return
@@ -1830,7 +1931,8 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError('Adaptive zones require Standard Instant Scalp and a single exit plan.')
                         permissions=market_permissions(body.get('batches'),time.time())
                         save_instant_settings(account,options)
-                        instant_demo_arm.update(account=account,at=time.time(),permissions=permissions,adaptive=adaptive,zones=zones,**options)
+                        instant_demo_arm.update(account=account,at=time.time(),permissions=permissions,adaptive=adaptive,zones=zones,persistent=True,**options)
+                        save_batches()
                         signal_journal.arm(instant_demo.identity(account),options['profile'],instant_demo_arm['at'],zones=zones)
                         instant_demo_status.update(message='Demo requested; checking matching hedging account and new signals.',stop_reason=None,stopped_at=None,last_entry_wait=None,last_entry_wait_at=None)
                     self.reply(200,instant_status())
@@ -2020,6 +2122,7 @@ def load_market(symbol):
     LOG_FILE=market_dir/'events.jsonl'
     state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
     state.update(armed=False,live=False,hub_demo=None)
+    load_batches()
     strategy_book=StrategyBook(market_dir/'strategies.json',name=f'{symbol} structure')
     if not state.get('pattern_execution_migrated'):
         if strategy_book.active()['rules'].get('engine')!='patterns':

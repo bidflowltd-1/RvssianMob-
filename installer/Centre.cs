@@ -263,7 +263,7 @@ class Centre : Form {
     void StopHost(bool exit){
         waiting=false;
         if(worker==null){link.Text="Member portal  /  Stopped";health.Text="Host stopped";health.ForeColor=White;detail.Text="No background session started.";UpdateControls();return;}
-        if(MessageBox.Show(this,"Stop the local dashboards, connector and trading workers? MT5 stays open. Existing positions remain with the broker and Aurum will no longer manage them.","Stop host",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning)!=DialogResult.OK)return;
+        if(MessageBox.Show(this,"Stop the local dashboards, connector and trading workers? MT5 stays open. Existing positions stay at the broker without Aurum management while stopped. Unused Instant Demo batches resume on the same verified account at restart. To cancel them, choose Stop entries before stopping the host.","Stop host",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning)!=DialogResult.OK)return;
         closing=exit;stopping=true;health.Text="Stopping local services";started=DateTime.UtcNow;
         try{Send(new {stop=true});worker.StandardInput.Close();}catch(IOException){}catch(InvalidOperationException){}
         UpdateControls();

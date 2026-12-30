@@ -1,9 +1,13 @@
 """Fail closed before a desktop restart; called while holding the engine lock."""
 def blocker(server, now):
     if (server.state.get("armed") or server.state.get("live") or
-            getattr(server, "demo_arm", {}) or getattr(server, "instant_demo_arm", {}) or getattr(server, "scalp_control", {})):
+            getattr(server, "demo_arm", {}) or getattr(server, "scalp_control", {})):
         return "Disarm order controls first."
-    if any(group.get("outstanding") for book in server.state.get("instant_demo_ledger", {}).values()
+    arm = getattr(server, "instant_demo_arm", {})
+    if arm and (not arm.get("persistent") or arm.get("link_paused") or arm.get("resume_pending")):
+        return "Wait for Instant batch verification or disarm first."
+    if any(group.get("outstanding") or group.get("pending_send") or group.get("status","complete")!="complete"
+           for book in server.state.get("instant_demo_ledger", {}).values()
            for group in book.get("groups", [])):
         return "Wait for Instant demo exposure to be reconciled."
     lease = getattr(server, "member_lease", {})
@@ -22,6 +26,8 @@ def blocker(server, now):
     feed = server.live_feed.read() if server.live_feed else {}
     trades = server.account_trades
     identity = (account.get("account"), account.get("server"))
+    if arm and (identity != arm.get("account") or not account.get("is_demo") or not account.get("trade_allowed")):
+        return "Verify the original Instant demo account before updating."
     if (not all(identity) or not feed.get("reader_running") or feed.get("stale") or feed.get("error") or
             trades.get("error") or not 0 <= now - trades.get("updated_at", 0) <= 20 or
             (feed.get("account"), feed.get("server")) != identity or

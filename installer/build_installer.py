@@ -55,7 +55,7 @@ def build(repo, output, revision, sequence=0):
         rewrite("dashboard.html", [
             ('Open your Aurum project folder and look for <code>private/admin_token.txt</code>.','Use <b>Copy dashboard token</b> in Aurum Desktop on the host.'),
             ('Check update setup','Check and install update'), ('id="update"','id="update" hidden'),
-            ('Disarm before pulling code. Restart the Windows bot after an update.','Updates download automatically from GitHub; restart waits until execution is disarmed and no positions or pending orders remain.')])
+            ('Disarm before pulling code. Restart the Windows bot after an update.','Updates download automatically from GitHub; restart waits for flat inventory and idle controls. Saved Instant Demo batches resume on the same verified account.')])
         rewrite("dashboard.js",[("Use private/admin_token.txt from the folder you launched.","Copy the token from the host in Aurum Desktop."), ("$(\'check\').onclick=()=>runCodeUpdate(false);","$(\'check\').onclick=()=>runCodeUpdate(true);"), ("Pulling update from GitHub…","Requesting desktop update…")])
         rewrite("membership/pages.py",[
             ('Open <b>Pair-Member-Terminal.cmd</b> in your Aurum folder.', 'Open Aurum Desktop on the host PC.'),
