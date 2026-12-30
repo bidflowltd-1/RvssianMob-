@@ -888,7 +888,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         if extension:
             hold,target_r=extension
             candidate['structure_minutes']=zones.HORIZONS[hold][0]
-    quick=zone_plan and target_r==zones.FAST_TARGET
+    quick=zone_plan and target_r in (zones.BREAKOUT_TARGET,zones.FAST_TARGET)
     if adaptive is True or zone_plan:
         if not zone_plan:target_r=2.0 if runner else 1.5
         # Include the permitted adverse fill and rounded stop in the planned reward.

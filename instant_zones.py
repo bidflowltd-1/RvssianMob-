@@ -13,6 +13,7 @@ PREVIOUS_FAST = 'instant_zones_quick_v2'
 FIXED_FAST = 'instant_zones_quick_v3'
 FAST = 'instant_zones_quick_v4'
 FAST_TARGET = 1.25
+BREAKOUT_TARGET = 1.
 FAST_START = .18
 FAST_GAP = .10
 # Hold ceiling -> completed minutes of context and minimum target in R.
@@ -185,7 +186,9 @@ def plan(ctx,side,entry,spread,base,minimum,runner):
     room = side*((ctx['high'] if side==1 else ctx['low'])-entry)
     # Retain the fast scalp near an extreme. Only price room or a validated
     # runner justifies reserving the market for a longer move.
-    reward = max((multiple for multiple in TARGETS if room>=multiple*distance),default=FAST_TARGET)
+    # At or beyond the five-minute edge there is no observed runway left.
+    quick = BREAKOUT_TARGET if room<=0 else FAST_TARGET
+    reward = max((multiple for multiple in TARGETS if room>=multiple*distance),default=quick)
     if runner:reward=max(2.,reward)
     return distance,reward
 

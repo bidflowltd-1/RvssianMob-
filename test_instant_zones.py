@@ -24,6 +24,24 @@ def sample(side=1):
 
 
 class ZoneTests(unittest.TestCase):
+    @patch('time.time',return_value=NOW)
+    def test_quick_breakout_target_uses_adverse_fill_for_both_sides(self,clock):
+        for side in (1,-1):
+            q,ctx=sample(side)
+            entry=q['ask'] if side==1 else q['bid']
+            ctx['high' if side==1 else 'low']=entry
+            a=Adapter()
+            state={}
+            c=dict(symbol=SYMBOL,account=KEY,stamp=NOW,direction=side,
+                   price=entry,distance=1.,zone_context=ctx)
+            demo.run(a,ACCOUNT,c,NOW-1,1,state,Mock(),Mock(),zone_plan=True)
+            group=demo.ledger(state,ACCOUNT)['groups'][0]
+            self.assertEqual((group['target_r'],group['exit_policy'],group['hold_seconds']),(1.,zones.FAST,90))
+            p=a.mt5.positions[0]
+            worst=entry+side*(10*a.mt5.info.point+.10*group['initial_distance'])
+            self.assertAlmostEqual(side*(p.tp-worst),side*(worst-p.sl),delta=.0101)
+            self.assertEqual(zones.plan(ctx,side,entry,.01,1.,.01,True)[1],2.)
+
     def test_resumed_two_minute_move_requires_hourly_break_and_pressure(self):
         for side in (1,-1):
             q,ctx=sample(side)
