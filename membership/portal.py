@@ -203,6 +203,31 @@ def issue(db, uid):
     return ref
 
 
+def authenticate(db,data,signup):
+    email=data.get("email","").strip().lower()
+    pw=data.get("password","")
+    need(re.fullmatch(r"[^@\s]{1,100}@[^@\s]{1,100}\.[^@\s]{1,30}",email) and 1<=len(pw)<=200,"Check email and password.")
+    if signup:
+        need(len(pw)>=12,"Use a password of at least 12 characters.")
+        salt=secrets.token_hex(16)
+        try:
+            with db:uid=db.execute("INSERT INTO members(email,salt,pw) VALUES(?,?,?)",
+                    (email,salt,password_hash(pw,salt))).lastrowid
+        except sqlite3.IntegrityError:raise Invalid("Account unavailable. Try signing in.")
+    else:
+        person=db.execute("SELECT * FROM members WHERE email=?",(email,)).fetchone()
+        hashed=password_hash(pw,person["salt"] if person else "00"*16)
+        need(person and hmac.compare_digest(hashed,person["pw"]),"Sign-in failed.",403)
+        uid=person["id"]
+        if person["admin"]:
+            need(re.fullmatch(r"[0-9]{6}",data.get("otp","")),"Authenticator code required.",403)
+            steps=[s for s in range(now()//30-1,now()//30+2) if hmac.compare_digest(totp(person["otp"],s),data.get("otp",""))]
+            need(steps,"Authenticator code required.",403)
+            with db:need(db.execute("UPDATE members SET last_step=? WHERE id=? AND last_step<?",
+                              (steps[0],uid,steps[0])).rowcount,"Use a fresh authenticator code.",403)
+    return uid
+
+
 class Site(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
@@ -317,15 +342,18 @@ class Site(BaseHTTPRequestHandler):
                 need(isinstance(terminal,str) and 0<len(terminal)<=160,"Terminal required.")
                 token=secrets.token_urlsafe(32)
                 with db:
-                    n=db.execute("""UPDATE devices SET code=NULL,token=?,terminal=?,seen=?,detail='Connected'
+                    n=db.execute("""UPDATE devices SET code=NULL,token=?,terminal=?,seen=0,detail=''
                           WHERE code=? AND deadline>? AND uid IN(SELECT id FROM members WHERE until>?)""",
-                         (digest(token),terminal,now(),digest(str(payload.get("code","")).strip()),now(),now())).rowcount
+                         (digest(token),terminal,digest(str(payload.get("code","")).strip()),now(),now())).rowcount
                     need(n==1,"Pairing code expired or invalid.",403)
                     db.execute("UPDATE members SET main=0,scalp=0 WHERE id=(SELECT uid FROM devices WHERE token=?)",
                                (digest(token),))
                 return self.reply({"token":token})
             credential=self.headers.get("Authorization","")
             need(credential.startswith("Bearer "),"Connector credential required.",401)
+            # Read the choices and update the heartbeat against the same pairing.
+            if path=="/sync":
+                db.execute("BEGIN IMMEDIATE")
             row=db.execute("""SELECT d.*,m.until,m.main,m.scalp FROM devices d JOIN members m ON m.id=d.uid
                           WHERE d.token=?""",(digest(credential[7:]),)).fetchone()
             need(row and payload.get("terminal")==row["terminal"],"Connector revoked or account changed.",403)
@@ -343,26 +371,10 @@ class Site(BaseHTTPRequestHandler):
             need(hmac.compare_digest(data.get("csrf",""),csrf),"Reload the page and retry.",403)
             if path in ("/signup","/login"):
                 limit(db,"login:"+self.client_address[0],35)
-                email=data.get("email","").strip().lower()
-                pw=data.get("password","")
-                need(re.fullmatch(r"[^@\s]{1,100}@[^@\s]{1,100}\.[^@\s]{1,30}",email) and 1<=len(pw)<=200,"Check email and password.")
-                if path=="/signup":
-                    need(len(pw)>=12,"Use a password of at least 12 characters.")
-                    salt=secrets.token_hex(16)
-                    try:
-                        with db:uid=db.execute("INSERT INTO members(email,salt,pw) VALUES(?,?,?)",
-                                (email,salt,password_hash(pw,salt))).lastrowid
-                    except sqlite3.IntegrityError:raise Invalid("Account unavailable. Try signing in.")
-                else:
-                    person=db.execute("SELECT * FROM members WHERE email=?",(email,)).fetchone()
-                    hashed=password_hash(pw,person["salt"] if person else "00"*16)
-                    need(person and hmac.compare_digest(hashed,person["pw"]),"Sign-in failed.",403)
-                    uid=person["id"]
-                    if person["admin"]:
-                        steps=[s for s in range(now()//30-1,now()//30+2) if hmac.compare_digest(totp(person["otp"],s),data.get("otp",""))]
-                        need(steps,"Authenticator code required.",403)
-                        with db:need(db.execute("UPDATE members SET last_step=? WHERE id=? AND last_step<?",
-                                          (steps[0],uid,steps[0])).rowcount,"Use a fresh authenticator code.",403)
+                try:
+                    uid=authenticate(db,data,path=="/signup")
+                except Invalid as error:
+                    return self.send(error.status,access_page(csrf,path=="/signup",error))
                 self.rotate(db,uid,sess["token"])
                 return self.send(303,location="/")
             need(user,"Sign in first.",401)
@@ -387,8 +399,12 @@ class Site(BaseHTTPRequestHandler):
                     pay_currency=COIN,price_currency="usd",price_amount=inv["usd"],actually_paid=inv["amount"]))
             elif path=="/preferences":
                 need(user["until"]>now(),"Premium required.",403)
-                with db:db.execute("UPDATE members SET main=?,scalp=? WHERE id=?",
-                                   (int("main" in data),int("scalp" in data),uid))
+                with db:
+                    changed=db.execute("""UPDATE members SET main=?,scalp=? WHERE id=? AND until>?
+                        AND EXISTS(SELECT 1 FROM devices WHERE uid=members.id AND token IS NOT NULL)""",
+                        (int("main" in data),int("scalp" in data),uid,now())).rowcount
+                    need(changed==1,"Check Premium and pair a terminal before saving bot choices.",409)
+                return self.send(303,location="/?view=bots&saved=1")
             elif path=="/new-code":
                 need(user["until"]>now(),"Premium required.",403)
                 code=secrets.token_hex(8).upper()
@@ -431,6 +447,8 @@ class Site(BaseHTTPRequestHandler):
             ref=parse_qs(urlsplit(self.path).query).get("id",[""])[0]
             inv=db.execute("SELECT * FROM invoices WHERE id=?",(ref,)).fetchone()
             need(inv and (user["admin"] or inv["uid"]==user["id"]),"Invoice unavailable.",404)
+            if inv['mode']=='live':
+                need(MODE=='live',"Live invoice unavailable.",403)
             if path=="/qr":
                 need(inv['mode']=='live' and inv['address'] and inv['status']=='waiting' and (inv['expires'] or 0)>now(),"QR unavailable.",404)
                 import io, qrcode, qrcode.image.svg
@@ -447,7 +465,8 @@ class Site(BaseHTTPRequestHandler):
                     return self.send(303,location='/invoice?id='+ref)
             demo=MODE=="demo" and stripe.simulator() and urlsplit(ORIGIN).hostname in ("localhost","127.0.0.1") and inv["uid"]==user["id"]
             return self.send(200,invoice_page(inv,csrf,user["admin"],review,demo))
-        return self.send(200,dashboard(db,user,csrf,MODE,PRICE,view))
+        saved=parse_qs(urlsplit(self.path).query).get("saved")==["1"]
+        return self.send(200,dashboard(db,user,csrf,MODE,PRICE,view,saved=saved))
 
 
 def reset_password(email, password):

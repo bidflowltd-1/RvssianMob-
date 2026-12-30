@@ -4,6 +4,7 @@ import argparse
 import gzip
 from functools import lru_cache
 import mobile_controls
+from performance_lab import brake_reason
 from math import ceil
 import sqlite3
 import socket
@@ -97,9 +98,24 @@ def hub_gate(adapter,account,magic,stage,result=None):
     key=instant_demo.identity(account)
     if stage=='limit':
         return min(result,instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else result
-    if stage=='received':
+    if stage in ('received','unsent'):
         pending=state.get('hub_receipts',{}).get(key)
-        if pending and result and getattr(result,'order',0):
+        if (not pending or 'order' in pending or pending.get('magic')!=magic
+                or pending.get('symbol')!=adapter.symbol):
+            return
+        # MT5 may return an explicit zero-fill rejection. Missing fields,
+        # timeouts, partial fills and transport errors stay locked for review.
+        rejected=(stage=='received' and getattr(result,'retcode',None) in
+                  (10004,10006,10015,10016,10020,10021)
+                  and all(getattr(result,k,None)==0 for k in ('order','deal','volume'))
+                  and getattr(result,'retcode_external',0)==0)
+        if rejected or (stage=='unsent' and pending is result):
+            del state['hub_receipts'][key]
+            try:write_state()
+            except Exception:
+                state['hub_receipts'][key]=pending
+                raise
+        elif stage=='received' and getattr(result,'order',0):
             pending['order']=int(result.order)
             write_state()
         return
@@ -115,8 +131,10 @@ def hub_gate(adapter,account,magic,stage,result=None):
     if reason:raise RuntimeError(reason)
     if stage=='reserve':
         adapter.check_demo(account)
-        state.setdefault('hub_receipts',{})[key]=dict(magic=magic,symbol=adapter.symbol,time=time.time())
+        pending=dict(magic=magic,symbol=adapter.symbol,time=time.time())
+        state.setdefault('hub_receipts',{})[key]=pending
         write_state()
+        return pending
 
 def stop_instant(reason, blocked=True):
     was_armed=bool(instant_demo_arm)
@@ -257,6 +275,11 @@ def instant_settings(body, account):
     triangle=body.get('triangle',preferences.get('triangle',False))
     if type(triangle) is not bool:raise ValueError('Choose whether to use M2 triangle entries.')
     options['triangle']=triangle
+    # Keep the serialized options of pre-pause approvals byte-for-byte compatible.
+    if 'loss_brake' in body or 'loss_brake' in preferences:
+        brake=body.get('loss_brake',preferences.get('loss_brake'))
+        if type(brake) is not bool:raise ValueError('Choose whether to pause after losing batches.')
+        options['loss_brake']=brake
     options['day_limit']=instant_demo.validate_day_limit(
         body.get('day_limit',instant_demo.configured_day_limit(state,account)))
     return options
@@ -415,7 +438,7 @@ def instant_status():
         selected=instant_demo_arm if instant_demo_arm.get('account')==account else prefs
         report.update(btc_count=market_count(selected,'BTCUSDm'),adaptive=selected.get('adaptive',False),count=selected.get('count',3),max_lot=selected.get('max_lot'),
                       profile=selected.get('profile','standard'),triangle=selected.get('triangle',False),
-                      zones=selected.get('zones',False),
+                      zones=selected.get('zones',False),loss_brake=selected.get('loss_brake',False),
                       triangle_status=selected.get('triangle_status') if report['armed'] else None)
         day_limit=instant_demo.configured_day_limit(state,account)
         report.update(group_lots=selected.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),
@@ -667,6 +690,15 @@ def process_instant(account):
                 signal_journal.market_hold(key,symbol,note)
                 messages.append(symbol+' · '+note)
                 continue
+            if instant_demo_arm.get('loss_brake') is True:
+                now=time.time()
+                book=state.get('instant_demo_ledger',{}).get(key,{})
+                note=brake_reason(account,symbol,instant_demo.flat_time(book,symbol),account_trades,now)
+                if note:
+                    lane['at']=max(lane['at'],now)
+                    signal_journal.market_hold(key,symbol,note)
+                    messages.append(symbol+' · '+note)
+                    continue
             research=(instant_observer.read_execution() if isinstance(instant_observer,InstantObserver)
                       else instant_observer.read() if instant_observer else {})
             if research.get('enabled') or research.get('batch'):
@@ -1270,7 +1302,7 @@ def worker(symbol,stop=None):
                 live_feed.capture_from_broker(broker.mt5,(status['account'],status['server']))
             priority.checkpoint()
             if time.monotonic()-account_poll>10:
-                refresh_account_trades(broker.mt5,checkpoint=priority.checkpoint)
+                refresh_account_trades(broker.mt5,checkpoint=priority.checkpoint,compute=compute)
                 account_poll=time.monotonic()
             priority.checkpoint()
             with lock:
@@ -1467,10 +1499,10 @@ def main_execution_status(report,symbol,active):
     return dict(mode=mode,reason=reason,blocked=bool(decision.get('blocked')),bar=decision['bar'])
 
 
-def refresh_account_trades(mt5,checkpoint=None):
+def refresh_account_trades(mt5,checkpoint=None,compute=None):
     global account_trades
     try:
-        report=trade_snapshot(mt5,state['magic'])
+        report=trade_snapshot(mt5,state['magic'],state.get('instant_demo_ledger'),compute=compute)
     except Exception as exc:
         report={'error':str(exc)}
     if checkpoint:checkpoint()

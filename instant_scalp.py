@@ -1,6 +1,6 @@
 """Adaptive, quote-driven Instant Scalp research. No broker order API is used."""
 from collections import deque
-from math import exp, isfinite, ceil
+from math import exp, isfinite, ceil, fsum
 import json
 import sqlite3
 import threading
@@ -131,16 +131,18 @@ def predict(weights, x):
     return sigmoid(sum(w*v for w,v in zip(weights,x)))
 
 def fit(rows, horizon=HORIZON):
-    """Regularized logistic probability of a profitable 90-second quote outcome.
+    """Regularized logistic probability of a profitable simulated Standard exit.
     Hold out the final chronological 25%, with an embargo for overlapping labels.
     """
     if len(rows) < MIN_ROWS:
-        return None, "Collecting evidence (%d/%d observations)." % (len(rows), MIN_ROWS)
+        return None, "Collecting Standard exit evidence (%d/%d observations)." % (len(rows), MIN_ROWS)
     split = rows[int(len(rows)*.75)][0]
     train = [r for r in rows if r[0]+horizon+MAX_GAP < split]
     test = [r for r in rows if r[0]>=split]
-    if len(train)<150 or len(test)<50 or len({r[2]>0 for r in train})<2:
-        return None, "Waiting for varied, independent training examples."
+    if len(train)<150 or len(test)<50:
+        return None, f"After the time gap, {len(train)}/150 training and {len(test)}/50 held-out observations."
+    if len({r[2]>0 for r in train})<2:
+        return None, "Need both profitable and nonprofitable Standard exits in training."
     w = [0.]*len(train[0][1])
     for _ in range(60):
         grad = [0.]*len(w)
@@ -154,9 +156,31 @@ def fit(rows, horizon=HORIZON):
     baseline = sum((prior-(y>0))**2 for _,_,y in test)/len(test)
     selected = [y for _,x,y in test if predict(w,x)>=.60]
     evidence = "%d held-out observations; Brier %.3f vs %.3f baseline; %d qualified." % (len(test),brier,baseline,len(selected))
-    if brier >= baseline-.005 or len(selected)<20 or sum(selected)/len(selected)<=0:
-        return None, "Candidate rejected. "+evidence
+    if len(selected)<20:
+        return None, "Need at least 20 qualified exits. "+evidence
+    if brier >= baseline-.005:
+        return None, "Insufficient improvement over the baseline. "+evidence
+    total=fsum(selected)
+    without_best=fsum(sorted(selected)[:-1])
+    evidence+=f" Net {total:+.3f}R, excluding the best exit {without_best:+.3f}R."
+    if total<=0 or without_best<=0:
+        return None, "Need positive net results even without the best exit. "+evidence
     return w, "Validated candidate. "+evidence
+
+def historical_weights(db, account, symbol, start_day, end_day):
+    """Reconstruct past vetoes only, never use legacy weights for a new fit.
+
+    Each market has its own legacy database. A dated v2 assessment, including
+    a rejected model (JSON null), supersedes that date's legacy weights.
+    """
+    weights={d:json.loads(w) for d,w in db.execute(
+        "SELECT day,weights FROM model_history WHERE account=? AND day>=? AND day<?",
+        (account,start_day,end_day))}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='standard_models_v2'").fetchone():
+        weights.update((d,json.loads(w)) for d,w in db.execute(
+            "SELECT day,weights FROM standard_models_v2 WHERE account=? AND symbol=? AND day>=? AND day<?",
+            (account,symbol,start_day,end_day)))
+    return weights
 
 MID_HOLD=120
 RUNNER_HOLD=180
@@ -363,6 +387,12 @@ class Engine:
         (account TEXT, day INTEGER, weights TEXT, evidence TEXT, PRIMARY KEY(account,day));
         CREATE TABLE IF NOT EXISTS models
         (account TEXT PRIMARY KEY, day INTEGER, weights TEXT, evidence TEXT);
+        CREATE TABLE IF NOT EXISTS standard_exits_v2
+        (account TEXT, symbol TEXT, moment REAL, direction INTEGER, features TEXT, result REAL,
+         PRIMARY KEY(account,symbol,moment,direction));
+        CREATE TABLE IF NOT EXISTS standard_models_v2
+        (account TEXT, symbol TEXT, day INTEGER, weights TEXT, evidence TEXT,
+         PRIMARY KEY(account,symbol,day));
         """)
         # A restart cannot fabricate an exit price during the downtime.
         db.execute("UPDATE batches SET reason='Interrupted; outcome unknown',closed=? WHERE closed IS NULL",(time.time(),))
@@ -381,6 +411,7 @@ class Engine:
         self.history=deque(maxlen=2400)
         self.zone_minutes=instant_zones.MinuteRange()
         self.pending=[]
+        self.entry_pairs=[]
         self.last_observation=None
         self.model=None
         self.model_day=None
@@ -418,6 +449,7 @@ class Engine:
         self.zone_minutes=instant_zones.MinuteRange()
         self.factor_trace.clear()
         self.pending=[]
+        self.entry_pairs=[]
         self.last_observation=None
         self.last_tick=None
         self.decision="Wait"
@@ -436,26 +468,40 @@ class Engine:
         self.runner_count=self.db.execute("SELECT COUNT(*) FROM continuation_v1 WHERE account=? AND symbol=?",
             (self.account,self.symbol)).fetchone()[0]
         self.runner_model,self.runner_evidence=fit_continuation([(t,json.loads(x),y) for t,x,y in reversed(pairs)])
-        saved=self.db.execute("SELECT day,weights,evidence FROM models WHERE account=?",
-                              (self.account,)).fetchone()
-        if saved and saved[0]==day:
-            self.model=json.loads(saved[1])
+        # Do not revive a terminal-mark model, even on a same-day upgrade.
+        saved=self.db.execute("SELECT weights,evidence FROM standard_models_v2 WHERE account=? AND symbol=? AND day=?",
+                              (self.account,self.symbol,day)).fetchone()
+        if saved:
+            self.model=json.loads(saved[0])
             self.model_day=day
-            self.evidence=saved[2]
+            self.evidence=saved[1]
             return
-        rows=self.db.execute("SELECT moment,features,result FROM observations "
-                             "WHERE account=? AND moment<? AND moment>=? ORDER BY moment DESC,direction DESC LIMIT 6000",
-                             (self.account,day*86400-HORIZON-MAX_GAP,(day-30)*86400)).fetchall()
+        rows=self.db.execute("SELECT moment,features,result FROM standard_exits_v2 "
+                             "WHERE account=? AND symbol=? AND moment<? AND moment>=? ORDER BY moment DESC,direction DESC LIMIT 6000",
+                             (self.account,self.symbol,day*86400-HORIZON-MAX_GAP,(day-30)*86400)).fetchall()
         training=[(t,json.loads(x),y) for t,x,y in reversed(rows)]
         self.model,self.evidence=fit(training)
         self.model_day=day
-        self.db.execute("INSERT OR REPLACE INTO models VALUES(?,?,?,?)",
-                        (self.account,day,json.dumps(self.model),self.evidence))
-        self.db.execute("INSERT OR REPLACE INTO model_history VALUES(?,?,?,?)",
-                        (self.account,day,json.dumps(self.model),self.evidence))
-        self.db.execute("DELETE FROM model_history WHERE day<?",(day-90,))
+        self.db.execute("INSERT OR REPLACE INTO standard_models_v2 VALUES(?,?,?,?,?)",
+                        (self.account,self.symbol,day,json.dumps(self.model),self.evidence))
+        self.db.execute("DELETE FROM standard_models_v2 WHERE day<?",(day-90,))
+        self.db.execute("DELETE FROM standard_exits_v2 WHERE moment<?",((day-31)*86400,))
         self.db.execute("DELETE FROM observations WHERE moment<?",((day-31)*86400,))
         self.db.commit()
+
+    def observe_standard(self, stamp, bid, ask):
+        """Keep the first Standard exit on each side, even if price later reverses."""
+        for pair in tuple(self.entry_pairs):
+            for path in pair:
+                if 'standard' not in path:
+                    observe_exits(path,stamp,bid,ask)
+            # Save both directions together so an interruption cannot selectively
+            # retain only the faster side. No need to wait for extended holds.
+            if all('standard' in p for p in pair):
+                with self.db:
+                    self.db.executemany("INSERT OR IGNORE INTO standard_exits_v2 VALUES(?,?,?,?,?,?)",
+                        [(self.account,self.symbol,p['start'],p['side'],json.dumps(p['x']),p['standard']) for p in pair])
+                self.entry_pairs.remove(pair)
 
     def study_step(self,method,*args):
         """Optional research errors must never invalidate a Standard candidate."""
@@ -559,7 +605,9 @@ class Engine:
         if not self.batch:
             self.learn(now)
             self.review_superficial(now)
-        # Every observation produces a label independent of whether paper mode is armed.
+        self.observe_standard(stamp,bid,ask)
+        # Preserve the separate terminal-mark series for predictive.py's
+        # Alternatives diagnostic. It is never used to fit the entry filter.
         for item in tuple(self.pending):
             t,f,entry_buy,entry_sell=item
             if stamp>=t+HORIZON:
@@ -574,6 +622,9 @@ class Engine:
         minute=int(stamp//60)*60
         if f and minute!=self.last_observation:
             self.pending.append((int(stamp),f,ask,bid))
+            self.entry_pairs.append(tuple(
+                dict(start=stamp,side=side,entry=entry,distance=f['distance'],x=vector(f,side))
+                for side,entry in ((1,ask),(-1,bid))))
             self.last_observation=minute
         if self.batch:
             b=self.batch
@@ -691,7 +742,8 @@ class Engine:
     def snapshot(self, enabled, count):
         rows=self.db.execute("SELECT opened,count,side,result,reason FROM batches "
                              "WHERE account=? ORDER BY id DESC LIMIT 10",(self.account,)).fetchall()
-        observations=self.db.execute("SELECT COUNT(*) FROM observations WHERE account=?",(self.account,)).fetchone()[0]
+        observations=self.db.execute("SELECT COUNT(*) FROM standard_exits_v2 WHERE account=? AND symbol=?",
+                                     (self.account,self.symbol)).fetchone()[0]
         return dict(self.signal_snapshot(enabled,count),budget=self.budget(self.last_now),
                     continuation=dict(pairs=self.runner_count,evidence=self.runner_evidence,validated=bool(self.runner_model),
                                       score=self.runner_score if self.candidate else None,extended=bool(self.candidate and self.candidate.get('runner'))),

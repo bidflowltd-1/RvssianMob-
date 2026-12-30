@@ -3,12 +3,11 @@ from bisect import bisect_left
 from collections import deque
 from contextlib import closing
 from math import isfinite
-import json
 import sqlite3
 import time
 
 from instant_scalp import (MAX_GAP, MIN_ROWS, RUNNER_HOLD, SuperficialStudy,
-                           entry_factors, features, predict, rolling_trends, vector)
+                           entry_factors, features, historical_weights, predict, rolling_trends, vector)
 
 DAY=86400
 HOUR=3600
@@ -98,8 +97,7 @@ def train_market(mt5,account,worker,day,guard,progress):
         study.switch(key)
         existing=[r[0] for r in db.execute('''SELECT moment FROM superficial_v1
             WHERE account=? AND symbol=? AND moment>=? ORDER BY moment''',(*scope,(day-30)*DAY-SPACE))]
-        weights={d:json.loads(w) for d,w in db.execute(
-            'SELECT day,weights FROM model_history WHERE account=? AND day>=? AND day<?',(key,day-30,day))}
+        weights=historical_weights(db,key,symbol,day-30,day)
         # Start with a week. Go further back only when the evidence minimum is unmet.
         for offset in range(1,31):
             date=day-offset

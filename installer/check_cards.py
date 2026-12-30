@@ -2,6 +2,9 @@
 import os
 from pathlib import Path
 import re
+import runpy
+import sqlite3
+from contextlib import closing
 import shutil
 import subprocess
 import tempfile
@@ -17,6 +20,7 @@ def check_cards(app):
         return
     source=(app/'dashboard.js').read_text(encoding='utf8')
     template=source[source.index("const instantPanel=document.createElement('article')"):source.index('let instantPending=')]
+    lab=source[source.index('function renderPerformanceLab('):source.index('function renderAutopsy(')]
     paint=source[source.index('function renderInstantPositions()'):source.index('function drawInstant(data)')]
     css=''.join(re.findall(r'<style>(.*?)</style>',(app/'dashboard.html').read_text(encoding='utf8'),re.S))
     fixture="""<!doctype html><meta charset="utf-8"><style>"""+css+"""</style><body><script>
@@ -29,11 +33,19 @@ def check_cards(app):
         BTCUSDm:{strategy:'triangle',side:'Sell',count:1,opened:938,as_of:998,limit:90,
           reason:'Price reversed at M2 resistance with aligned live momentum and spread checks.',
           levels:{closed:900,lower:49183.95,upper:49331.57}}}};
-    """+template+paint+"""
+    """+template+paint+lab+"""
     document.body.append(instantPanel);
     renderInstantPositions();
+    const labHost=document.createElement('article');
+    labHost.innerHTML='<input hidden id="tradeMarket"><input hidden id="tradeSource"><section id="performanceLab"></section>';
+    document.body.append(labHost);
+    renderPerformanceLab({account:42,server:'Demo',currency:'USD',performance_lab:{
+      rows:[{symbol:'BTCUSDm',source:'Aurum Instant Scalp',setup:'M2 triangle · Superficial',count:4,
+        days:2,net:-2,win_rate:2/3,wins:2,losses:1,break_even:.8,average_win:1,average_loss:-4}]}},false);
+    const stats=labHost.querySelector('.lab-grid>div');
     const cards=[...document.querySelectorAll('.isc')];
-    if(cards.length===2 && cards.every(e=>e.offsetHeight>70 && e.scrollWidth<=e.clientWidth &&
+    if(stats&&stats.offsetHeight>120&&stats.scrollWidth<=stats.clientWidth&&stats.offsetWidth<=innerWidth&&
+        stats.innerText.includes('66.7% / 80.0%')&&$('instantLossBrake').value==='off'&&cards.length===2 && cards.every(e=>e.offsetHeight>70 && e.scrollWidth<=e.clientWidth &&
         e.offsetWidth<=innerWidth && e.querySelector('progress').offsetWidth>0) &&
         $('instantGoldRemaining').innerText==='01:31 left' &&
         $('instantBtcRemaining').innerText==='00:28 left' &&
@@ -45,14 +57,43 @@ def check_cards(app):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         page=Path(tmp)/'cards.html'
         page.write_text(fixture+studio_fixture(app),encoding='utf8')
-        for width in (375,1100):
-            result=subprocess.run([browser,'--headless','--disable-gpu','--disable-background-networking',
-                '--no-first-run','--no-default-browser-check','--force-device-scale-factor=1',
-                '--user-data-dir='+str(Path(tmp)/str(width)),f'--window-size={width},850',
-                '--dump-dom',page.as_uri()],capture_output=True,timeout=40,check=True)
-            match=re.search(rb'<body data-verified="(\d+)"',result.stdout)
-            assert match and (int(match[1])<600)==(width<600), ('Dashboard check failed',width,re.findall(rb'<body[^>]*>',result.stdout),result.stderr[-240:])
-            print('PASS: packaged Instant cards, Chart Studio drawings, comparison charts, overlays and 4h Bar Replay at',int(match[1]),'px')
+        member=Path(tmp)/'member.html'
+        member.write_text(member_fixture(app),encoding='utf8')
+        for page,view in ((page,'Performance Lab, Instant cards, Chart Studio drawings, comparison charts, overlays and 4h Bar Replay'),
+                          (member,'membership overview and pairing guidance')):
+            for width in (375,1100):
+                result=subprocess.run([browser,'--headless','--disable-gpu','--disable-background-networking',
+                    '--no-first-run','--no-default-browser-check','--force-device-scale-factor=1',
+                    '--user-data-dir='+str(Path(tmp)/(page.stem+str(width))),f'--window-size={width},850',
+                    '--dump-dom',page.as_uri()],capture_output=True,timeout=40,check=True)
+                match=re.search(rb'<body data-verified="(\d+)"',result.stdout)
+                assert match and (int(match[1])<600)==(width<600), ('Dashboard check failed',view,width,re.findall(rb'<body[^>]*>',result.stdout),result.stderr[-240:])
+                print('PASS: packaged',view,'at',int(match[1]),'px')
+
+
+def member_fixture(app):
+    """Use the packaged pages and stylesheet with a temporary member and no network."""
+    pages=runpy.run_path(str(app/'membership/pages.py'))
+    css=(app/'membership/style.css').read_text(encoding='utf8')
+    user=dict(id=1,admin=0,until=2100000000,email='member@example.test',main=0,scalp=0)
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.row_factory=sqlite3.Row
+        db.executescript("""
+            CREATE TABLE devices(uid,token,seen,terminal,detail);
+            INSERT INTO devices VALUES(1,'test',0,'Demo:42','');
+            CREATE TABLE market(symbol,at,headline);
+        """)
+        page=pages['dashboard'](db,user,'test','demo','0')
+    page=page.replace("<link rel='stylesheet' href='/style.css'>",'<style>'+css+'</style>')
+    return page.replace('</body>',"""<script>
+    const guide=document.querySelector('.guide');
+    if(guide.querySelector('a').getAttribute('href')==='/?view=terminal' &&
+       document.querySelectorAll('[aria-current=page]').length===1 &&
+       document.querySelector('.metrics').innerText.includes('Awaiting sync') &&
+       guide.offsetWidth>0 && guide.scrollWidth<=guide.clientWidth &&
+       document.documentElement.scrollWidth<=innerWidth)
+      document.body.dataset.verified=String(innerWidth);
+    </script></body>""")
 
 
 def studio_fixture(app):

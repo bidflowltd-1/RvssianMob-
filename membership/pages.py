@@ -52,22 +52,25 @@ def page(title,body):
                     f"<main class='{size}'><h1>{esc(title)}</h1>{body}</main>")
 
 
-def access_page(csrf,signup=False):
+def access_page(csrf,signup=False,error=None):
     title="Create your account" if signup else "Welcome back"
-    subtitle="Get gold and Bitcoin market updates with a free account." if signup else "Sign in to your Aurum membership."
-    fields=field("Email","email","email")+field("Password","password","password")
+    subtitle="Follow Gold and Bitcoin with a free account. No payment details required." if signup else "Use your Aurum member email and password. Keep your MT5 credentials on your PC."
+    fields=field("Email","email","email",attrs="autocomplete='username' autocapitalize='none' spellcheck='false'")
     if signup:
-        fields=fields.replace("type='password'", "type='password' minlength='12' autocomplete='new-password'")
-        fields+="<small>Use at least 12 characters.</small>"
+        fields+=field("Password","password","password",attrs="minlength='12' maxlength='200' autocomplete='new-password' aria-describedby='pw-help'")
+        fields+="<small id='pw-help'>Use 12–200 characters and a unique password.</small>"
         action=form("/signup",csrf,fields,"Create free account")
         link="Already a member? <a href='/'>Sign in</a>"
     else:
-        fields=fields.replace("type='password'", "type='password' autocomplete='current-password'")
-        fields+="<details><summary>Administrator sign-in</summary>"+field("Authenticator code","otp","text",False)+"</details>"
+        fields+=field("Password","password","password",attrs="maxlength='200' autocomplete='current-password'")
+        opened=" open" if error and "authenticator" in str(error).lower() else ""
+        fields+=f"<details{opened}><summary>Administrator sign-in</summary>"
+        fields+=field("Authenticator code","otp","text",False,"autocomplete='one-time-code' inputmode='numeric' maxlength='6' pattern='[0-9]{6}'")+"</details>"
         action=form("/login",csrf,fields,"Sign in")
         link="New to Aurum? <a href='/?view=signup'>Create an account</a>"
+    notice=f"<p class='warning' role='alert'>{esc(error)}</p>" if error else ""
     return document(title,f"""<main class="access"><article>{brand()}<small class="kicker">Member portal</small>
-        <h1>{title}</h1><p>{subtitle}</p>{action}<p class="foot">{link}</p>
+        <h1>{title}</h1><p>{subtitle}</p>{notice}{action}<p class="foot">{link}</p>
         </article></main>""")
 
 
@@ -128,14 +131,16 @@ def bot_panel(u,csrf,paid,paired,editable):
         ('scalp','Aurum Scalp','Zap','Gold and Bitcoin · Scalp signals')]:
         saved=paid and bool(u[key])
         text=f"<span class='tile'>{icon(glyph)}</span><span><b>{title}</b><small>{description}</small></span>"
-        if editable and paid:
+        if editable and paid and paired:
             checked=" checked" if saved else ""
             choices+=f"<label class='choice'>{text}<input type='checkbox' name='{key}'{checked}></label>"
         else:
             state=("Selected" if saved else "Off") if paid else "Premium"
             choices+=f"<div class='choice'>{text}<span class='badge {'ok' if saved else ''}'>{state}</span></div>"
-    if editable and paid:
+    if editable and paid and paired:
         choices=form("/preferences",csrf,choices,"Save bot choices")
+    elif paid and not paired:
+        choices+="<a class='jump' href='/?view=terminal'>Pair a terminal "+icon("ArrowRight")+"</a>"
     elif paid:
         choices+="<a class='jump' href='/?view=bots'>Manage choices "+icon("ArrowRight")+"</a>"
     else:
@@ -144,13 +149,14 @@ def bot_panel(u,csrf,paid,paired,editable):
         choices+="<h3>Premium desktop tools</h3>"
         for title,glyph,detail in [
             ("Instant Scalp","Zap","Gold and Bitcoin · MT5 demo entries"),
+            ("Chart Studio","ChartCandlestick","Drawing alerts · Approve each MT5 demo entry"),
             ("Aurum Trendline","Layers","M1, M15 and H1 · Research only")]:
             choices+=f"<div class='choice'><span class='tile'>{icon(glyph)}</span><span><b>{title}</b><small>{detail}</small></span><span class='badge ok'>Premium</span></div>"
-        choices+="<p class='fine'>Open Instant Scalp or Research → Trendline on the paired desktop. Instant requires separate demo arming.</p>" if paired else "<p class='fine'>Pair your terminal to use these tools.</p>"
+        choices+="<p class='fine'>Use the paired desktop for these tools. Instant Scalp requires separate demo arming.</p>" if paired else "<p class='fine'>Pair your terminal to use these tools.</p>"
     if not paid:
         note="Premium unlocks bot selection and terminal pairing."
     elif not paired:
-        note="Pair your terminal first. Pairing resets both selections."
+        note="Pairing starts with both choices off. You can select them after pairing."
     else:
         note="These are saved choices. Check the connector report for applied settings."
     return f"<article><h2>{icon('Bot')}My bots</h2>{choices}<p class='fine'>{note}</p></article>"
@@ -162,9 +168,11 @@ def terminal_panel(d,csrf,paid,status,full):
     title=f"<h2>{icon('Monitor')}MT5 connection<span class='badge {'ok' if online else ''}'>{status}</span></h2>"
     if paired:
         body=f"""<small>Paired terminal</small><h3>{esc(d['terminal'])}</h3>
-            <div class="report"><small>Last connector report</small><p>{esc(d['detail'] or 'Awaiting first sync')}</p></div>
+            <div class="report"><small>Last connector report</small><p>{esc('Awaiting first sync' if status=='Awaiting sync' else d['detail'] or 'No details reported')}</p></div>
             <small>Last contact · {date(d['seen'])}</small>"""
-        if not online:
+        if not paid:
+            body+="<p>Premium has ended. Saved bot controls are inactive.</p>"
+        elif not online:
             body+="<p>Open Start-Member-Connector.cmd on the paired PC and refresh this page.</p>"
     elif paid:
         body="<p>Connect the Windows PC running Aurum and MT5. Once paired, you can save your choices in My bots.</p>"
@@ -186,7 +194,12 @@ def terminal_panel(d,csrf,paid,status,full):
 def membership(u,csrf,paid,mode,price):
     import stripe_checkout as stripe
     name="Premium" if paid else "Free membership"
-    expiry="Access through "+date(u['until']) if paid else "Your free plan includes the market overview."
+    if paid:
+        expiry="Premium ends "+date(u['until'])+". Renewing adds 30 days to this date."
+    elif u['until']:
+        expiry="Premium ended "+date(u['until'])+". Market updates remain available. After renewing, select your bots again."
+    else:
+        expiry="Your free plan includes published Gold and Bitcoin updates."
     action="Renew Premium" if paid else "Get Premium"
     if mode=="preview":
         checkout="<p>Checkout is disabled on this preview.</p>"
@@ -201,19 +214,44 @@ def membership(u,csrf,paid,mode,price):
         checkout=form("/checkout",csrf,"<input type='hidden' name='method' value='crypto'>",action+" · USDC on Solana")
     display_price=f"£{stripe.pence()/100:.2f} test" if mode=='demo' and stripe.configured() else "US$"+esc(price)
     return f"""<div class="grid"><article><h2>{icon('ShieldCheck')}Current plan</h2>
-        <h3>{name}</h3><p>{expiry}</p><small>{esc(u['email'])}</small></article>
-        <article><h2>{icon('Wallet')}Premium</h2><h3>{display_price} / 30 days</h3>
-        <p>Includes Main paper trading, Scalp signals, Premium desktop tools and Windows pairing.</p>
+        <h3>{name}</h3><p>{expiry}</p><small>{esc(u['email'])}</small>
+        <a class="jump" href="{link('bots' if paid else 'markets')}">{'My bots' if paid else 'View markets'} {icon('ArrowRight')}</a></article>
+        <article class="offer"><h2>{icon('Wallet')}Premium</h2><h3>{display_price} <small>/ 30 days</small></h3>
+        <small>One-time payment · No automatic renewal</small>
+        <ul><li>Main paper trading and Scalp signals</li><li>Premium desktop tools</li><li>One paired Windows terminal</li></ul>
         {checkout}</article></div>"""
 
 
-def dashboard(db,u,csrf,mode,price,view="overview"):
+def guidance(paid,expired,status,count):
+    if expired:
+        title,detail,action,target=("Premium has ended","Market updates are still available. Renew and reselect your bots to resume connector controls.","Review membership","billing")
+    elif not paid:
+        title,detail,action,target=("Follow Gold and Bitcoin","Your free account includes 15-minute candle updates. Premium adds Windows pairing and bot controls.","View markets","markets")
+    elif status=="Not paired":
+        title,detail,action,target=("Pair your Windows PC","Sign in to MT5 on the PC running Aurum. Use a private, single-use code to link that account.","Set up MT5","terminal")
+    elif status=="Awaiting sync":
+        title,detail,action,target=("Waiting for the first report","Pairing succeeded. Start the connector on the paired PC, then refresh to check its report.","Check connection","terminal")
+    elif status=="Offline":
+        title,detail,action,target=("Check your connection","Your last report is out of date. Verify MT5 and the connector on the paired PC. Your choices are saved.","View connection","terminal")
+    elif not count:
+        title,detail,action,target=("Both choices are off","Select Main paper trading or Scalp signals when you’re ready. Review the connector report after saving.","Choose bots","bots")
+    else:
+        title,detail,action,target=("Check your saved choices","Compare the latest connector report with your selections. An online connector can still report a problem.","Review choices","bots")
+    return f"""<section class="guide"><div><h2>{title}</h2><p>{detail}</p></div>
+        <a class="button" href="{link(target)}">{action} {icon('ArrowRight')}</a></section>"""
+
+
+def dashboard(db,u,csrf,mode,price,view="overview",saved=False):
     if view not in ROUTES:view="overview"
     now=time()
     paid=u['until']>now
     d=db.execute("SELECT * FROM devices WHERE uid=?",(u['id'],)).fetchone()
     paired=bool(d and d['token'])
-    status=("Online" if now-d['seen']<70 else "Offline") if paired else "Not paired"
+    status="Not paired"
+    if paired:
+        status="Online" if 0<=now-d['seen']<70 else "Offline"
+        if not d['seen'] or d['detail']=="Connected":
+            status="Awaiting sync"
     plan="Premium" if paid else "Free"
     title,_,subtitle=ROUTES[view]
     body=""
@@ -222,10 +260,13 @@ def dashboard(db,u,csrf,mode,price,view="overview"):
         body="<div class='metrics'>"+metric('ShieldCheck','Membership',plan,'Until '+date(u['until']) if paid else 'Market access')
         body+=metric('Layers','Saved switches',f'{count} of 2','Saved selections' if paid else 'Premium feature')
         body+=metric('Radio','Connector',status,'Last contact '+date(d['seen']) if paired else 'Windows terminal')+"</div>"
+        body+=guidance(paid,bool(u['until'] and not paid),status,count)
         body+="<div class='grid'>"+bot_panel(u,csrf,paid,paired,False)+terminal_panel(d,csrf,paid,status,False)+"</div>"
         body+="<div class='row'><h2>"+icon('Activity')+"Market updates</h2><a href='/?view=markets'>View markets →</a></div>"+markets(db)
     elif view=="bots":
-        body="<div class='grid'>"+bot_panel(u,csrf,paid,paired,True)+terminal_panel(d,csrf,paid,status,False)+"</div>"
+        if saved and paid and paired:
+            body="<p class='notice' role='status'>Choices saved. Check the next connector report to confirm which settings were applied.</p>"
+        body+="<div class='grid'>"+bot_panel(u,csrf,paid,paired,True)+terminal_panel(d,csrf,paid,status,False)+"</div>"
         body+="<article><h2>How choices work</h2><p>Save your Main and Scalp selections here. Additional Premium tools use desktop controls. Keep the connector running and refresh to see its next report. Main uses paper mode. Scalp sends signals to the paired dashboard. Broker orders require separate controls on your Windows PC.</p></article>"
     elif view=="terminal":
         body="<div class='grid'>"+terminal_panel(d,csrf,paid,status,True)+"""<article>
@@ -245,8 +286,8 @@ def dashboard(db,u,csrf,mode,price,view="overview"):
 
 
 
-def field(label,name,kind="text",required=True):
-    return f"<label>{esc(label)}<input type='{kind}' name='{name}' {'required' if required else ''}></label>"
+def field(label,name,kind="text",required=True,attrs=""):
+    return f"<label>{esc(label)}<input type='{kind}' name='{name}' {'required' if required else ''} {attrs}></label>"
 
 
 def form(path,csrf,fields,action):
@@ -298,19 +339,28 @@ def invoice_page(r,csrf,admin=False,review=None,demo=False):
             content+="<p>Return to Membership to retry checkout.</p>"
     elif r['mode']=='demo':
         content+="<p>Simulated invoice. No payment address is issued.</p>"
-        if demo and not r['paid']:
+        if r['paid']:
+            content+="<p class='notice'>Simulation complete. This invoice added 30 days of test Premium.</p>"
+        elif demo:
             content+=form("/simulate",csrf,f"<input type='hidden' name='id' value='{r['id']}'>","Simulate payment confirmation")
+    elif r['paid'] and r['status']=='paid':
+        content+="<p class='notice'>Payment verified. This invoice added 30 days of Premium.</p>"
     elif r['address'] and not r['paid'] and r['status']=='waiting' and (r['expires'] or 0)>time():
         content+=f"<p>Send exactly <b>{esc(r['amount'])} USDC on Solana</b> before {date(r['expires'])}.</p><img width='172' height='172' alt='Solana receiving address' src='/qr?id={r['id']}'><p><code>{esc(r['address'])}</code></p>"
     elif r['status']=='partially_paid':
         content+="<p>The provider received a partial payment. Ask the administrator to review this invoice before sending more.</p>"
     elif r['status']=='waiting':
         content+="<p>This quote has expired. Check payment status if you already paid.</p>"
+    elif r['status'] in ('needs review','wrong_asset_confirmed','refund review'):
+        content+="<p class='warning'>This invoice needs review. Contact the administrator with the invoice ID before taking further action.</p>"
+    elif r['status'] in ('confirming','confirmed','sending'):
+        content+="<p>Payment is processing. Check again later. Do not send another payment.</p>"
     if r['mode']=='live' and r['provider'] and not r['paid']:
         content+=form("/recheck",csrf,f"<input type='hidden' name='id' value='{esc(r['id'])}'>","Check payment")
     if admin:
         content+="<h2>Admin review</h2>"
         if review:content+="<p>"+esc(review['note'])+"</p>"
         content+=form("/review",csrf,f"<input type='hidden' name='id' value='{r['id']}'>"+field("Review note","note"),"Save note")
+    content+="<a class='jump' href='/?view=billing'>Back to membership</a>"
     return page("Premium invoice",content+"<p><small>Invoice "+esc(r['id'])+"</small></p></article>")
 

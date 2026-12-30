@@ -1,5 +1,5 @@
 """Read-only position review. No terminal calls or order controls."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from math import isfinite, fsum
 from pathlib import Path
@@ -94,25 +94,34 @@ def reason(mt5,deal):
     return 'Unknown'
 
 
-def summarize(mt5,executions,positions,origin):
+def summarize(mt5,executions,positions,origin,*,full=False):
+    """Validate once for every report. Full rows stay inside the account worker."""
     active={(p.symbol,getattr(p,'identifier',None) or p.ticket) for p in positions}
     groups=defaultdict(list)
     for d in executions:
         groups[d.symbol,d.position_id].append(d)
+    tickets=Counter(d.ticket for rows in groups.values() for d in rows)
     items=[]
     excluded=0
+    rejected=Counter()
     for (symbol,pid),group in groups.items():
         if (symbol,pid) in active:
             continue
         rows=sorted(group,key=lambda d:(d.time_msc,d.ticket))
         ins=[d for d in rows if d.entry==0]
         outs=[d for d in rows if d.entry in (1,3)]
-        if (not pid or not ins or not outs or len(ins)+len(outs)!=len(rows)
-                or len({d.ticket for d in rows})!=len(rows)
+        def reject():
+            if any(origin(d)=='Aurum Instant Scalp' for d in ins):
+                rejected[symbol]+=1
+        if (not pid or pid<0 or not ins or not outs or len(ins)+len(outs)!=len(rows)
+                or any(not d.ticket or d.ticket<0 or tickets[d.ticket]!=1 or d.type not in (0,1)
+                       or not isfinite(d.time_msc) or not isfinite(d.time)
+                       or d.time_msc//1000!=d.time for d in rows)
                 or len({(d.type,origin(d)) for d in ins})!=1
                 or any(d.type==ins[0].type for d in outs)
                 or any(d.volume<=0 or d.price<=0 or not all(map(isfinite,
                     (d.volume,d.price,d.profit,d.commission,d.swap,d.fee))) for d in rows)):
+            reject()
             excluded+=1
             continue
         balance=0.
@@ -121,6 +130,7 @@ def summarize(mt5,executions,positions,origin):
             if balance<=1e-8:
                 break
         if d is not rows[-1] or abs(balance)>1e-8:
+            reject()
             excluded+=1
             continue
         volume=fsum(d.volume for d in ins)
@@ -134,6 +144,11 @@ def summarize(mt5,executions,positions,origin):
             seconds=round((outs[-1].time_msc-ins[0].time_msc)/1000,3),
             entry=avg(ins),exit=avg(outs),gross=gross,costs=costs,net=round(gross+costs,8),
             exits=len(outs),reason=reason(mt5,outs[-1]),exit_source=origin(outs[-1])))
-    items.sort(key=lambda p:p['closed'],reverse=True)
+        if full:
+            items[-1].update(_closed_msc=outs[-1].time_msc,
+                             _entry_deal=ins[0].ticket if len(ins)==1 else None)
+    items.sort(key=lambda p:p.get('_closed_msc',p['closed']),reverse=True)
+    if full:
+        return dict(positions=items,excluded=excluded,total=len(items),rejected=rejected)
     return dict(positions=items[:LIMIT],excluded=excluded,total=len(items))
 

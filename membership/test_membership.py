@@ -31,6 +31,71 @@ class MembershipTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as caught:fn(*args)
         self.assertEqual(caught.exception.code,code)
         caught.exception.close()
+    def test_inline_sign_in_retry(self):
+        credentials=dict(email='user@example.test',password='long-test-password')
+        self.assertIn("autocomplete='new-password'",self.get('/?view=signup'))
+        self.form('/signup',credentials)
+        self.form('/logout',{})
+        with self.assertRaises(HTTPError) as caught:
+            self.form('/login',dict(credentials,password='private-wrong-password'))
+        with caught.exception as response:
+            self.assertEqual(response.code,403)
+            page=response.read().decode()
+        self.assertIn("role='alert'",page)
+        self.assertIn("action='/login'",page)
+        self.assertIn("autocomplete='current-password'",page)
+        self.assertNotIn("private-wrong-password",page)
+        token=re.search("name='csrf' value='([^']+)'",page).group(1)
+        body=urlencode(dict(csrf=token,**credentials)).encode()
+        self.assertIn('Overview',self.client.open(self.url+'/login',body).read().decode())
+
+    def test_guidance_through_pairing_and_expiry(self):
+        page=self.form('/signup',dict(email='run@example.test',password='long-test-password'))
+        self.assertIn('Follow Gold and Bitcoin',page)
+        self.assertIn('No automatic renewal',self.get('/?view=billing'))
+        self.form('/checkout',{})
+        with closing(app.connect()) as db:
+            ref=db.execute("SELECT id FROM invoices").fetchone()[0]
+        self.form('/simulate',dict(id=ref))
+        receipt=self.get('/invoice?id='+ref)
+        self.assertIn('Simulation complete',receipt)
+        self.assertNotIn("action='/simulate'",receipt)
+        self.assertIn('Pair your Windows PC',self.get())
+        self.assertNotIn("action='/preferences'",self.get('/?view=bots'))
+        self.denied(409,self.form,'/preferences',dict(main='on'))
+        code=re.search('<code>([A-F0-9]+)</code>',self.form('/new-code',{})).group(1)
+        self.denied(409,self.form,'/preferences',dict(main='on'))
+        token=self.rpc('/pair',dict(terminal='Demo:123',code=code))['token']
+        self.assertIn('Waiting for the first report',self.get())
+        self.assertNotIn("badge ok'>Online",self.get('/?view=terminal'))
+        self.rpc('/sync',dict(terminal='Demo:123',detail='Main off'),{'Authorization':'Bearer '+token})
+        self.assertIn('Both choices are off',self.get())
+        self.assertIn('Choices saved',self.form('/preferences',dict(main='on')))
+        self.assertIn('Check your saved choices',self.get())
+        with closing(app.connect()) as db,db:
+            db.execute('UPDATE members SET until=?',(app.now()-1,))
+        self.assertIn('Premium has ended',self.get())
+        self.assertIn('Premium ended',self.get('/?view=billing'))
+        self.denied(403,self.form,'/preferences',dict(main='on'))
+
+    def test_live_invoice_isolation_and_status(self):
+        self.form('/signup',dict(email='billing@example.test',password='long-test-password'))
+        self.form('/checkout',{})
+        with closing(app.connect()) as db,db:
+            db.execute("UPDATE invoices SET mode='live',address='example-wallet',expires=?",(app.now()+300,))
+            ref=db.execute("SELECT id FROM invoices").fetchone()[0]
+        self.denied(403,self.get,'/invoice?id='+ref)
+        self.denied(403,self.get,'/qr?id='+ref)
+        with patch.object(app,'MODE','live'):
+            self.assertIn('example-wallet',self.get('/invoice?id='+ref))
+            for status,notice in [('confirming','Do not send another payment'),('needs review','Contact the administrator')]:
+                with closing(app.connect()) as db,db:
+                    db.execute("UPDATE invoices SET status=?",(status,))
+                page=self.get('/invoice?id='+ref)
+                self.assertIn(notice,page)
+                self.assertNotIn('example-wallet',page)
+                self.denied(404,self.get,'/qr?id='+ref)
+
     def test_member_navigation_and_checkout_modes(self):
         logo=self.client.open(self.url+'/icon-192.png')
         self.assertEqual(logo.headers['Content-Type'],'image/png')
