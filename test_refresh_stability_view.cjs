@@ -81,7 +81,13 @@ assert.equal(formGet('instantLot').disabled,false);assert.equal(formGet('instant
 assert.equal(formGet('instantDemo').disabled,true);assert.match(formGet('instantPerfStatus').textContent,/Last displayed/);
 assert.ok(formGet('instantBtcPerf').children.some(n=>n.textContent==='Completed positions: 10'));
 controlReady=true;run('instantCurrent=true');
+const daily_guard={blocked:true,reason:'Daily loss limit reached.',currency:'USD',manual:-50,instant:-9,other:-1,net:-60,remaining:0,allowance:50,percent:5};
+formEnv.drawInstant({...current,demo:{...current.demo,daily_guard}});
+assert.equal(formGet('instantDemo').disabled,true);
+assert.match(formGet('instantHostStatus').textContent,/Daily loss limit reached/);
+assert.match(formGet('instantDailyLedger').textContent,/Manual -50.00/);
 formEnv.drawInstant({...current,demo:{...current.demo,performance:null,day_limit:180}});
+assert.equal(formGet('instantDailyLedger').textContent,'');
 assert.equal(formGet('instantLot').value,'0.37');assert.equal(formGet('instantDailyLimit').value,'240');
 assert.equal(formGet('instantSave').disabled,false);assert.match(formGet('instantPerfStatus').textContent,/Historical snapshot/);
 assert.ok(formGet('instantBtcPerf').children.some(n=>n.textContent==='Completed positions: 10'));
