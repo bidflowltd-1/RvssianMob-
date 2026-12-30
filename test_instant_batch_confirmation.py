@@ -101,7 +101,7 @@ class BatchTests(unittest.TestCase):
         tick.bid=p.price_open+.22*risk
         tick.ask=tick.bid+.01
         self.cycle(NOW+2)
-        self.assertAlmostEqual(p.sl-p.price_open,.12*risk,delta=.011)
+        self.assertAlmostEqual(p.sl-p.price_open,.17*risk,delta=.011)
 
     def test_partial_batch_consumes_one_permission(self):
         self.candidate(NOW)

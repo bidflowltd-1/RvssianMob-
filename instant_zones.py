@@ -10,7 +10,8 @@ TARGETS = (1.5, 2., 2.5, 3.)
 STRUCTURE = 'instant_structure_v2'
 LEGACY_STRUCTURE = 'instant_structure_v1'
 PREVIOUS_FAST = 'instant_zones_quick_v2'
-FAST = 'instant_zones_quick_v3'
+FIXED_FAST = 'instant_zones_quick_v3'
+FAST = 'instant_zones_quick_v4'
 FAST_TARGET = 1.25
 FAST_START = .18
 FAST_GAP = .10
@@ -18,6 +19,15 @@ FAST_GAP = .10
 HORIZONS = {1800:(15,3.),10800:(60,5.)}
 PROGRESS = ((480,1.75,1.25),(900,2.,1.5),(1800,2.5,2.),
             (3600,3.,2.5),(7200,3.5,3.))
+
+
+def fast_trail_gap(gain, spread_r):
+    """Distance in R from the executable quote. The gain already includes spread."""
+    if not isfinite(gain) or not isfinite(spread_r) or spread_r < 0 or gain < FAST_START:
+        return None
+    fraction = .60 if gain < .50 else .50
+    # Leave at least 0.08R of gross protection before rounding and slippage.
+    return min(gain - .08, .25, max(.05, fraction * spread_r))
 
 
 def fast_exit(age, gain):

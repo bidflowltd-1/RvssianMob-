@@ -24,12 +24,46 @@ def sample(side=1):
 
 
 class ZoneTests(unittest.TestCase):
+    def test_spread_gap_and_profit_floor(self):
+        for gain,spread in ((.17,.1),(.3,-.01),(.3,float('nan'))):
+            self.assertIsNone(zones.fast_trail_gap(gain,spread))
+        for gain,spread,gap in ((.18,.3,.10),(.3,.2,.12),(.5,.2,.10),(.8,1,.25),(.4,.01,.05)):
+            self.assertAlmostEqual(zones.fast_trail_gap(gain,spread),gap)
+
+    @patch('time.time',return_value=NOW)
+    def test_quick_spread_trail_never_loosens_after_restart(self,clock):
+        for side in (1,-1):
+            for policy in (zones.FAST,zones.FIXED_FAST):
+                q,ctx=sample(side)
+                c=dict(symbol=SYMBOL,account=KEY,stamp=NOW,direction=side,
+                       price=q['ask'] if side==1 else q['bid'],distance=1.,
+                       zone_context=dict(ctx,low=1999.6,high=2000.4))
+                a=Adapter()
+                state={}
+                demo.run(a,ACCOUNT,c,NOW-1,1,state,Mock(),Mock(),zone_plan=True)
+                group=demo.ledger(state,ACCOUNT)['groups'][0]
+                group['exit_policy']=policy
+                state=json.loads(json.dumps(state))
+                p=a.mt5.positions[0]
+                tick=a.mt5.tick
+                distance=group['initial_distance']
+                for age,spread in enumerate((.22,.35,.08),1):
+                    tick.time=NOW+age
+                    tick.bid=p.price_open+side*.4*distance-(spread*distance if side<0 else 0)
+                    tick.ask=tick.bid+spread*distance
+                    before=p.sl
+                    demo.manage(a,ACCOUNT,state,Mock(),Mock(),NOW+age)
+                    expected=.10 if policy==zones.FIXED_FAST else .132 if age<3 else .05
+                    self.assertAlmostEqual(side*(p.sl-p.price_open),(.4-expected)*distance,delta=.0101)
+                    self.assertGreaterEqual(side*(p.sl-before),0)
+                    if age==2:self.assertEqual(p.sl,before)
+
     @patch('time.time',return_value=NOW)
     def test_quick_loss_review_after_restart(self,clock):
         self.assertIsNone(zones.fast_exit(60,-.5))
         self.assertIsNone(zones.fast_exit(90,-.6))
         for side in (1,-1):
-            for policy in (zones.FAST,zones.PREVIOUS_FAST):
+            for policy in (zones.FAST,zones.FIXED_FAST,zones.PREVIOUS_FAST):
                 q,ctx=sample(side)
                 c=dict(symbol=SYMBOL,account=KEY,stamp=NOW,direction=side,
                        price=q['ask'] if side==1 else q['bid'],distance=1.,
@@ -48,7 +82,7 @@ class ZoneTests(unittest.TestCase):
                 for age in (59,60):
                     tick.time=NOW+age
                     demo.manage(a,ACCOUNT,state,Mock(),Mock(),NOW+age)
-                    if age==60 and policy==zones.FAST:
+                    if age==60 and policy!=zones.PREVIOUS_FAST:
                         self.assertEqual(group['timed_exits'][0]['reason'],zones.fast_exit(age,-.6))
                     else:self.assertFalse(group.get('timed_exits'))
 

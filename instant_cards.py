@@ -62,7 +62,7 @@ def describe(groups, positions, as_of):
             limit=extended
             gates=[dict(seconds=t,gain=gain,lock=lock) for t,gain,lock in EXIT_GATES+zones.structure_gates(limit)]
             reason+=f" {g['structure_minutes']}m structure · {g['target_r']:g}R · initial SL {g['planned_stop']} · TP {g['planned_target']}."
-        if g.get('exit_policy') in (zones.QUICK,zones.PREVIOUS_FAST,zones.FAST):
+        if g.get('exit_policy') in (zones.QUICK,zones.PREVIOUS_FAST,zones.FIXED_FAST,zones.FAST):
             reason+=f" Quick zone plan · {g.get('target_r')}R · initial SL {g.get('planned_stop')} · TP {g.get('planned_target')}."
         if g.get('exit_policy')==zones.POLICY and g.get('hold_seconds')==zones.LIMIT and g.get('target_r') in zones.TARGETS:
             limit=zones.LIMIT

@@ -1139,8 +1139,9 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         if type(limit) is not int or limit not in (MID_HOLD,RUNNER_HOLD):limit=HOLD
         protected=(runner and p.sl>0 and p.tp>0 and direction*(p.sl-p.price_open)>=.09*cost_distance
                    and movement>=.39*cost_distance and now-p.time<limit)
-        new_fast=group.get("exit_policy")==zones.FAST
-        fast=new_fast or group.get("exit_policy")==zones.PREVIOUS_FAST
+        spread_trail=group.get("exit_policy")==zones.FAST
+        loss_review=spread_trail or group.get("exit_policy")==zones.FIXED_FAST
+        fast=loss_review or group.get("exit_policy")==zones.PREVIOUS_FAST
         if fast or group.get("exit_policy")==zones.QUICK:
             cost_distance=group["initial_distance"]
         structure=group.get("exit_policy") in (zones.STRUCTURE,zones.LEGACY_STRUCTURE)
@@ -1164,7 +1165,7 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                     zone_plan=zone_plan,structure_limit=structure_limit)
             elif now-p.time>=HOLD:reason="Adaptive plan or broker protection could not be verified"
             else:continue
-        elif new_fast and cost_distance>0:
+        elif loss_review and cost_distance>0:
             reason=zones.fast_exit(now-p.time,movement/cost_distance)
         if reason or (not adaptive and now-p.time>=HOLD and not protected):
             request=dict(action=m.TRADE_ACTION_DEAL,position=int(ticket),symbol=adapter.symbol,volume=float(p.volume),
@@ -1197,13 +1198,16 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
             log("instant_demo_exit",detail)
         elif p.sl>0 and p.tp>0:
             # Trail only when it tightens the broker stop and remains outside freeze/stops levels.
-            activation=zones.FAST_START if new_fast else .20 if fast else .40 if adaptive else .24
+            activation=zones.FAST_START if loss_review else .20 if fast else .40 if adaptive else .24
             if cost_distance>0 and movement>=activation*cost_distance:
                 if adaptive:
                     # More space at speed. Tighten again as the target approaches.
                     gain=movement/cost_distance
                     gap=.20 if gain>=group["target_r"]*.85 else .35 if gain>=.75 else .25
                     if structure_limit:gap=zones.trail_gap(gain,group['target_r'],group['exit_policy']==zones.LEGACY_STRUCTURE)
+                elif spread_trail:
+                    gap=zones.fast_trail_gap(movement/cost_distance,(tick.ask-tick.bid)/cost_distance)
+                    if gap is None:continue
                 elif fast:gap=zones.FAST_GAP
                 else:gap=.30 if runner and movement>=.54*cost_distance else .15
                 proposed=price_round(current-direction*gap*cost_distance,info,not buy)
