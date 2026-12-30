@@ -32,19 +32,35 @@ label,input,select {display:block;width:100%}
   const down=(x,y)=>c.onpointerdown(event(x,y));
   const move=(x,y)=>c.onpointermove(event(x,y));
   const up=(x,y)=>c.onpointerup(event(x,y));
-  const arcs=[],labels=[];
-  for(const [name,log] of [['arc',arcs],['fillText',labels]]){
+  const arcs=[],labels=[],rects=[];
+  for(const [name,log] of [['arc',arcs],['fillText',labels],['fillRect',rects]]){
     const fn=ctx[name].bind(ctx);
     ctx[name]=(...args)=>{log.push(args);fn(...args)};
   }
   const clear=ctx.clearRect.bind(ctx);
-  ctx.clearRect=(...args)=>{arcs.length=labels.length=0;clear(...args)};
+  ctx.clearRect=(...args)=>{arcs.length=labels.length=rects.length=0;clear(...args)};
   const range=()=>labels.filter(([v,x])=>x===c.clientWidth-69&&Number.isFinite(+v)).map(([v])=>+v).slice(0,8);
   const span=()=>range()[7]-range()[0];
   const plan=()=>read().shapes[read().index];
   localStorage.removeItem(key);
   localStorage.removeItem('aurum.layout.[99,"TEST"]');
   update();await new Promise(r=>setTimeout(r,0));
+  const lastX=()=>Math.max(...rects.filter(([,y,w])=>w>0&&w<40).map(([x,,w])=>x+w/2));
+  for(const focus of [false,true]){
+    if(focus)el('Focus').click();
+    el('Reset').click();
+    const initial=lastX(),width=c.clientWidth-76;
+    check(initial<width*.93&&initial>width*.8,'initial candle gap '+initial+' / '+width);
+    down(500,145);move(340,145);up(340,145);
+    const shifted=lastX();
+    check(Math.abs(initial-shifted-160)<12,'drag into empty space');
+    quote.time_msc+=120000;update();
+    check(lastX()===shifted&&labels.some(([v,x])=>x===c.clientWidth-69&&v==='2000.000'),'live candle or price lost');
+    down(500,145);move(100,145);c.onpointercancel(event(100,145));
+    check(lastX()===shifted,'cancel restored gap');
+    el('Reset').click();check(lastX()===initial,'Latest reset');
+    if(focus)el('Focus').click();
+  }
   for(const frame of [1,2,3,5,15,60,240]){
     document.querySelector('[data-frame="'+frame+'"]').click();
     await new Promise(r=>setTimeout(r,0));

@@ -190,7 +190,7 @@ globalThis.AurumStudio=(()=>{
           <button data-tool="short" title="Place a short position">↘ Short</button>
           <button class="push" id="csLess" aria-label="Zoom out">−</button><button id="csMore" aria-label="Zoom in">+</button>
           <button id="csAuto" title="Fit prices to the visible candles. Drag or scroll the right scale to zoom.">Auto scale</button>
-          <button id="csReset" title="Return to the latest candles and fit prices">Latest</button>
+          <button id="csReset" title="Restore live candle spacing and fit prices">Latest</button>
           <button id="csFocus" aria-pressed="false" title="Toggle chart focus">⛶ Focus</button>
         </div>
         <div class="tape" id="csTape"></div>
@@ -201,7 +201,7 @@ globalThis.AurumStudio=(()=>{
           <button id="csHide">Hide drawings</button>
           <small class="push" id="csClock"></small>
         </div>
-        <div class="stage"><canvas aria-label="MT5 bid candles with personal drawings. Drag or scroll the price scale to zoom. Double-click it to fit prices."></canvas></div>
+        <div class="stage"><canvas aria-label="MT5 bid candles with personal drawings. Drag left in Move mode for space after the last candle. Drag or scroll the price scale to zoom. Double-click it to fit prices."></canvas></div>
         <div class="notes study" id="csStudy" hidden>
           <div class="row"><b id="csBias"></b><span id="csBreak"></span><span id="csPools"></span></div>
           <div class="row" id="csZones"></div>
@@ -315,7 +315,7 @@ globalThis.AurumStudio=(()=>{
     const canvas=root.querySelector('canvas'),ctx=canvas.getContext('2d');
     const frames=root.querySelectorAll('[data-frame]'),tools=root.querySelectorAll('[data-tool]');
     const symbols=['XAUUSDm','BTCUSDm'];
-    let key='',symbol=symbols[reference?1:0],frame=2,scheme='jade',grid=true,ema=false,count=85,offset=0;
+    let key='',symbol=symbols[reference?1:0],frame=2,scheme='jade',grid=true,ema=false,count=85,offset=null;
     let shapes=[],index=-1,tool='pan',anchor=null,hover=null,drag=null,axes=null;
     let priceRange=null;
     let visible=false,ready=false,demo=false,quote=null,digits=2,now=0,record=null,request=false;
@@ -356,7 +356,7 @@ globalThis.AurumStudio=(()=>{
       record=quote=axes=drag=hover=live=null;ready=loading=demo=false;
       priceRange=null;
       hidden=false;currency='';handles=[];undo=[];redo=[];digits=2;
-      rows=new Map();lastClosed=lastTick=offset=nextLoad=0;
+      rows=new Map();lastClosed=lastTick=nextLoad=0;offset=null;
       let s={};
       try{s=JSON.parse(localStorage.getItem(storeKey()))||{}}catch{}
       if(reference){
@@ -377,7 +377,7 @@ globalThis.AurumStudio=(()=>{
     function choose(name){
       tool=name;anchor=channelEnd=null;if(name!=='pan')hidden=false;
       for(const b of tools)b.setAttribute('aria-pressed',b.dataset.tool===tool);
-      say('Hint',name==='fib'?'Pick a swing start, then its end':name==='channel'?'Pick the first point of the channel': ['long','short'].includes(name)?'Tap the entry price, then drag SL and TP':name==='pan'&&position(selected())?'Drag the box to move · drag SL or TP to resize · scroll the price scale to zoom':name==='pan'?'Drag to pan · scroll the chart or price scale to zoom':name==='level'?'Pick a price':name==='line'?'Pick the start of the line':'Pick one corner of the zone');
+      say('Hint',name==='fib'?'Pick a swing start, then its end':name==='channel'?'Pick the first point of the channel': ['long','short'].includes(name)?'Tap the entry price, then drag SL and TP':name==='pan'&&position(selected())?'Drag the box to move · drag SL or TP to resize · scroll the price scale to zoom':name==='pan'?'Drag left for space · Latest resets the view · scroll chart or scale to zoom':name==='level'?'Pick a price':name==='line'?'Pick the start of the line':'Pick one corner of the zone');
     }
     function list(){
       el('Select').replaceChildren(...shapes.map((d,i)=>new Option(d.name,String(i))));
@@ -586,7 +586,7 @@ globalThis.AurumStudio=(()=>{
     for(const b of tools)b.onclick=()=>{choose(b.dataset.tool);draw()};
     for(const b of frames)b.onclick=()=>{
       if(replay)return;
-      frame=+b.dataset.frame;offset=0;priceRange=null;hover=null;choose('pan');save();draw();
+      frame=+b.dataset.frame;offset=null;priceRange=null;hover=null;choose('pan');save();draw();
       if(frame>=60&&!deep&&!loading&&key)history();
     };
     el('Structure').onclick=()=>{structure=!structure;save();draw()};
@@ -601,13 +601,13 @@ globalThis.AurumStudio=(()=>{
       if(axes&&x!=null&&old!==count){
         const n=axes.capacity(count);
         const fromRight=(axes.plotWidth-x)/(axes.plotWidth/(n+3))-2.5;
-        offset+=Math.round(axes.bars.length-1-axes.ix(x)-fromRight);
+        offset=Math.max(0,offset)+Math.round(axes.bars.length-1-axes.ix(x)-fromRight);
       }
       save();draw();
     }
     const onScale=e=>axes&&e.offsetX>=axes.right&&e.offsetY<=axes.bottom;
     el('Auto').onclick=()=>{priceRange=null;hover=null;draw()};
-    el('Reset').onclick=()=>{offset=0;el('Auto').click()};
+    el('Reset').onclick=()=>{offset=null;el('Auto').click()};
     el('Less').onclick=()=>zoom(1.25);el('More').onclick=()=>zoom(.8);
     canvas.ondblclick=e=>{if(onScale(e))el('Auto').click()};
     canvas.onwheel=e=>{
@@ -915,18 +915,22 @@ globalThis.AurumStudio=(()=>{
       const n=capacity(count);
       const viewport=drag?.handle&&drag.axes;
       if(viewport){data=viewport.data;offset=viewport.offset}
-      offset=Math.min(Math.max(0,data.length-n),Math.max(0,offset));
-      const end=data.length-offset,start=Math.max(0,end-n),bars=data.slice(start,end);
+      // Positive offsets browse history. Negative offsets leave empty candle
+      // slots on the right while keeping the last real bar and live overlays.
+      const initialGap=Math.max(0,Math.round(n*.10)-2);
+      offset=Math.min(Math.max(0,data.length-n),Math.max(-Math.floor(n/2),offset??-initialGap));
+      const gap=Math.max(0,-offset),end=data.length-Math.max(0,offset);
+      const start=Math.max(0,end-n+gap),bars=data.slice(start,end);
       const study=studyData(data,end);
       const range=bars.flatMap(r=>[r[2],r[3]]);
       const at=t=>bars.findIndex(r=>r[0]===candleTime(t,frame));
       const plan=watched?record:personal?selected():null;
-      if(plan&&metrics(plan)&&(at(plan.points[0][0])>=0||watched&&!offset))range.push(plan.stop,plan.target);
-      if(live&&!offset&&live.stop>0&&live.target>0)range.push(live.stop,live.target);
+      if(plan&&metrics(plan)&&(at(plan.points[0][0])>=0||watched&&offset<=0))range.push(plan.stop,plan.target);
+      if(live&&offset<=0&&live.stop>0&&live.target>0)range.push(live.stop,live.target);
       const low=Math.min(...range),high=Math.max(...range);
       const pad=Math.max((high-low)*.12,10**(-digits)*8);
       const {min,max}=viewport||priceRange||{min:low-pad,max:high+pad};
-      const step=plotWidth/(n+3),x=i=>plotWidth-(bars.length+1.5-i)*step,y=p=>bottom*(max-p)/(max-min);
+      const step=plotWidth/(n+3),x=i=>plotWidth-(bars.length+gap+1.5-i)*step,y=p=>bottom*(max-p)/(max-min);
       const ix=a=>Math.round((a-x(0))/step);
       const value=b=>snap(max-Math.min(bottom,Math.max(0,b))*(max-min)/bottom);
       const nearest=(candle,v)=>snap(candle.slice(1).reduce((best,p)=>Math.abs(p-v)<Math.abs(best-v)?p:best));
@@ -969,7 +973,7 @@ globalThis.AurumStudio=(()=>{
         if(position(d)){
           const m=metrics(d,quote);
           const i=at(d.points[0][0]);
-          if(!m||(i<0&&(d!==record||offset))||(watched&&d!==record&&
+          if(!m||(i<0&&(d!==record||offset>0))||(watched&&d!==record&&
             d.points[0][1]===record.points[0][1]&&record.stop===d.stop&&record.target===d.target))continue;
           const left=i<0?8:Math.max(5,Math.min(x(i),right-86)),end=Math.min(right-2,left+Math.max(135,step*20));
           const entry=y(m.entry),target=y(d.target),stop=y(d.stop),selectedBox=d===plan;
@@ -1016,7 +1020,7 @@ globalThis.AurumStudio=(()=>{
           // Connect at actual candle times so closed sessions do not skew projected levels.
           ctx.beginPath();ctx.setLineDash([]);ctx.strokeStyle=color;
           bars.forEach((r,i)=>ctx.lineTo(x(i),y(level(d,r[0]))));
-          ctx.lineTo(right,y(level(d,bars.at(-1)[0]+frame*60*2.5)));ctx.stroke();
+          ctx.lineTo(right,y(level(d,bars.at(-1)[0]+frame*60*(right-x(bars.length-1))/step)));ctx.stroke();
         }
         if(d===selected()||d===record){
           for(const [t,p] of d.points){
@@ -1058,7 +1062,7 @@ globalThis.AurumStudio=(()=>{
         const i=ix(hover.x);
         if(bars[i]){ctx.fillStyle='#edc47022';ctx.fillRect(x(i),0,right-x(i),bottom);line(x(i),0,x(i),bottom,gold)}
       }
-      if(live&&!offset){
+      if(live&&offset<=0){
         for(const [value,color] of [[live.entry,gold],[live.target,'#58dfb7'],[live.stop,'#ff8988']]){
           if(value>0)line(0,y(value),right,y(value),color,[7,5]);
         }
@@ -1085,7 +1089,7 @@ globalThis.AurumStudio=(()=>{
         if(i!==-1){ctx.fillStyle=gold;ctx.beginPath();ctx.arc(x(i),y(anchor[1]),4,0,2*Math.PI);ctx.fill()}
       }
       ctx.restore();
-      if(quote&&!offset){
+      if(quote&&offset<=0){
         const p=y(quote.bid),color=ready?(quote.bid>=bars.at(-1)[1]?up:down):muted;
         if(p>=0&&p<=bottom){
           line(0,p,right,p,color,[2,4]);ctx.fillStyle=color;ctx.fillRect(right,p-10,76,20);
@@ -1186,7 +1190,7 @@ globalThis.AurumStudio=(()=>{
         if(ready&&q.time_msc>lastTick){
           const t=Math.floor(q.time_msc/60000)*60;
           if(t>lastClosed){
-            if(offset&&lastTick&&Math.floor(lastTick/(60000*frame))!==Math.floor(q.time_msc/(60000*frame))){
+            if(offset>0&&lastTick&&Math.floor(lastTick/(60000*frame))!==Math.floor(q.time_msc/(60000*frame))){
               if(drag)drag.offset++;
               offset++;
             }
