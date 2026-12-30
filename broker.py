@@ -1,15 +1,30 @@
 """MetaTrader 5 terminal adapter. Import occurs only on a Windows installation with MT5."""
 from __future__ import annotations
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from core import Bar
 from training import closed_rates,H1_HISTORY
-from math import isfinite, isclose
+from math import ceil, isfinite, isclose
 import time
 
 SUPPORTED_SYMBOLS = {'XAUUSDm': 'XAU', 'BTCUSDm': 'BTC'}
+# Conservative adverse-fill allowances in broker points. Floors keep quiet gold
+# markets at the previous 10-point buffer; Bitcoin needs a wider floor because
+# the same point count is a much smaller cash move.
+DEVIATION_LIMITS = {
+    'XAUUSDm': dict(floor=10, ceiling=80),
+    'BTCUSDm': dict(floor=40, ceiling=1500),
+}
+DEFAULT_EQUITY_DRAWDOWN_LIMIT = 1.5
+COMMISSION_LOOKBACK_DAYS = 7
 
 class TerminalOffline(RuntimeError):
     """An offline status read, never an order submission failure."""
+
+class DrawdownLimit(RuntimeError):
+    """Floating equity drawdown blocked a new entry."""
+    def __init__(self, message, disarm=False):
+        super().__init__(message)
+        self.disarm = bool(disarm)
 
 def _finite(value):
     return isinstance(value,(int,float)) and not isinstance(value,bool) and isfinite(value)
@@ -18,17 +33,199 @@ def _fresh_quote(tick):
     return (tick is not None and all(_finite(getattr(tick,key,None)) for key in ('bid','ask','time'))
             and 0<tick.bid<=tick.ask and -2<=time.time()-tick.time<=10)
 
-def _risk_budget(status,net,risk_percent,daily_limit):
+def order_deviation(symbol, point, atr, spread):
+    """Scale MT5 deviation with spread and ATR, then clamp to per-symbol bounds."""
+    if symbol not in DEVIATION_LIMITS:
+        raise RuntimeError('Unsupported trading symbol.')
+    if not all(_finite(v) and v>0 for v in (point, atr)) or not _finite(spread) or spread<0:
+        raise RuntimeError('Invalid quote or volatility for the slippage allowance.')
+    limits = DEVIATION_LIMITS[symbol]
+    spread_points = spread / point
+    atr_points = atr / point
+    raw = max(limits['floor'], spread_points * 2.0, atr_points * 0.10)
+    return int(min(limits['ceiling'], max(limits['floor'], round(raw))))
+
+def start_of_day_balance(status, net):
+    if not _finite(net) or not all(_finite(status.get(k)) for k in ('balance', 'equity')):
+        raise RuntimeError('Invalid account balance, equity or daily result.')
+    start = status['balance'] - net
+    if not _finite(start) or start <= 0:
+        raise RuntimeError('Invalid account balance, equity, daily result or risk limit.')
+    return start
+
+def equity_drawdown_percent(status, net):
+    start = start_of_day_balance(status, net)
+    drawdown = (start - status['equity']) / start * 100
+    if not _finite(drawdown):
+        raise RuntimeError('Invalid account balance, equity or daily result.')
+    return max(0.0, drawdown)
+
+def check_equity_drawdown(status, net, limit, disarm=False):
+    if not _finite(limit) or limit <= 0:
+        raise RuntimeError('Invalid equity drawdown limit.')
+    drawdown = equity_drawdown_percent(status, net)
+    if drawdown + 1e-12 >= limit:
+        raise DrawdownLimit(
+            f'Floating equity drawdown {drawdown:.2f}% reached the {limit:g}% limit.',
+            disarm=disarm)
+    return drawdown
+
+def _risk_budget(status,net,risk_percent,daily_limit,reserved=0.):
     # Never let min(finite, NaN) silently select the larger allowance.
-    if (not _finite(net) or not all(_finite(v) and v>0 for v in
+    if (not _finite(net) or not _finite(reserved) or reserved < 0
+            or not all(_finite(v) and v>0 for v in
             (status['balance'],status['equity'],risk_percent,daily_limit))):
         raise RuntimeError('Invalid account balance, equity, daily result or risk limit.')
     start_balance=status['balance']-net
-    remaining=start_balance*daily_limit/100+net
+    remaining=start_balance*daily_limit/100+net-reserved
     risk=status['equity']*risk_percent/100
-    if not all(_finite(v) and v>0 for v in (start_balance,risk,remaining)):
+    if not all(_finite(v) and v>0 for v in (start_balance,risk)):
         raise RuntimeError('Daily loss budget is exhausted or unavailable.')
+    if not _finite(remaining) or remaining<=0:
+        raise RuntimeError('Daily loss budget is exhausted or reserved by open positions.')
     return min(risk,remaining)
+
+def _inventory(getter, symbols=SUPPORTED_SYMBOLS):
+    try:
+        rows = getter()
+        if rows is not None:
+            return list(rows)
+    except TypeError:
+        rows = None
+    collected = []
+    for symbol in symbols:
+        part = getter(symbol=symbol)
+        if part is None:
+            return None
+        collected.extend(part)
+    return collected
+
+def _commission_per_lot(m, symbol):
+    now = datetime.now(timezone.utc)
+    deals = m.history_deals_get(now - timedelta(days=COMMISSION_LOOKBACK_DAYS), now)
+    if deals is None:
+        raise RuntimeError('Cannot read account deal history for commission estimates.')
+    lots = commission = 0.0
+    for deal in deals:
+        if getattr(deal, 'symbol', None) != symbol:
+            continue
+        if getattr(deal, 'type', None) not in (getattr(m, 'DEAL_TYPE_BUY', 0), getattr(m, 'DEAL_TYPE_SELL', 1)):
+            continue
+        volume = getattr(deal, 'volume', None)
+        fee = getattr(deal, 'commission', 0.0)
+        if not _finite(volume) or volume <= 0 or not _finite(fee):
+            continue
+        lots += volume
+        commission += abs(float(fee))
+    if lots <= 0 or not _finite(commission):
+        return 0.0
+    return commission / lots
+
+def _swap_cost(info, buy, volume):
+    raw = getattr(info, 'swap_long' if buy else 'swap_short', None)
+    if not _finite(raw) or raw >= 0 or not _finite(volume) or volume <= 0:
+        return 0.0
+    mode = getattr(info, 'swap_mode', None)
+    if mode in (None, 1, 2, 3):
+        cost = -float(raw) * volume
+        return cost if _finite(cost) and cost > 0 else 0.0
+    if mode == 0:
+        tick_size = getattr(info, 'trade_tick_size', None)
+        tick_value = getattr(info, 'trade_tick_value_loss', None)
+        if tick_value is None:
+            tick_value = getattr(info, 'trade_tick_value', None)
+        point = getattr(info, 'point', None)
+        if all(_finite(v) and v > 0 for v in (tick_size, tick_value, point)):
+            cost = (-float(raw)) * (point / tick_size) * tick_value * volume
+            return cost if _finite(cost) and cost > 0 else 0.0
+    return 0.0
+
+def expected_trade_costs(m, symbol, info, buy, volume):
+    """Round-trip commission plus one day of adverse swap, when the broker reports them."""
+    commission = 2.0 * _commission_per_lot(m, symbol) * volume
+    swap = _swap_cost(info, buy, volume)
+    total = commission + swap
+    if not _finite(total) or total < 0:
+        raise RuntimeError('Expected commission or swap is unavailable.')
+    return total
+
+def _stop_risk_amount(m, side, symbol, volume, price, stop):
+    pnl = m.order_calc_profit(side, symbol, volume, price, stop)
+    if not _finite(pnl):
+        raise RuntimeError('Broker cannot calculate loss to the stop.')
+    return max(0.0, -pnl)
+
+def reserved_open_risk(m, extra=0.0):
+    """Cash still at risk if every open stop is hit, plus any caller-supplied paper risk."""
+    if not _finite(extra) or extra < 0:
+        raise RuntimeError('Invalid reserved paper risk.')
+    positions = _inventory(m.positions_get)
+    orders = _inventory(m.orders_get)
+    if positions is None or orders is None:
+        raise RuntimeError('Cannot read account exposure for the daily risk budget.')
+    reserved = float(extra)
+    for position in positions:
+        stop = getattr(position, 'sl', None)
+        volume = getattr(position, 'volume', None)
+        side = getattr(position, 'type', None)
+        symbol = getattr(position, 'symbol', None)
+        if (side not in (getattr(m, 'ORDER_TYPE_BUY', 0), getattr(m, 'ORDER_TYPE_SELL', 1))
+                or not _finite(volume) or volume <= 0 or not symbol):
+            raise RuntimeError('Open position risk cannot be verified.')
+        if not _finite(stop) or stop <= 0:
+            raise RuntimeError('An open position has no stop-loss. New entries are blocked.')
+        tick = m.symbol_info_tick(symbol)
+        if not _fresh_quote(tick):
+            raise RuntimeError('A fresh valid broker quote is required to reserve open risk.')
+        price = tick.bid if side == getattr(m, 'ORDER_TYPE_BUY', 0) else tick.ask
+        reserved += _stop_risk_amount(m, side, symbol, volume, price, stop)
+    for order in orders:
+        stop = getattr(order, 'sl', None)
+        volume = getattr(order, 'volume_current', None)
+        if volume is None:
+            volume = getattr(order, 'volume', None)
+        side = getattr(order, 'type', None)
+        symbol = getattr(order, 'symbol', None)
+        price = getattr(order, 'price_open', None)
+        if price is None:
+            price = getattr(order, 'price', None)
+        # Closing orders inherit the position stop; only working entries add risk.
+        if getattr(order, 'position_id', 0) or getattr(order, 'position_by_id', 0):
+            continue
+        # Human pending entries without a stop still occupy a symbol, but their
+        # unbounded risk cannot be reserved. Block additional bot entries.
+        if not _finite(stop) or stop <= 0:
+            raise RuntimeError('A pending order has no stop-loss. New entries are blocked.')
+        if (not _finite(volume) or volume <= 0 or not symbol or not _finite(price) or price <= 0
+                or side not in range(8)):
+            raise RuntimeError('Pending order risk cannot be verified.')
+        buy = side in (getattr(m, 'ORDER_TYPE_BUY', 0), 2, 4, 6)
+        reserved += _stop_risk_amount(
+            m, getattr(m, 'ORDER_TYPE_BUY', 0) if buy else getattr(m, 'ORDER_TYPE_SELL', 1),
+            symbol, volume, price, stop)
+    if not _finite(reserved) or reserved < 0:
+        raise RuntimeError('Open risk reservation is unavailable.')
+    return reserved
+
+def paper_reserved_risk(m, positions, account):
+    reserved = 0.0
+    for position in positions or ():
+        if (position.get('account'), position.get('server')) != tuple(account):
+            continue
+        symbol = position.get('symbol')
+        volume = position.get('volume')
+        stop = position.get('sl')
+        direction = position.get('direction')
+        if (symbol not in SUPPORTED_SYMBOLS or direction not in (-1, 1)
+                or not _finite(volume) or volume <= 0 or not _finite(stop) or stop <= 0):
+            raise RuntimeError('Paper position risk cannot be verified.')
+        tick = m.symbol_info_tick(symbol)
+        if not _fresh_quote(tick):
+            raise RuntimeError('A fresh valid broker quote is required to reserve paper risk.')
+        side = getattr(m, 'ORDER_TYPE_BUY', 0) if direction == 1 else getattr(m, 'ORDER_TYPE_SELL', 1)
+        price = tick.bid if direction == 1 else tick.ask
+        reserved += _stop_risk_amount(m, side, symbol, volume, price, stop)
+    return reserved
 
 # SYMBOL_FILLING_MODE is a bit mask (MQL5 flags 1 and 2), not the
 # ORDER_FILLING_* enumeration. Python MT5 wheels need not export the symbol flags.
@@ -144,7 +341,9 @@ class MT5Broker:
         if positions is None or orders is None:raise RuntimeError(f'Cannot read {self.symbol} exposure.')
         return bool(positions or pending_blockers(m,orders))
     def execute(self,direction,atr,risk_percent,daily_limit,max_lots,magic,dry_run=True,rules=None,
-                plan=None,expected_account=None,before_submit=None,scalp_demo=False):
+                plan=None,expected_account=None,before_submit=None,scalp_demo=False,
+                equity_drawdown_limit=DEFAULT_EQUITY_DRAWDOWN_LIMIT,equity_drawdown_disarm=False,
+                extra_reserved_risk=0.):
         from strategies import DEFAULT_RULES
         rules = rules or DEFAULT_RULES
         m=self.mt5;status=self.status();symbol=m.symbol_info(self.symbol);tick=m.symbol_info_tick(self.symbol)
@@ -165,7 +364,10 @@ class MT5Broker:
         elif tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds the active strategy limit.')
         if not dry_run and getattr(self,'entry_gate',None):
             daily_limit=self.entry_gate(self,expected_account,magic,'limit',daily_limit)
-        cash=_risk_budget(status,self.day_net(),risk_percent,daily_limit)
+        day_net=self.day_net()
+        check_equity_drawdown(status,day_net,equity_drawdown_limit,equity_drawdown_disarm)
+        reserved=reserved_open_risk(m,extra_reserved_risk)
+        cash=_risk_budget(status,day_net,risk_percent,daily_limit,reserved)
         buy=direction==1;entry=float(tick.ask if buy else tick.bid)
         if plan:
             if not all(isfinite(v) for v in (*plan['zone'],plan['stop'],plan['target'])):
@@ -184,7 +386,8 @@ class MT5Broker:
         stop=round_price(plan['stop'] if plan else entry-direction*rules['stop_atr']*atr,not buy)
         target=round_price(plan['target'] if plan else entry+direction*rules['target_r']*abs(entry-stop),buy)
         minvol=float(symbol.volume_min)
-        worst_entry=entry+direction*10*symbol.point
+        deviation=order_deviation(self.symbol,symbol.point,atr,tick.ask-tick.bid)
+        worst_entry=entry+direction*deviation*symbol.point
         def check_levels(quote):
             price=quote.ask if buy else quote.bid
             market_exit=quote.bid if buy else quote.ask
@@ -198,7 +401,7 @@ class MT5Broker:
             pnl=m.order_calc_profit(side,self.symbol,lots,worst_entry,stop)
             if not _finite(pnl) or pnl>=0:
                 raise RuntimeError('Broker cannot calculate loss to the stop.')
-            return -pnl
+            return -pnl+expected_trade_costs(m,self.symbol,symbol,buy,lots)
         per_min=stop_cost(minvol)
         raw=min(float(max_lots),float(symbol.volume_max),cash*minvol/per_min)
         if raw<minvol:raise RuntimeError('Minimum lot exceeds remaining risk budget.')
@@ -212,7 +415,7 @@ class MT5Broker:
                 raise RuntimeError('Loss at the stop exceeds the available risk budget.')
         check_cost(cash)
         request=dict(action=m.TRADE_ACTION_DEAL,symbol=self.symbol,volume=volume,type=side,
-                     price=entry,sl=stop,tp=target,deviation=10,magic=magic,
+                     price=entry,sl=stop,tp=target,deviation=deviation,magic=magic,
                      comment='Aurum scalp demo' if scalp_demo else 'Aurum pattern' if plan else 'Aurum structure')
         request['type_filling']=select_filling(m,symbol,allow_return=True)
         if dry_run:
@@ -228,7 +431,10 @@ class MT5Broker:
                 raise RuntimeError('MT5 account or order permissions changed during order checking.')
             if scalp_demo:self.check_demo(expected_account)
             if reprice:
-                check_cost(min(cash,_risk_budget(final_status,self.day_net(),risk_percent,daily_limit)))
+                final_net=self.day_net()
+                check_equity_drawdown(final_status,final_net,equity_drawdown_limit,equity_drawdown_disarm)
+                reserved_now=reserved_open_risk(m,extra_reserved_risk)
+                check_cost(min(cash,_risk_budget(final_status,final_net,risk_percent,daily_limit,reserved_now)))
             if self.occupied():raise RuntimeError('A position or pending order appeared during order checking.')
             final_tick=m.symbol_info_tick(self.symbol)
             if scalp_demo:validate_scalp_tick(final_tick,plan,direction,worst_entry)
@@ -304,13 +510,25 @@ class MT5Broker:
             if (position.type not in (m.ORDER_TYPE_BUY,m.ORDER_TYPE_SELL)
                     or not _finite(position.volume) or position.volume<=0):
                 raise RuntimeError('Invalid position type or size for timed exit.')
+            info=m.symbol_info(self.symbol)
+            point=getattr(info,'point',None)
+            spread=tick.ask-tick.bid
+            atr=max(spread*10, point or 0)
+            try:
+                bars_for_atr=m.copy_rates_from_pos(self.symbol,frame,1,14)
+                if bars_for_atr:
+                    ranges=[float(bar['high'])-float(bar['low']) for bar in bars_for_atr
+                            if _finite(bar.get('high')) and _finite(bar.get('low'))]
+                    if ranges:atr=max(atr,sum(ranges)/len(ranges))
+            except Exception:
+                pass
+            deviation=order_deviation(self.symbol,point,atr,spread)
             original_side=position.type
             identifier=getattr(position,'identifier',None)
             side=m.ORDER_TYPE_SELL if position.type==m.ORDER_TYPE_BUY else m.ORDER_TYPE_BUY
             request=dict(action=m.TRADE_ACTION_DEAL,position=int(position.ticket),symbol=self.symbol,
                          volume=float(position.volume),type=side,price=float(tick.bid if side==m.ORDER_TYPE_SELL else tick.ask),
-                         deviation=10,magic=magic,comment=tag+' timeout')
-            info=m.symbol_info(self.symbol)
+                         deviation=deviation,magic=magic,comment=tag+' timeout')
             request['type_filling']=select_filling(m,info,allow_return=True)
             check=m.order_check(request)
             if check is None or check.retcode not in (0,m.TRADE_RETCODE_DONE):

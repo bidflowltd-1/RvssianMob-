@@ -453,6 +453,8 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
         <article id="riskPanel"><h2>Risk limits</h2>
           <label>Risk per trade (% of equity)<input id="risk" type="number" min=".01" max="1" step=".01"></label>
           <label>Daily realized loss limit (%)<input id="daily" type="number" min=".01" max="1" step=".01"></label>
+          <label>Floating equity drawdown limit (%)<input id="drawdown" type="number" min=".01" max="5" step=".01"></label>
+          <label class="check"><input id="drawdownDisarm" type="checkbox">Disarm Main when the equity drawdown limit is hit</label>
           <label>Maximum lots<input id="lots" type="number" min=".01" max="100" step=".01"></label>
           <button id="save" class="primary">Save limits</button>
         </article>
