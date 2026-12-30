@@ -301,6 +301,16 @@ tradePanel.innerHTML=`
     <label>Market<select id="tradeMarket"><option value="">Both markets</option><option>XAUUSDm</option><option>BTCUSDm</option></select></label>
     <label>Source<select id="tradeSource"><option value="">All sources</option><option>Aurum Main</option><option>Aurum Scalp</option><option>Aurum Instant Scalp</option><option>Manual</option><option>Other</option></select></label>
   </div>
+  <section id="demoReview" hidden>
+    <h3>Demo history <small>Closed positions · up to 90 days</small></h3>
+    <div class="quote-grid" id="reviewCards"></div>
+    <p id="reviewScope"></p>
+    <div class="section-toolbar">
+      <button type="button" id="resetReview">Reset bot history</button>
+      <button type="button" id="restoreReview">Restore 90-day view</button>
+    </div>
+    <p class="training-note">Reset starts a new view in Trade Autopsy and Trade history on all your devices. Positions count when they close. Executions count when filled. MT5 records, Performance Lab, learning, open trades and daily limits stay unchanged.</p>
+  </section>
   <div id="runningTrades"></div><div id="pendingTrades"></div>
   <h2>Market conditions <small>Closed M1 candles</small></h2>
   <div class="quote-grid"><div><strong>Gold · XAUUSDm</strong><p id="marketGold"></p></div>
@@ -319,6 +329,8 @@ const lotsFormatter=new Intl.NumberFormat(undefined,{maximumFractionDigits:8});
 const cashFormatter=new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 let historySignature='',ordersSignature='',tradeHistoryDelayed=false;
 function clearTradeViews(){
+  $('demoReview').hidden=true;
+  $('reviewCards').replaceChildren();
   lastTrades=null;historySignature=ordersSignature='';tradeHistoryDelayed=false;
   setText('botPositionSummary','Waiting for matching MT5 positions.');
   setText('tradeHistoryCoverage','');
@@ -327,6 +339,54 @@ function clearTradeViews(){
   }
 }
 $('tradeMarket').onchange=$('tradeSource').onchange=()=>{if(lastTrades)renderTrades(lastTrades);};
+let reviewBusy=false;
+const reviewBots=['Aurum Main','Aurum Scalp','Aurum Instant Scalp'];
+function renderDemoReview(data,source,market){
+  const info=data.demo_review;
+  const names=source?[source]:reviewBots;
+  const panel=$('demoReview');
+  panel.hidden=!info||!reviewBots.includes(names[0]);
+  if(panel.hidden)return;
+  const scope=source||'all three bots';
+  setText('reviewScope','Reset applies to '+scope+' across both markets. Use Source above to choose a bot.');
+  const blocked=reviewBusy||tradeHistoryDelayed||accountKey(expectedAccount)!==accountKey(data);
+  $('resetReview').disabled=blocked;
+  $('restoreReview').disabled=blocked||!names.some(name=>info.starts[name]);
+  const cards=$('reviewCards');
+  while(cards.children.length>names.length)cards.lastElementChild.remove();
+  names.forEach((name,i)=>{
+    let card=cards.children[i];
+    if(!card){
+      card=document.createElement('div');
+      card.append(document.createElement('strong'),document.createElement('p'),document.createElement('p'));
+      cards.append(card);
+    }
+    const rows=Object.entries(info.results?.[name]||{}).filter(([s])=>!market||s===market).map(([,r])=>r);
+    const sum=k=>rows.reduce((v,r)=>v+r[k],0);
+    const n=sum('count'),w=sum('wins'),l=sum('losses');
+    const labels=[name,info.starts[name]?'Since '+stamp(info.starts[name]/1000):'Last 90 days',
+      !info.results?'Review unavailable':!n?'No closed positions':n+' closed · '+w+' wins · '+l+' losses · '+(n-w-l)+' flat · '+(100*w/n).toFixed(1)+'% won · Net '+cashFormatter.format(sum('net'))+' '+data.currency];
+    labels.forEach((v,j)=>{if(card.children[j].textContent!==v)card.children[j].textContent=v});
+  });
+}
+async function changeDemoReview(action){
+  const data=lastTrades,info=data?.demo_review,source=$('tradeSource').value||'all';
+  if(reviewBusy||!info||tradeHistoryDelayed||accountKey(expectedAccount)!==accountKey(data))return;
+  const scope=source==='all'?'all three bots':source;
+  if(!confirm((action==='reset'?'Start a new history view for ':'Restore the 90-day view for ')+scope+' on both markets for demo account '+data.account+'? Trading continues and MT5 records stay intact.'))return;
+  reviewBusy=true;
+  $('resetReview').disabled=$('restoreReview').disabled=true;
+  try{
+    await api('demo-review',{account:info.account,starts:info.starts,source,action});
+    notice('Demo history view saved. The next Trades update will show the results.');
+  }catch(e){notice(e.message)}
+  finally{
+    reviewBusy=false;
+    if(lastTrades)renderDemoReview(lastTrades,$('tradeSource').value,$('tradeMarket').value);
+  }
+}
+$('resetReview').onclick=()=>changeDemoReview('reset');
+$('restoreReview').onclick=()=>changeDemoReview('restore');
 function sourceBadge(source){
   const badge=document.createElement('span');
   badge.className='trade-source';
@@ -445,7 +505,7 @@ function renderAutopsy(data){
   }
   const rows=report.positions.filter(p=>(!market||p.symbol===market)&&(!source||p.source===source));
   const money=v=>v.toFixed(2)+' '+data.currency;
-  add('p',rows.length+' matching positions from the latest '+report.positions.length+' of '+report.total+
+  add('p',rows.length+' matching positions after filters and review dates from the latest '+(report.window_count??report.positions.length)+' of '+report.total+
     ' closed in 90 days · '+report.excluded+' incomplete or ambiguous groups excluded before filtering.');
   if(!rows.length){host._review=signature;return}
   const groups=new Map();
@@ -522,6 +582,8 @@ function renderTrades(data){
   setText('botPositionSummary',`${data.positions.length} open positions · ${data.orders.length} pending · floating ${money(data.positions.reduce((total,p)=>total+p.profit+p.swap,0))}${stale?' · stale':''}`);
   if(typeof location!=='undefined'&&location.hash!=='#accountTrades')return;
   renderRegimes();
+  renderDemoReview(data,source,market);
+  const starts=data.demo_review?.starts||{};
   const positions=data.positions.filter(include);
   const add=(parent,tag,text)=>{const item=document.createElement(tag);item.textContent=text;parent.append(item);return item;};
   // Keep the same nodes for an open broker ticket while its price or P/L changes.
@@ -552,12 +614,14 @@ function renderTrades(data){
   }
   host._cards=cards;
   if(host.children.length!==ordered.length||ordered.some((node,i)=>host.children[i]!==node))host.replaceChildren(...ordered);
-  const filters=JSON.stringify([market,source,data.currency,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
+  const filters=JSON.stringify([market,source,starts,data.currency,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
   if(host._deals===data.deals&&host._orders===data.orders&&host._reviewData===data.review&&host._filters===filters)return;
   host._deals=data.deals;host._orders=data.orders;host._reviewData=data.review;
-  renderAutopsy(data);
+  const report=data.review;
+  renderAutopsy(report&&Object.keys(starts).length?{...data,review:{...report,
+    window_count:report.positions.length,positions:report.positions.filter(p=>!starts[p.source]||p.closed_msc>starts[p.source])}}:data);
   host._filters=filters;
-  const orders=data.orders.filter(include),deals=data.deals.filter(include);
+  const orders=data.orders.filter(include),deals=data.deals.filter(d=>include(d)&&(!starts[d.source]||d.time_msc>starts[d.source]));
   const nextOrders=JSON.stringify([market,source,orders,liveData?.quotes?.XAUUSDm?.digits,liveData?.quotes?.BTCUSDm?.digits]);
   if(nextOrders!==ordersSignature){
     ordersSignature=nextOrders;$('pendingTrades').replaceChildren();

@@ -170,23 +170,25 @@ def history_stats(reasons, deals, positions, groups, magic):
     history = [
         dict(ticket=int(d.ticket),position_id=int(d.position_id),symbol=d.symbol,
              side=ORDER_TYPES[d.type],event=ENTRIES.get(d.entry,str(d.entry)),
-             time=int(d.time),volume=float(d.volume),price=float(d.price),
+             time=int(d.time),time_msc=int(d.time_msc),volume=float(d.volume),price=float(d.price),
              profit=float(d.profit),commission=float(d.commission),swap=float(d.swap),
              fee=float(d.fee),net=float(d.profit+d.commission+d.swap+d.fee),source=origin(d))
         for d in executions[:500] if all(map(isfinite,(d.time,d.volume,d.price,d.profit,d.commission,
             d.swap,d.fee,d.profit+d.commission+d.swap+d.fee)))
     ]
-    review=performance=lab=None
+    review=performance=lab=closed_rows=None
     try:
         from trade_review import summarize, LIMIT
         full=summarize(reasons,executions,positions,origin,full=True)
         review=dict(total=full['total'],excluded=full['excluded'],positions=[
-            {k:v for k,v in p.items() if not k.startswith('_')} for p in full['positions'][:LIMIT]])
+            dict({k:v for k,v in p.items() if not k.startswith('_')},closed_msc=p['_closed_msc']) for p in full['positions'][:LIMIT]])
+        # Compact full-window facts for demo reviews, independent of the UI row limit.
+        closed_rows=tuple((p['source'],p['symbol'],p['_closed_msc'],p['net']) for p in full['positions'])
         performance=instant_results(full)
         from performance_lab import analyze
         lab=analyze(full['positions'],groups)
     except Exception:
         pass  # An unavailable review must never suppress the broker snapshot.
-    return dict(review=review,performance_lab=lab,deals=history,history_total=len(executions),
+    return dict(review=review,_closed_rows=closed_rows,performance_lab=lab,deals=history,history_total=len(executions),
                 history_invalid=min(len(executions),500)-len(history),
                 instant_performance=performance)

@@ -1523,6 +1523,65 @@ def main_execution_status(report,symbol,active):
     return dict(mode=mode,reason=reason,blocked=bool(decision.get('blocked')),bar=decision['bar'])
 
 
+BOT_SOURCES=('Aurum Main','Aurum Scalp','Aurum Instant Scalp')
+
+
+def demo_history_context(trades):
+    a=snapshot.get('account') or {}
+    pair=(a.get('account'),a.get('server'))
+    if (not all(pair) or not a.get('is_demo') or not a.get('connected') or
+            snapshot.get('connection')!='connected' or trades.get('error') or
+            pair!=(trades.get('account'),trades.get('server'))):
+        return None
+    key=instant_demo.identity(pair)
+    return dict(account=key,starts=state.get('demo_review_starts',{}).get(key,{}))
+
+
+def update_demo_history(body):
+    # Called under the host lock. Never touch the execution ledger or permissions.
+    context=demo_history_context(account_trades)
+    now=time.time()
+    if (not context or body.get('account')!=context['account'] or
+            not 0<=now-account_trades.get('updated_at',0)<=20 or
+            body.get('starts')!=context['starts']):
+        raise ValueError('Refresh Trades and confirm the current demo account and review dates.')
+    source=body.get('source')
+    if source not in (*BOT_SOURCES,'all') or body.get('action') not in ('reset','restore'):
+        raise ValueError('Select a bot and a review action.')
+    starts=dict(context['starts'])
+    for name in BOT_SOURCES if source=='all' else (source,):
+        if body['action']=='reset':
+            starts[name]=int(now*1000)
+        else:
+            starts.pop(name,None)
+    previous=state.get('demo_review_starts')
+    state['demo_review_starts']={**(previous or {}),context['account']:starts}
+    try:
+        write_state()
+    except Exception:
+        if previous is None:
+            state.pop('demo_review_starts',None)
+        else:
+            state['demo_review_starts']=previous
+        raise
+    return dict(ok=True)
+
+
+def demo_history_summary(context,rows):
+    if rows is None:
+        return dict(context,results=None)
+    results={}
+    for source,symbol,closed,net in rows:
+        if source not in BOT_SOURCES or closed<=context['starts'].get(source,0):
+            continue
+        totals=results.setdefault(source,{}).setdefault(symbol,dict(count=0,wins=0,losses=0,net=0.))
+        totals['count']+=1
+        totals['wins']+=int(net>0)
+        totals['losses']+=int(net<0)
+        totals['net']+=net
+    return dict(context,results=results)
+
+
 def refresh_account_trades(mt5,checkpoint=None,compute=None):
     global account_trades
     try:
@@ -1711,6 +1770,10 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/trades':
             with lock:
                 trades=dict(account_trades)
+                context=demo_history_context(trades)
+            rows=trades.pop('_closed_rows',None)
+            if context:
+                trades['demo_review']=demo_history_summary(context,rows)
             try:
                 from trade_review import contextualize
                 trades=contextualize(trades)
@@ -1825,7 +1888,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200,{'remembered':action=='start'})
                 return
             # Dashboard authorization is checked above. Verify the mobile identity again on every write.
-            protected = self.path in ('/api/studio','/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
+            protected = self.path in ('/api/demo-review','/api/studio','/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
             protected |= self.path in ('/api/instant-demo','/api/hub-main') and body.get('armed') is True
             protected |= self.path=='/api/scalp-demo' and body.get('variant') is not None
             # The membership connector is machine-to-machine and never a browser feature.
@@ -1838,6 +1901,11 @@ class Handler(BaseHTTPRequestHandler):
             if (protected or (proxied and not stop_only)) and not (
                     mobile_controls.desktop(self) or mobile_controls.private_owner(self,write=True)):
                 self.reply(403,{'error':'Use the host dashboard or its private HTTPS link with the host owner’s Tailscale account.'});return
+            if self.path=='/api/demo-review':
+                with lock:
+                    result=update_demo_history(body)
+                self.reply(200,result)
+                return
             if self.path=='/api/studio':
                 with lock:
                     a=snapshot.get('account') or {}
