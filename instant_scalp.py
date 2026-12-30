@@ -93,15 +93,21 @@ def entry_factors(f, *, structure=None):
 
 
 def zone_signal(symbol,q,ctx):
-    """An extra entry during a two-minute retracement, never a retry of a veto."""
+    """Supplemental pullbacks on unaligned quotes, never a retry of a model veto."""
     f=q['features']
     short,medium,long=f['vector'][:3]
-    if short*medium>=0 or abs(short)<.20:return None
+    if short*medium==0 or abs(short)<.20:return None
     side=1 if short>0 else -1
     price=q['ask'] if side==1 else q['bid']
     frames=(5,15,60) if side*long>0 else (15,60)
     minutes=next((m for m in frames if instant_zones.confirmed(ctx,side,q['bid'],q['ask'],m)),None)
     if minutes is None:return None
+    if side*medium>0:
+        # A resumed two-minute move against the five-minute leg needs hourly
+        # structure as the controlling range and fresh short-term pressure.
+        if (side*long>=0 or minutes!=60 or ctx.get('changes',0)<8
+                or side*ctx.get('pressure',0)<.20 or side*ctx.get('efficiency',0)<.25):
+            return None
     # The selected range supplies the trend. Keep original features for model scoring.
     _,checks=entry_factors(f,structure=side)
     if not all(checks.values()):

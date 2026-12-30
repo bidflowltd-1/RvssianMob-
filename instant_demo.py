@@ -5,7 +5,7 @@ from math import ceil, floor, isfinite
 import time
 import instant_zones as zones
 from broker import select_filling, pending_blockers
-from instant_scalp import HORIZON, MID_HOLD, RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD
+from instant_scalp import HORIZON, MID_HOLD, RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD, EXTRA_COST_R
 
 MAGIC = 526043
 TAG = "Aurum instant"
@@ -250,7 +250,15 @@ def entry_tick(adapter,candidate,now):
         for minutes in (candidate.get('zone_minutes'),candidate.get('structure_minutes')):
             if minutes is not None and not zones.confirmed(ctx,direction,tick.bid,tick.ask,minutes):
                 raise EntryWait(f"Price left the {minutes}m zone or lost the swing break.")
+    if 'zone_reference' in candidate:
+        check_zone_cost(candidate,tick)
     return tick,price
+
+
+def check_zone_cost(candidate,tick):
+    if not zones.covers_cost(candidate['zone_context'],candidate['direction'],tick.bid,tick.ask,
+                             candidate['distance'],EXTRA_COST_R):
+        raise EntryWait("Waiting for a 20s directional move to cover spread and estimated costs.")
 
 def position_id(p):
     return int(getattr(p,"identifier",p.ticket))
@@ -849,6 +857,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         # All child checks use the tighter distance and the quote used to size
         # this group. Preserve the original signal price for the drift check.
         candidate=dict(candidate,distance=distance,zone_reference=entry)
+        check_zone_cost(candidate,tick)
     stop=price_round(entry-direction*distance,info,not buy)
     hold=RUNNER_HOLD if runner else HOLD
     if profile=='superficial':
@@ -880,12 +889,11 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
             hold,target_r=extension
             candidate['structure_minutes']=zones.HORIZONS[hold][0]
     quick=zone_plan and target_r==zones.FAST_TARGET
-    if quick:target=price_round(entry+direction*distance*target_r,info,buy)
-    if adaptive is True or (zone_plan and not quick):
+    if adaptive is True or zone_plan:
         if not zone_plan:target_r=2.0 if runner else 1.5
         # Include the permitted adverse fill and rounded stop in the planned reward.
         target=price_round(worst+direction*target_r*abs(worst-stop),info,buy)
-        if not extension:hold=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
+        if not extension and not quick:hold=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
     realized,totals=daily_totals(adapter)
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,realized)
     inputs['market_totals']=totals

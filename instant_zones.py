@@ -167,6 +167,14 @@ def in_zone(ctx,side,price):
     return low < price < high and side*(price-(high+low)/2) < 0
 
 
+def covers_cost(ctx,side,bid,ask,distance,extra_cost_r):
+    """Measure the same-side quote move off the 20s swing, before crossing spread."""
+    if side not in (1,-1) or not 0<bid<=ask or not distance>0:return False
+    drive=bid-ctx['support'] if side==1 else ctx['resistance']-ask
+    cost=ask-bid+extra_cost_r*distance
+    return isfinite(drive) and drive>=1.20*cost
+
+
 def plan(ctx,side,entry,spread,base,minimum,runner):
     # Use the short swing plus a buffer when it fits the original volatility
     # budget. Never widen that budget just to fit a distant pivot.

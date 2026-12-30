@@ -24,6 +24,52 @@ def sample(side=1):
 
 
 class ZoneTests(unittest.TestCase):
+    def test_resumed_two_minute_move_requires_hourly_break_and_pressure(self):
+        for side in (1,-1):
+            q,ctx=sample(side)
+            q['features']['vector'][1:3]=[.4*side,-.4*side]
+            ctx.update(pressure=.22*side,efficiency=.30*side,changes=9)
+            self.assertIsNone(scalp.zone_signal(SYMBOL,q,ctx))
+            ctx['levels']={'60':dict(side=side,low=ctx['low'],high=ctx['high'])}
+            self.assertEqual(scalp.zone_signal(SYMBOL,q,ctx)['zone_minutes'],60)
+            for bad in (dict(pressure=.19*side),dict(efficiency=.24*side),dict(changes=7)):
+                self.assertIsNone(scalp.zone_signal(SYMBOL,q,dict(ctx,**bad)))
+            self.assertIsNone(scalp.zone_signal(SYMBOL,dict(q,model=[-5.]+[0.]*6),ctx))
+
+    def test_cost_buffer_requires_more_than_one_spread(self):
+        ctx=dict(support=100.,resistance=101.)
+        self.assertFalse(zones.covers_cost(ctx,1,100.15,100.25,1.,.04))
+        self.assertTrue(zones.covers_cost(ctx,1,100.17,100.27,1.,.04))
+        self.assertFalse(zones.covers_cost(ctx,-1,100.75,100.85,1.,.04))
+        self.assertTrue(zones.covers_cost(ctx,-1,100.73,100.83,1.,.04))
+
+    @patch('time.time',return_value=NOW)
+    def test_live_spread_can_invalidate_directional_drive(self,clock):
+        for side in (1,-1):
+            q,ctx=sample(side)
+            ctx.update(support=1999.90,resistance=2000.11)
+            a=Adapter()
+            c=dict(symbol=SYMBOL,account=KEY,stamp=NOW,direction=side,
+                   price=q['ask'] if side==1 else q['bid'],distance=1.,zone_context=ctx)
+            self.assertTrue(zones.covers_cost(ctx,side,2000.,2000.01,1.,scalp.EXTRA_COST_R))
+            if side==1:a.mt5.tick.bid=1999.94
+            else:a.mt5.tick.ask=2000.07
+            with self.assertRaisesRegex(demo.EntryWait,'directional move'):
+                demo.run(a,ACCOUNT,c,NOW-1,1,{},Mock(),Mock(),zone_plan=True)
+            with self.assertRaisesRegex(demo.EntryWait,'directional move'):
+                demo.entry_tick(a,dict(c,zone_reference=c['price']),NOW)
+            self.assertFalse(a.mt5.sent)
+
+    def test_tighter_stop_can_size_up_within_same_group_risk(self):
+        def sized(loss):
+            return demo.size_result(dict(risk=10.,remaining=30.,loss_per_lot=loss,
+                maximum=1.,minimum=.01,step=.01),count=2,max_lot=.5,group_lots=.5)
+        wide,tight=sized(100.),sized(50.)
+        self.assertEqual((wide['volume'],tight['volume']),(.05,.1))
+        for result in (wide,tight):
+            self.assertLessEqual(result['estimated_stop_loss'],10.)
+            self.assertLessEqual(result['total'],.5)
+
     def test_spread_gap_and_profit_floor(self):
         for gain,spread in ((.17,.1),(.3,-.01),(.3,float('nan'))):
             self.assertIsNone(zones.fast_trail_gap(gain,spread))

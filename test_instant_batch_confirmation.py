@@ -95,7 +95,9 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(group['hold_seconds'],90)
         p=self.adapter.mt5.positions[0]
         risk=group['initial_distance']
-        self.assertAlmostEqual(p.tp-p.price_open,1.25*risk,delta=.011)
+        worst=p.price_open+10*self.adapter.mt5.info.point+.10*risk
+        self.assertGreaterEqual(p.tp-worst,1.25*(worst-p.sl)-1e-9)
+        self.assertAlmostEqual(p.tp-worst,1.25*(worst-p.sl),delta=.011)
         tick=self.adapter.mt5.tick
         tick.time=NOW+2
         tick.bid=p.price_open+.22*risk
