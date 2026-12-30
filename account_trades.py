@@ -75,6 +75,35 @@ def instant_results(review):
             excluded_incomplete=incomplete)
     return out
 
+def daily_realized_snapshot(deals, now, before, after, magic):
+    """Use the full account history, before the dashboard symbol and row filters."""
+    try:
+        balance=float(after.balance)
+        if not isfinite(balance) or before.balance!=after.balance:
+            return None
+        stamp=now.timestamp()
+        start=stamp//86400*86400
+        net=manual=instant=other=0.
+        for d in deals:
+            if d.type not in (0,1) or d.time<start:
+                continue
+            if not isfinite(d.time) or d.time>stamp:
+                return None
+            value=float(d.profit+d.swap+d.commission+d.fee)
+            net+=value
+            sender=trade_source(getattr(d,'magic',None),magic)
+            if sender=='Manual':
+                manual+=value
+            elif sender=='Aurum Instant Scalp':
+                instant+=value
+            else:
+                other+=value
+        if all(map(isfinite,(net,manual,instant,other))):
+            return dict(captured_at=stamp,balance=balance,net=net,manual=manual,instant=instant,other=other)
+    except (TypeError,ValueError,AttributeError,OverflowError):
+        return None
+
+
 def trade_snapshot(mt5, magic, ledger=None, *, compute=None):
     before = mt5.account_info()
     terminal = mt5.terminal_info()
@@ -124,7 +153,8 @@ def trade_snapshot(mt5, magic, ledger=None, *, compute=None):
         current=mt5.account_info()
         if not current or (current.login,current.server)!=(after.login,after.server):
             raise RuntimeError('MT5 account changed during review. Waiting for a fresh snapshot.')
-    return dict(**stats,positions_updated_at=captured,updated_at=time(),account=int(after.login),
+    return dict(**stats,daily_realized=daily_realized_snapshot(deals,now,before,after,magic),
+                positions_updated_at=captured,updated_at=time(),account=int(after.login),
                 server=after.server,currency=after.currency,positions=open_positions,orders=pending_orders,
                 total_positions=len(positions),total_orders=len(orders),history_from=int(start.timestamp()),
                 floating=sum(p['profit']+p['swap'] for p in open_positions))

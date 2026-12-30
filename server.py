@@ -5,7 +5,7 @@ import gzip
 from functools import lru_cache
 import mobile_controls
 from performance_lab import brake_reason
-from math import ceil
+from math import ceil, isfinite
 import sqlite3
 import socket
 import hmac
@@ -428,6 +428,29 @@ def instant_receipts(groups):
                                 for r in receipts])
     return latest
 
+def instant_daily_guard(account,options):
+    """Advisory preflight only. The execution worker checks MT5 again at entry."""
+    trades=account_trades
+    row=trades.get('daily_realized')
+    if not row or trades.get('error') or (trades.get('account'),trades.get('server'))!=account:
+        return None
+    now=time.time()
+    stamp=row['captured_at']
+    if not 0<=now-stamp<=20 or stamp//86400!=now//86400:
+        return None
+    percent=options.get('demo_budget') or min(options['daily_risk_percent'],float(state.get('daily_limit',100)))
+    allowance=(row['balance']-row['net'])*percent/100
+    if not isfinite(allowance) or allowance<=0:
+        return None
+    remaining=max(0.,allowance+row['net'])
+    currency=trades.get('currency','')
+    reason=(f"Daily loss limit reached. Account net {row['net']:.2f} {currency} against a "
+            f"{allowance:.2f} {currency} limit ({percent:g}%). Manual trades count. Resets at 00:00 UTC.")
+    return dict(blocked=remaining<=0,reason=reason if remaining<=0 else '',currency=currency,
+                allowance=allowance,remaining=remaining,percent=percent,
+                **{k:row[k] for k in ('captured_at','net','manual','instant','other')})
+
+
 def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
@@ -447,6 +470,7 @@ def instant_status():
                       account_daily_limit=state.get('daily_limit',100))
         report.update(day_limit=day_limit,max_day_limit=instant_demo.MAX_DAILY_ATTEMPTS,
                       max_position_lots=instant_demo.MAX_POSITION_LOTS,max_group_lots=instant_demo.DEMO_GROUP_LIMIT)
+        report['daily_guard']=instant_daily_guard(account,report)
         trades=account_trades
         if ((trades.get('account'),trades.get('server'))==account and not trades.get('error')
                 and 0<=time.time()-trades.get('updated_at',0)<=20 and isinstance(trades.get('positions'),list)):
@@ -1961,6 +1985,9 @@ class Handler(BaseHTTPRequestHandler):
                         zones=body.get('zones',False)
                         if type(zones) is not bool or zones and (adaptive or options['profile']!='standard'):
                             raise ValueError('Adaptive zones require Standard Instant Scalp and a single exit plan.')
+                        guard=instant_daily_guard(account,options)
+                        if guard and guard['blocked']:
+                            raise ValueError(guard['reason'])
                         permissions=market_permissions(body.get('batches'),time.time())
                         save_instant_settings(account,options)
                         instant_demo_arm.update(account=account,at=time.time(),permissions=permissions,adaptive=adaptive,zones=zones,persistent=True,**options)
