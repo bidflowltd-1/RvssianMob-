@@ -87,12 +87,93 @@ def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None
         record('order_intent',{**detail,'request':request,'mode':'live' if settings['live'] else 'paper'})
 
     try:
+        from broker import DEFAULT_EQUITY_DRAWDOWN_LIMIT, paper_reserved_risk
+        extra=0.0
+        if not settings['live']:
+            extra=paper_reserved_risk(adapter.mt5,settings.get('paper_positions'),account)
         result=adapter.execute(signal['direction'],signal['atr'],settings['risk_percent'],
             settings['daily_limit'],settings['max_lots'],settings['magic'],dry_run=not settings['live'],
-            rules=rules,plan=signal,expected_account=account,before_submit=reserve)
+            rules=rules,plan=signal,expected_account=account,before_submit=reserve,
+            equity_drawdown_limit=settings.get('equity_drawdown_limit',DEFAULT_EQUITY_DRAWDOWN_LIMIT),
+            equity_drawdown_disarm=bool(settings.get('equity_drawdown_disarm',False)),
+            extra_reserved_risk=extra)
         detail.update(result)
+        if result.get('mode')=='paper':
+            request=result['request']
+            settings.setdefault('paper_positions',[]).append(dict(
+                symbol=symbol,direction=signal['direction'],volume=request['volume'],
+                entry=request['price'],sl=request['sl'],tp=request['tp'],
+                time=int(signal['time']),magic=settings['magic'],comment=request.get('comment','Aurum pattern'),
+                account=account[0],server=account[1],risk_budget=result.get('risk_budget')))
+            save_state()
         record('order',detail)
     except Exception as exc:
         detail['reason']=str(exc)
         detail['blocked']=True
+        if getattr(exc,'disarm',False):
+            detail['disarm']=True
     return detail
+
+
+def risk_kwargs(adapter,settings,account):
+    from broker import DEFAULT_EQUITY_DRAWDOWN_LIMIT, paper_reserved_risk
+    extra=0.0
+    if not settings.get('live'):
+        extra=paper_reserved_risk(adapter.mt5,settings.get('paper_positions'),account)
+    return dict(equity_drawdown_limit=settings.get('equity_drawdown_limit',DEFAULT_EQUITY_DRAWDOWN_LIMIT),
+                equity_drawdown_disarm=bool(settings.get('equity_drawdown_disarm',False)),
+                extra_reserved_risk=extra)
+
+
+def record_paper_fill(settings,account,symbol,direction,result,opened):
+    request=result['request']
+    settings.setdefault('paper_positions',[]).append(dict(
+        symbol=symbol,direction=direction,volume=request['volume'],
+        entry=request['price'],sl=request['sl'],tp=request['tp'],
+        time=int(opened),magic=settings['magic'],comment=request.get('comment','Aurum structure'),
+        account=account[0],server=account[1],risk_budget=result.get('risk_budget')))
+
+
+def manage_paper_positions(broker,settings,account,save_state,record,now=None):
+    """Close persisted paper positions on stop, target, or the pattern time limit."""
+    from broker import _fresh_quote
+    now=time.time() if now is None else now
+    remaining=[]
+    closed=[]
+    changed=False
+    for position in list(settings.get('paper_positions') or []):
+        if (position.get('account'),position.get('server'))!=tuple(account):
+            remaining.append(position)
+            continue
+        symbol=position.get('symbol')
+        direction=position.get('direction')
+        try:
+            adapter=broker.for_symbol(symbol)
+            tick=adapter.mt5.symbol_info_tick(symbol)
+            if not _fresh_quote(tick) or direction not in (-1,1):
+                remaining.append(position)
+                continue
+            exit_price=tick.bid if direction==1 else tick.ask
+            reason=None
+            if direction*(exit_price-position['sl'])<=0:
+                reason='Paper stop-loss.'
+            elif direction*(position['tp']-exit_price)<=0:
+                reason='Paper take-profit.'
+            elif str(position.get('comment','')).startswith('Aurum pattern'):
+                bars=adapter.mt5.copy_rates_from_pos(symbol,adapter.mt5.TIMEFRAME_M15,1,24)
+                opened=int(position.get('time') or 0)
+                if bars is not None and sum(int(bar['time'])>=opened//900*900 for bar in bars)>=24:
+                    reason='24 completed M15 candles elapsed.'
+            if not reason:
+                remaining.append(position)
+                continue
+            changed=True
+            closed.append(dict(position,exit=exit_price,reason=reason,mode='paper'))
+            record('exit',dict(symbol=symbol,engine='patterns' if 'pattern' in str(position.get('comment','')) else 'h1',
+                               mode='paper',reason=reason,paper=position,price=exit_price))
+        except Exception:
+            remaining.append(position)
+    if changed:
+        settings['paper_positions']=remaining
+        save_state()
+    return closed

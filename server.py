@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlparse,parse_qs
 from uuid import uuid4
 from core import inspect,trade_candidate
-from broker import MT5Broker,SUPPORTED_SYMBOLS,TerminalOffline
+from broker import MT5Broker,SUPPORTED_SYMBOLS,TerminalOffline,DrawdownLimit,check_equity_drawdown,DEFAULT_EQUITY_DRAWDOWN_LIMIT
 from strategies import StrategyBook
 from strategy_comparison import build_comparison
 from analyzer import Candle, analyze
@@ -29,7 +29,7 @@ from code_updates import update_code
 from training import train_hourly,closed_rates,main_history_rates,main_history_has_older
 from account_trades import trade_snapshot, label_live_positions
 from live_feed import LiveFeed
-from execution import choose_pattern,run_pattern
+from execution import choose_pattern,run_pattern,manage_paper_positions,record_paper_fill,risk_kwargs
 from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY,training_readiness
@@ -840,7 +840,8 @@ DATA.mkdir(exist_ok=True)
 STATE_FILE=DATA/'state.json'
 LOG_FILE=DATA/'events.jsonl'
 DEFAULT={'armed':False,'live':False,'risk_percent':0.25,'daily_limit':1.0,
-         'max_lots':1.0,'magic':526041,'last_bar':None,'last_account':None}
+         'max_lots':1.0,'magic':526041,'last_bar':None,'last_account':None,
+         'equity_drawdown_limit':DEFAULT_EQUITY_DRAWDOWN_LIMIT,'equity_drawdown_disarm':False}
 lock=threading.RLock()
 state=DEFAULT.copy()
 strategy_book=None
@@ -1392,7 +1393,12 @@ def worker(symbol,stop=None):
                         try:
                             result=broker.execute(latest.direction,latest.atr,state['risk_percent'],
                                state['daily_limit'],state['max_lots'],state['magic'],dry_run=not state['live'],
-                               rules=strategy['rules'],expected_account=(status['account'],status['server']))
+                               rules=strategy['rules'],expected_account=(status['account'],status['server']),
+                               **risk_kwargs(broker,state,(status['account'],status['server'])))
+                            if result.get('mode')=='paper':
+                                record_paper_fill(state,(status['account'],status['server']),symbol,
+                                                  latest.direction,result,bars[-1].time)
+                                write_state()
                             log('order',{**decision,**result})
                         except Exception as exc:
                             log('blocked',{**decision,'broker_reason':str(exc)})
@@ -1406,8 +1412,33 @@ def worker(symbol,stop=None):
             with lock:
                 strategy=strategy_book.active()
                 account=(status['account'],status['server'])
-                if state['armed'] and state['live']:
-                    if state.get('hub_demo'):
+                # Disarming blocks new entries only. Timed management of positions
+                # already open continues, including after a disarmed restart.
+                try:
+                    manage_paper_positions(broker,state,account,write_state,log)
+                except Exception as exc:
+                    if pattern_logs.get('paper-exit')!=str(exc):
+                        log('blocked',{'reason':str(exc),'engine':'paper'})
+                        pattern_logs['paper-exit']=str(exc)
+                try:
+                    check_equity_drawdown(status,broker.day_net(),
+                        state.get('equity_drawdown_limit',DEFAULT_EQUITY_DRAWDOWN_LIMIT),
+                        state.get('equity_drawdown_disarm',False))
+                    snapshot.pop('drawdown_reason',None)
+                except DrawdownLimit as exc:
+                    snapshot['drawdown_reason']=str(exc)
+                    if exc.disarm and (state['armed'] or state['live']):
+                        state['armed']=False
+                        state['live']=False
+                        write_state()
+                        log('blocked',str(exc)+' Bot disarmed.')
+                    elif pattern_logs.get('drawdown')!=str(exc):
+                        log('blocked',str(exc))
+                        pattern_logs['drawdown']=str(exc)
+                except Exception as exc:
+                    snapshot['drawdown_reason']=str(exc)
+                if status.get('trade_allowed'):
+                    if state.get('hub_demo') and state.get('live'):
                         if state['hub_demo']!=instant_demo.identity(account):raise RuntimeError('Main Demo account changed.')
                         broker.check_demo(account)
                     for market in SUPPORTED_SYMBOLS:
@@ -1423,6 +1454,7 @@ def worker(symbol,stop=None):
                     if (current_status['account'],current_status['server'])!=account or not current_status['connected']:
                         raise RuntimeError('MT5 account changed during signal analysis.')
                     decisions=[]
+                    state.setdefault('paper_positions',[])
                     for market in strategy['rules'].get('symbols',list(SUPPORTED_SYMBOLS)):
                         try:
                             adapter=broker.for_symbol(market)
@@ -1813,7 +1845,8 @@ class Handler(BaseHTTPRequestHandler):
                 settings=state
                 if parse_qs(urlparse(self.path).query).get('view')==['dashboard']:
                     # Keep the order ledger and unrelated account settings off the dashboard poll.
-                    fields=('appearance','armed','daily_limit','hub_demo','live','max_lots','risk_percent')
+                    fields=('appearance','armed','daily_limit','hub_demo','live','max_lots','risk_percent',
+                            'equity_drawdown_limit','equity_drawdown_disarm')
                     settings={k:state[k] for k in fields if k in state}
                     account=snapshot.get('account') or {}
                     key=instant_demo.identity((account.get('account'),account.get('server')))
@@ -2152,7 +2185,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(202,training_status)
                 return
             if self.path=='/api/settings':
-                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance'}:raise ValueError('Unknown setting.')
+                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance',
+                              'equity_drawdown_limit','equity_drawdown_disarm'}:raise ValueError('Unknown setting.')
                 with lock:
                     changes={}
                     if state.get('hub_demo') and state.get('live') and body.get('live') is True:
@@ -2166,12 +2200,16 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Training is in progress. Review its results before starting the bot.')
                     if body.get('armed') and (update_lock.locked() or restart_required):
                         raise ValueError('Wait for the GitHub operation to finish. Restart Aurum if code was updated.')
-                    for key in ('risk_percent','daily_limit','max_lots'):
+                    for key in ('risk_percent','daily_limit','max_lots','equity_drawdown_limit'):
                         if key in body:
                             value=float(body[key])
-                            limit=1 if key!='max_lots' else 100
+                            limit=1 if key in ('risk_percent','daily_limit') else 5 if key=='equity_drawdown_limit' else 100
                             if not 0<value<=limit:raise ValueError(key+' must be greater than zero and at most '+str(limit)+'.')
                             changes[key]=value
+                    if 'equity_drawdown_disarm' in body:
+                        if not isinstance(body['equity_drawdown_disarm'],bool):
+                            raise ValueError('Expected true or false.')
+                        changes['equity_drawdown_disarm']=body['equity_drawdown_disarm']
                     for key in ('armed','live'):
                         if key in body:
                             if not isinstance(body[key],bool):raise ValueError('Expected true or false.')
@@ -2249,6 +2287,7 @@ def load_market(symbol):
     LOG_FILE=market_dir/'events.jsonl'
     state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
     state.update(armed=False,live=False,hub_demo=None)
+    state['paper_positions']=list(state.get('paper_positions') or [])
     load_batches()
     strategy_book=StrategyBook(market_dir/'strategies.json',name=f'{symbol} structure')
     if not state.get('pattern_execution_migrated'):

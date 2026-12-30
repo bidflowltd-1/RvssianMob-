@@ -751,7 +751,7 @@ strategyPanel.innerHTML = `
       ${strategyFields.slice(0,3).map(([key,label,min,max]) => `<label>${label}<input name="${key}" type="number" min="${min}" max="${max}" step="any" required></label>`).join('')}
       </div>
       <label>Maximum spread (% of ATR)<input name="max_spread_atr" type="number" min="2" max="30" step="any" required></label>
-      <p id="patternRuleSummary">Pattern execution uses the qualified signal's zone, stop and target. The outcome model, H1/H4 alignment and historical-pattern filter must pass. Timed exits run after 24 completed M15 candles while the bot is armed with MT5 orders enabled.</p>
+      <p id="patternRuleSummary">Pattern execution uses the qualified signal's zone, stop and target. The outcome model, H1/H4 alignment and historical-pattern filter must pass. Timed exits run after 24 completed M15 candles for positions already open, including after disarm or restart. Paper positions use the same time limit.</p>
       <button class="primary">Save and select version</button>
     </form>
   </details>
@@ -1769,6 +1769,8 @@ async function refresh(background=false){
   if(!riskDraftDirty&&!riskSavePending){
     if(document.activeElement!==$('risk'))$('risk').value=s.risk_percent;
     if(document.activeElement!==$('daily'))$('daily').value=s.daily_limit;
+    if($('drawdown')&&document.activeElement!==$('drawdown'))$('drawdown').value=s.equity_drawdown_limit;
+    if($('drawdownDisarm'))$('drawdownDisarm').checked=Boolean(s.equity_drawdown_disarm);
     if(document.activeElement!==$('lots'))$('lots').value=s.max_lots;
   }
   setText('learningScores',(patterns?'H1 directional benchmark · ':'')+(m.resolved||0)+' labels learned · '+(m.scored||0)+' walk-forward forecasts scored · model Brier '+(m.brier?.toFixed(3)||'—')+' · baseline '+(m.baseline_brier?.toFixed(3)||'—'));
@@ -1958,13 +1960,15 @@ $('token').onkeydown=event=>{if(event.key==='Enter')$('connect').click();};
 $('arm').onclick=async()=>{try{await api('settings',{armed:true});notice('Bot armed.');await refresh()}catch(err){notice(err.message)}};
 $('stop').onclick=async()=>{try{await api('hub-main',{armed:false});notice('Main disarmed. Scalp and Instant controls unchanged.');await refresh()}catch(err){notice(err.message)}};
 $('live').onchange=async e=>{try{await api('settings',{live:e.target.checked});notice(e.target.checked?'Live orders enabled.':'Paper mode enabled.');await refresh()}catch(err){notice(err.message);await refresh()}};
-for(const id of ['risk','daily','lots'])$(id).addEventListener('input',()=>{riskDraftDirty=true;riskDraftRevision++;});
+for(const id of ['risk','daily','lots','drawdown'])$(id)?.addEventListener('input',()=>{riskDraftDirty=true;riskDraftRevision++;});
+$('drawdownDisarm')?.addEventListener('change',()=>{riskDraftDirty=true;riskDraftRevision++;});
 $('save').onclick=async()=>{
   if(riskSavePending)return;
   const revision=riskDraftRevision,auth=token;
   riskSavePending=true;$('save').disabled=true;
   try{
-    await api('settings',{risk_percent:+$('risk').value,daily_limit:+$('daily').value,max_lots:+$('lots').value});
+    await api('settings',{risk_percent:+$('risk').value,daily_limit:+$('daily').value,max_lots:+$('lots').value,
+      equity_drawdown_limit:+$('drawdown').value,equity_drawdown_disarm:$('drawdownDisarm').checked});
     if(auth!==token)return;
     if(revision===riskDraftRevision)riskDraftDirty=false;
     notice('Limits saved.');
