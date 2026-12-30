@@ -3143,7 +3143,7 @@ function drawHub(h,research){
     setText('hm'+i,labels[i]);setText('hr'+i,reasons[i]);
     const b=$('hb'+i);b.textContent=on[i]?'Stop entries':'Arm demo';
     if(i===2&&d.locked){
-      setText('hm2','Premium required');
+      setText('hm2',d.link_paused?'MT5 offline · batch approvals retained':'Premium required');
       b.disabled=!on[i];
       if(!on[i]){el.textContent='Locked';b.textContent='Premium required'}
       continue;

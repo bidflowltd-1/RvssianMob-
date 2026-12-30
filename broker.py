@@ -8,6 +8,9 @@ import time
 
 SUPPORTED_SYMBOLS = {'XAUUSDm': 'XAU', 'BTCUSDm': 'BTC'}
 
+class TerminalOffline(RuntimeError):
+    """An offline status read, never an order submission failure."""
+
 # SYMBOL_FILLING_MODE is a bit mask (MQL5 flags 1 and 2), not the
 # ORDER_FILLING_* enumeration. Python MT5 wheels need not export the symbol flags.
 def select_filling(m, info, allow_return=False):
@@ -88,6 +91,8 @@ class MT5Broker:
         from terminal_guard import verify_process,verify_current
         verify_process()
         account=m.account_info();terminal=m.terminal_info();symbol=m.symbol_info(self.symbol)
+        if terminal and getattr(terminal,'connected',None) is False:
+            raise TerminalOffline('MT5 terminal is disconnected.')
         if not account or not terminal or not symbol:raise RuntimeError('MT5 account, terminal or symbol info unavailable.')
         verify_current(account,terminal)
         return dict(account=int(account.login),server=account.server,currency=account.currency,

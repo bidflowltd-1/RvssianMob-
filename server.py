@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlparse,parse_qs
 from uuid import uuid4
 from core import inspect,trade_candidate
-from broker import MT5Broker,SUPPORTED_SYMBOLS
+from broker import MT5Broker,SUPPORTED_SYMBOLS,TerminalOffline
 from strategies import StrategyBook
 from strategy_comparison import build_comparison
 from analyzer import Candle, analyze
@@ -1103,12 +1103,38 @@ def submit_studio(pair,status,rule,candidate):
         state,write_state,log,max_lot=lots,group_lots=lots,sizing='fixed',entry_allowed=allowed,**policy)
 
 
+def pause_instant_link(exc):
+    """Only a verified offline status can pause an existing in-memory grant."""
+    if not isinstance(exc,TerminalOffline) or not instant_demo_arm:return False
+    if not instant_demo_arm.get('link_paused'):
+        instant_demo_arm['link_paused']=True
+        remaining=', '.join(f"{s} {lane['remaining']}" for s,lane in instant_demo_arm['permissions'].items())
+        message=f'MT5 offline. Batches remaining · {remaining}. Waiting for the same demo account and fresh signals.'
+        instant_demo_status.update(message=message)
+        signal_journal.receipt(instant_demo.identity(instant_demo_arm['account']),message)
+        log('instant_link_paused',message)
+    return True
+
+
 def service_instant_cycle():
     """One broker owner for all engines, including urgent Instant entry/exit checks."""
     status=broker.status()
-    if not status['connected']:raise RuntimeError('MT5 terminal is disconnected.')
+    if status['connected'] is False:raise TerminalOffline('MT5 terminal is disconnected.')
+    if not status['connected']:raise RuntimeError('Cannot verify MT5 connection.')
     with lock:
         pair=(status['account'],status['server'])
+        if instant_demo_arm.get('link_paused'):
+            if pair!=instant_demo_arm['account'] or not status.get('is_demo') or not status.get('trade_allowed'):
+                stop_instant('Reconnect requires the same trade-enabled MT5 demo account.')
+            else:
+                # Refresh the verified pairing before process_instant checks Premium.
+                # Keep counts and receipt IDs. No pre-disconnect candidate can fire.
+                snapshot.update(connection='connected',account=status,last_error=None)
+                instant_demo_arm.pop('link_paused')
+                instant_demo_arm['at']=max(instant_demo_arm['at'],time.time())
+                for lane in instant_demo_arm['permissions'].values():
+                    lane['at']=max(lane['at'],instant_demo_arm['at'])
+                log('instant_link_restored','Rechecking permissions, exposure and receipts before new signals.')
         if state.get('hub_receipts',{}).get(instant_demo.identity(pair)) and status.get('is_demo') and status['trade_allowed']:
             hub_wait(broker,pair)
         process_instant(pair)
@@ -1281,7 +1307,8 @@ def worker(symbol,stop=None):
             with lock:
                 demo_arm.clear()
                 studio.clear()
-                if instant_demo_arm or instant_demo_status.get('open'):
+                paused=pause_instant_link(exc)
+                if not paused and (instant_demo_arm or instant_demo_status.get('open')):
                     stop_instant('MT5 connection interrupted; demo entries disarmed. '+str(exc)[:140])
                 if state['armed'] or state['live']:
                     state['armed']=False
@@ -1297,7 +1324,7 @@ def worker(symbol,stop=None):
                 cached_key=None
                 account_trades.clear()
                 account_trades['error']='MT5 is disconnected. Waiting for fresh account trades.'
-            if broker is not None:
+            if broker is not None and not paused:
                 try:broker.close()
                 except Exception:pass
                 broker=None
@@ -1557,7 +1584,8 @@ class Handler(BaseHTTPRequestHandler):
                     main_reason=(snapshot.get('decision') or {}).get('reason'),symbols=snapshot.get('execution_symbols'),
                     scalp=demo_arm.get('variant'),scalp_reason=snapshot.get('demo_status'),access=scalp_access(),
                     instant=instant_status() if entitled else dict(armed=bool(instant_demo_arm),locked=True,
-                            conflict='Premium required for Instant entries.'),pending=('Scalp' if pending.get('magic')==demo.MAGIC else 'Main') if pending else None,
+                            link_paused=bool(instant_demo_arm.get('link_paused')),
+                            conflict=instant_demo_status['message'] if instant_demo_arm.get('link_paused') else 'Premium required for Instant entries.'),pending=('Scalp' if pending.get('magic')==demo.MAGIC else 'Main') if pending else None,
                     positions=metrics.get('positions') if fresh else None,orders=metrics.get('orders') if fresh else None,
                     deals=metrics.get('deals',[]) if fresh else [],updated=metrics.get('updated_at') if fresh else None,
                     daily=min(state['daily_limit'],instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else state['daily_limit'],risk=state['risk_percent']))

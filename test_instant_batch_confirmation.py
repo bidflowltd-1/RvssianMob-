@@ -275,6 +275,77 @@ class BatchTests(unittest.TestCase):
         self.assertEqual([p.symbol for p in m.positions],['XAUUSDm']*2)
         self.assertEqual(self.arm['permissions']['BTCUSDm']['remaining'],1)
 
+    def test_only_explicit_offline_status_qualifies_for_batch_pause(self):
+        adapter=object.__new__(server.MT5Broker)
+        adapter.symbol='XAUUSDm'
+        adapter.mt5=Mock()
+        adapter.mt5.terminal_info.return_value=Row(connected=False)
+        adapter.mt5.account_info.return_value=None
+        with patch('terminal_guard.verify_process'):
+            with self.assertRaises(server.TerminalOffline):adapter.status()
+            adapter.mt5.terminal_info.return_value=None
+            with self.assertRaisesRegex(RuntimeError,'info unavailable') as caught:adapter.status()
+            self.assertFalse(server.pause_instant_link(caught.exception))
+
+    def test_disconnect_during_ten_batches_keeps_exact_remaining_and_requires_new_quote(self):
+        self.arm['permissions']=server.market_permissions(dict(XAUUSDm=10,BTCUSDm=10),NOW-1)
+        m=self.both(NOW)
+        status=self.snapshot['account'].copy()
+        self.adapter.status=Mock(return_value=status)
+        for i in range(11):
+            t=NOW+70*i
+            if i==3:
+                self.both(t-1)
+                self.adapter.status.side_effect=server.TerminalOffline('MT5 terminal is disconnected.')
+                stop=Mock()
+                stop.is_set.side_effect=[False,False,True]
+                with patch.object(server,'live_feed',None),patch.object(server,'studio',Mock(items={})),\
+                     patch.object(server,'market_reports',{}),patch('time.sleep'):
+                    server.worker('XAUUSDm',stop)
+                self.assertTrue(self.arm['link_paused'])
+                self.assertIn('XAUUSDm 7',server.instant_demo_status['message'])
+                self.assertEqual([l['remaining'] for l in self.arm['permissions'].values()],[7,7])
+                self.assertEqual(self.snapshot['connection'],'error')
+                self.adapter.status.side_effect=None
+                with patch('time.time',return_value=t),patch.object(server,'studio',Mock(items={})):
+                    server.service_instant_cycle()
+                self.assertNotIn('link_paused',self.arm)
+                self.assertEqual(self.snapshot['connection'],'connected')
+                self.assertEqual(len(m.sent),12)
+            self.both(t+2);self.cycle(t+2)
+            m.positions.clear();self.cycle(t+3)
+        self.assertEqual(len(m.sent),40)
+        self.assertEqual([l['remaining'] for l in self.arm['permissions'].values()],[0,0])
+
+    def test_disconnect_never_rearms_after_manual_stop_or_account_change(self):
+        self.assertFalse(server.pause_instant_link(RuntimeError('uncertain submission')))
+        self.adapter.status=Mock(return_value=self.snapshot['account'].copy())
+        self.candidate(NOW)
+        with patch.object(server,'studio',Mock(items={})):
+            self.assertTrue(server.pause_instant_link(server.TerminalOffline()))
+            saved=dict(self.arm)
+            server.stop_instant('Manual stop',blocked=False)
+            server.service_instant_cycle()
+            self.assertFalse(self.arm)
+            self.arm.update(saved)
+            self.adapter.status.return_value['account']+=1
+            server.service_instant_cycle()
+            self.assertFalse(self.arm)
+        self.assertFalse(self.adapter.mt5.sent)
+
+    def test_reconnect_cannot_bypass_trade_or_premium_permission(self):
+        self.candidate(NOW)
+        saved=self.arm.copy()
+        with patch.object(server,'studio',Mock(items={})):
+            for change in ({'trade_allowed':False},{'is_demo':False},{}):
+                self.arm.update(saved)
+                server.premium.return_value=bool(change)
+                self.adapter.status=Mock(return_value=dict(self.snapshot['account'],**change))
+                server.pause_instant_link(server.TerminalOffline())
+                server.service_instant_cycle()
+                self.assertFalse(self.arm)
+                self.assertFalse(self.adapter.mt5.sent)
+
     def test_ten_batches_do_not_roll_over(self):
         self.arm['permissions']=server.market_permissions(dict(XAUUSDm=5,BTCUSDm=10),NOW-1)
         for i in range(11):
