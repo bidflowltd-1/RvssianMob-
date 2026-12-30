@@ -7,7 +7,12 @@ QUICK = 'instant_zones_quick_v1'
 LIMIT = 480
 LATE_GATES = ((300, 1.25, .85), (390, 1.55, 1.10))
 TARGETS = (1.5, 2., 2.5, 3.)
-STRUCTURE = 'instant_structure_v1'
+STRUCTURE = 'instant_structure_v2'
+LEGACY_STRUCTURE = 'instant_structure_v1'
+FAST = 'instant_zones_quick_v2'
+FAST_TARGET = .50
+FAST_START = .20
+FAST_GAP = .10
 # Hold ceiling -> completed minutes of context and minimum target in R.
 HORIZONS = {1800:(15,3.),10800:(60,5.)}
 PROGRESS = ((480,1.75,1.25),(900,2.,1.5),(1800,2.5,2.),
@@ -111,10 +116,12 @@ def structure_gates(limit):
     return LATE_GATES+tuple(g for g in PROGRESS if g[0]<limit)
 
 
-def trail_gap(gain,target):
+def trail_gap(gain,target,legacy=False):
     # Preserve at least 0.10R at activation and tighten near the fixed target.
     if gain>=target*.85:return .30
-    return min(.75, gain-.10, .25+.2*gain)
+    if legacy:return min(.75, gain-.10, .25+.2*gain)
+    # Give a confirmed swing room between profit checkpoints.
+    return min(.80,gain-.12)
 
 
 def verified_limit(group):
@@ -122,7 +129,7 @@ def verified_limit(group):
     limit=group.get('hold_seconds')
     if type(limit) is not int or limit not in HORIZONS:return None
     minutes,reward=HORIZONS[limit]
-    if (group.get('exit_policy')!=STRUCTURE or group.get('profile')!='standard'
+    if (group.get('exit_policy') not in (STRUCTURE,LEGACY_STRUCTURE) or group.get('profile')!='standard'
             or group.get('structure_minutes')!=minutes or group.get('target_r')!=reward):return None
     ctx=group.get('zone_context')
     if not valid(ctx,group.get('stamp')):return None
@@ -153,7 +160,7 @@ def plan(ctx,side,entry,spread,base,minimum,runner):
     room = side*((ctx['high'] if side==1 else ctx['low'])-entry)
     # Retain the fast scalp near an extreme. Only price room or a validated
     # runner justifies reserving the market for a longer move.
-    reward = max((multiple for multiple in TARGETS if room>=multiple*distance),default=.39)
+    reward = max((multiple for multiple in TARGETS if room>=multiple*distance),default=FAST_TARGET)
     if runner:reward=max(2.,reward)
     return distance,reward
 

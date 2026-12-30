@@ -84,9 +84,9 @@ class ZoneTests(unittest.TestCase):
                     age=gate['seconds']
                     self.assertIn('stop',demo.adaptive_exit(age,gate['gain'],gate['lock']-.01,
                         .01,zone_plan=True,structure_limit=limit))
-                for age,gain in [(50,.6),(90,.7),(140,.95),(150,1.05),(200,1.25),(210,1.3),
-                                 (270,1.5),(300,1.6),(370,1.85),(390,1.9),(480,2.),
-                                 (800,2.25),(900,2.3),(1799,2.8),(1800,2.85),(3500,3.3),(3600,3.4),
+                for age,gain in [(50,.6),(90,.7),(140,1.2),(150,1.25),(200,1.45),(210,1.5),
+                                 (270,1.7),(300,1.8),(370,1.95),(390,2.),(470,2.1),(480,2.2),
+                                 (800,2.35),(900,2.4),(1799,2.85),(1800,2.9),(3500,3.35),(3600,3.4),
                                  (7100,3.9),(7200,4.),(10799,4.1),(10800,4.1)]:
                     tick=a.mt5.tick
                     tick.time=NOW+age
@@ -144,7 +144,7 @@ class ZoneTests(unittest.TestCase):
     def test_swing_distance_and_room_change_with_quotes(self):
         q,ctx=sample()
         self.assertEqual(zones.plan(ctx,1,2000,.01,1.,.01,False),(.65,3.))
-        self.assertEqual(zones.plan(dict(ctx,support=1998.,high=2001.),1,2000,.01,1.,.01,False),(1.,.39))
+        self.assertEqual(zones.plan(dict(ctx,support=1998.,high=2001.),1,2000,.01,1.,.01,False),(1.,.50))
         self.assertEqual(zones.plan(dict(ctx,support=1998.,high=2001.),1,2000,.01,1.,.01,True),(1.,2.))
         self.assertAlmostEqual(zones.plan(ctx,-1,2000,.18,1.,.01,False)[0],.90)
 
@@ -193,6 +193,10 @@ class ZoneTests(unittest.TestCase):
             self.assertEqual(group['timed_exits'][0]['reason'],'480s time limit')
 
     def test_extension_requires_verified_progress(self):
+        self.assertAlmostEqual(zones.trail_gap(1.2,5),.8)
+        self.assertAlmostEqual(zones.trail_gap(1.2,5,legacy=True),.49)
+        self.assertAlmostEqual(zones.trail_gap(.40,5),.28)
+        self.assertAlmostEqual(zones.trail_gap(4.5,5),.30)
         for age,gain,lock,reason in [(90,.6,0,'stop'),(300,1.24,.99,'gain'),(390,1.8,1.,'stop'),
                                      (330,1.4,1.35,'pullback'),(315,1.5,1.,'spread')]:
             self.assertIn(reason,demo.adaptive_exit(age,gain,lock,.25 if reason=='spread' else .01,zone_plan=True))

@@ -879,7 +879,8 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         if extension:
             hold,target_r=extension
             candidate['structure_minutes']=zones.HORIZONS[hold][0]
-    quick=zone_plan and target_r==.39
+    quick=zone_plan and target_r==zones.FAST_TARGET
+    if quick:target=price_round(entry+direction*distance*target_r,info,buy)
     if adaptive is True or (zone_plan and not quick):
         if not zone_plan:target_r=2.0 if runner else 1.5
         # Include the permitted adverse fill and rounded stop in the planned reward.
@@ -902,7 +903,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     count=sized['approved_count']
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
     # Display metadata travels with the existing reservation, with no extra writes.
-    if target_r:group.update(exit_policy=zones.QUICK if quick else zones.POLICY if zone_plan else ADAPTIVE_EXIT,target_r=target_r)
+    if target_r:group.update(exit_policy=zones.FAST if quick else zones.POLICY if zone_plan else ADAPTIVE_EXIT,target_r=target_r)
     if extension:group.update(exit_policy=zones.STRUCTURE,structure_minutes=candidate['structure_minutes'])
     if zone_plan:
         group.update(zone_entry=bool(candidate.get('zone_entry')),zone_minutes=candidate.get('zone_minutes'),zone_context=candidate['zone_context'],
@@ -1138,9 +1139,10 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
         if type(limit) is not int or limit not in (MID_HOLD,RUNNER_HOLD):limit=HOLD
         protected=(runner and p.sl>0 and p.tp>0 and direction*(p.sl-p.price_open)>=.09*cost_distance
                    and movement>=.39*cost_distance and now-p.time<limit)
-        if group.get("exit_policy")==zones.QUICK:
+        fast=group.get("exit_policy")==zones.FAST
+        if fast or group.get("exit_policy")==zones.QUICK:
             cost_distance=group["initial_distance"]
-        structure=group.get("exit_policy")==zones.STRUCTURE
+        structure=group.get("exit_policy") in (zones.STRUCTURE,zones.LEGACY_STRUCTURE)
         structure_limit=zones.verified_limit(group) if structure else None
         zone_plan=structure or group.get("exit_policy")==zones.POLICY
         adaptive=zone_plan or group.get("exit_policy")==ADAPTIVE_EXIT
@@ -1192,12 +1194,13 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
             log("instant_demo_exit",detail)
         elif p.sl>0 and p.tp>0:
             # Trail only when it tightens the broker stop and remains outside freeze/stops levels.
-            if cost_distance>0 and movement>=(.40 if adaptive else .24)*cost_distance:
+            if cost_distance>0 and movement>=(.40 if adaptive else zones.FAST_START if fast else .24)*cost_distance:
                 if adaptive:
                     # More space at speed. Tighten again as the target approaches.
                     gain=movement/cost_distance
                     gap=.20 if gain>=group["target_r"]*.85 else .35 if gain>=.75 else .25
-                    if structure_limit:gap=zones.trail_gap(gain,group['target_r'])
+                    if structure_limit:gap=zones.trail_gap(gain,group['target_r'],group['exit_policy']==zones.LEGACY_STRUCTURE)
+                elif fast:gap=zones.FAST_GAP
                 else:gap=.30 if runner and movement>=.54*cost_distance else .15
                 proposed=price_round(current-direction*gap*cost_distance,info,not buy)
                 minimum=max(info.trade_stops_level,getattr(info,"trade_freeze_level",0))*info.point
