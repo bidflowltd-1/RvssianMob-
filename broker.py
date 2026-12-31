@@ -331,6 +331,62 @@ def pending_blockers(m,orders,expected=None,protected=()):
     if not hedging_demo(m,m.account_info(),expected):return rows
     return [o for o in rows if not manual_entry_pending(o) or o.ticket in protected]
 
+def demo_deal_totals(deals,start,end,lookup=None):
+    """Attribute today's cash flows to the position opener, including manual exits."""
+    owners={}
+    today=[]
+    for d in deals:
+        if d.type not in (0,1):
+            continue
+        if d.entry==0:
+            owners.setdefault(d.position_id,set()).add(d.magic)
+        if start<=d.time<=end:
+            today.append(d)
+    net=0.
+    by_bot={}
+    markets={}
+    for d in today:
+        pid=d.position_id
+        if pid not in owners and lookup and pid>0:
+            previous=lookup(position=pid)
+            owners[pid]={x.magic for x in previous or () if x.position_id==pid and x.type in (0,1) and x.entry==0}
+        if (pid<=0 or d.entry not in (0,1,3) or len(owners.get(pid,()))!=1):
+            raise RuntimeError('Cannot verify demo position ownership. Check MT5 history.')
+        owner=next(iter(owners[pid]))
+        if type(owner) is not int:
+            raise RuntimeError('Missing demo position owner.')
+        value=float(d.profit+d.swap+d.commission+d.fee)
+        net+=value
+        by_bot[owner]=by_bot.get(owner,0.)+value
+        symbols=markets.setdefault(owner,{})
+        symbols[d.symbol]=symbols.get(d.symbol,0.)+value
+        if not all(map(isfinite,(net,by_bot[owner],symbols[d.symbol]))):
+            raise RuntimeError('Invalid demo deal history.')
+    return net,by_bot,markets
+
+
+def demo_day(m,account,magic):
+    if not hedging_demo(m,m.account_info(),account):
+        raise RuntimeError('Separate budgets require a matching hedging demo account.')
+    now=datetime.now(timezone.utc)
+    start=now.replace(hour=0,minute=0,second=0,microsecond=0)
+    rows=m.history_deals_get(start,now)
+    if rows is None:
+        raise RuntimeError('Demo history unavailable.')
+    net,bots,markets=demo_deal_totals(rows,start.timestamp(),now.timestamp(),m.history_deals_get)
+    if not hedging_demo(m,m.account_info(),account) or datetime.now(timezone.utc).date()!=now.date():
+        raise RuntimeError('Account or UTC day changed during demo risk check.')
+    return net,bots.get(magic,0.),markets.get(magic,{})
+
+
+def demo_cash(status,net,own,risk_percent,bot_limit,account_limit,reserved,extra):
+    cash=_risk_budget(status,net,risk_percent,account_limit,reserved)
+    available=(status['balance']-net)*bot_limit/100+own-extra
+    if not isfinite(available) or available<=0:
+        raise RuntimeError('Bot daily loss budget exhausted.')
+    return min(cash,available)
+
+
 class MT5Broker:
     def __init__(self,symbol='XAUUSDm'):
         if symbol not in SUPPORTED_SYMBOLS:
@@ -360,6 +416,7 @@ class MT5Broker:
             raise RuntimeError(f'{symbol} is unavailable on the current account.')
         adapter=object.__new__(MT5Broker)
         adapter.mt5=self.mt5
+        adapter.demo_cap=getattr(self,'demo_cap',None)
         adapter.entry_gate=getattr(self,'entry_gate',None)
         adapter.symbol=symbol
         return adapter
@@ -400,11 +457,14 @@ class MT5Broker:
                 if not isfinite(total) or not isfinite(markets[symbol]):
                     raise RuntimeError('Invalid account deal history for the daily loss limit.')
         return total,markets
-    def occupied(self):
+    def occupied(self,expected=None):
         m=self.mt5
         positions=m.positions_get(symbol=self.symbol);orders=m.orders_get(symbol=self.symbol)
         if positions is None or orders is None:raise RuntimeError(f'Cannot read {self.symbol} exposure.')
-        return bool(positions or pending_blockers(m,orders))
+        if positions and expected and getattr(self,'demo_cap',None) and self.demo_cap(expected):
+            from instant_demo import verified_demo_positions
+            positions=verified_demo_positions(self,positions,expected)
+        return bool(positions or pending_blockers(m,orders,expected))
     def execute(self,direction,atr,risk_percent,daily_limit,max_lots,magic,dry_run=True,rules=None,
                 plan=None,expected_account=None,before_submit=None,scalp_demo=False,
                 equity_drawdown_limit=DEFAULT_EQUITY_DRAWDOWN_LIMIT,equity_drawdown_disarm=False,
@@ -420,19 +480,30 @@ class MT5Broker:
             raise RuntimeError(f'Terminal, account or {self.symbol} quote is not ready for trading.')
         if not _fresh_quote(tick):
             raise RuntimeError('A fresh valid broker quote is required.')
-        if self.occupied():raise RuntimeError(f'{self.symbol} already has an open position or pending order.')
+        if self.occupied(expected_account if not dry_run else None):raise RuntimeError(f'{self.symbol} already has an open position or pending order.')
         if scalp_demo:
             if not plan or self.symbol not in SUPPORTED_SYMBOLS or plan.get('symbol','XAUUSDm')!=self.symbol:
                 raise RuntimeError('Scalp requires a matching market setup.')
             self.check_demo(expected_account)
             validate_scalp_tick(tick,plan,direction)
         elif tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds the active strategy limit.')
+        cap=None
         if not dry_run and getattr(self,'entry_gate',None):
-            daily_limit=self.entry_gate(self,expected_account,magic,'limit',daily_limit)
-        day_net=self.day_net()
-        check_equity_drawdown(status,day_net,equity_drawdown_limit,equity_drawdown_disarm)
-        reserved=reserved_open_risk(m,extra_reserved_risk)
-        cash=_risk_budget(status,day_net,risk_percent,daily_limit,reserved)
+            if status.get('is_demo') and expected_account and getattr(self,'demo_cap',None):
+                cap=self.demo_cap(expected_account)
+            if cap is None:
+                daily_limit=self.entry_gate(self,expected_account,magic,'limit',daily_limit)
+        def available_cash(current):
+            if cap is None:
+                net=self.day_net()
+            else:
+                net,own,_=demo_day(m,expected_account,magic)
+            check_equity_drawdown(current,net,equity_drawdown_limit,equity_drawdown_disarm)
+            reserved=reserved_open_risk(m,extra_reserved_risk)
+            if cap is not None:
+                return demo_cash(current,net,own,risk_percent,daily_limit,cap,reserved,extra_reserved_risk)
+            return _risk_budget(current,net,risk_percent,daily_limit,reserved)
+        cash=available_cash(status)
         buy=direction==1;entry=float(tick.ask if buy else tick.bid)
         if plan:
             if not all(isfinite(v) for v in (*plan['zone'],plan['stop'],plan['target'])):
@@ -497,11 +568,8 @@ class MT5Broker:
                 raise RuntimeError('MT5 account or order permissions changed during order checking.')
             if scalp_demo:self.check_demo(expected_account)
             if reprice:
-                final_net=self.day_net()
-                check_equity_drawdown(final_status,final_net,equity_drawdown_limit,equity_drawdown_disarm)
-                reserved_now=reserved_open_risk(m,extra_reserved_risk)
-                check_cost(min(cash,_risk_budget(final_status,final_net,risk_percent,daily_limit,reserved_now)))
-            if self.occupied():raise RuntimeError('A position or pending order appeared during order checking.')
+                check_cost(min(cash,available_cash(final_status)))
+            if self.occupied(expected_account if not dry_run else None):raise RuntimeError('A position or pending order appeared during order checking.')
             final_tick=m.symbol_info_tick(self.symbol)
             if scalp_demo:validate_scalp_tick(final_tick,plan,direction,worst_entry)
             if not _fresh_quote(final_tick):

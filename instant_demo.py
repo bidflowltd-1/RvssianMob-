@@ -4,7 +4,7 @@ Called only by the existing serial MT5 owner; no independent MT5 connection.
 from math import ceil, floor, isfinite, isclose
 import time
 import instant_zones as zones
-from broker import select_filling, pending_blockers
+from broker import select_filling, pending_blockers, demo_day
 from instant_scalp import HORIZON, MID_HOLD, RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD, EXTRA_COST_R
 
 MAGIC = 526043
@@ -107,6 +107,16 @@ def manual_reservations(adapter,positions):
             risk[p.symbol]-=loss
         keys.add(manual_key(p))
     return keys,risk
+
+def verified_demo_positions(adapter,positions,account):
+    """Exclude only verified human positions. Broker sizing still reserves open risk."""
+    guard(adapter,account)
+    try:
+        keys,_=manual_reservations(adapter,positions)
+    except EntryWait:
+        return positions
+    return batch_positions(positions,keys)
+
 
 def batch_positions(positions,keys):
     """Only the unchanged manual snapshot used at sizing may coexist."""
@@ -632,6 +642,22 @@ def allocation_options(gold_share=None,auto_reduce=False):
         raise ValueError("Confirm whether smaller groups are allowed.")
     return dict(gold_share=gold_share,auto_reduce=auto_reduce)
 
+def demo_cap(state,account):
+    cap=state.get('demo_account_caps',{}).get(identity(account))
+    if cap is not None and (type(cap) is not int or cap not in (1,3,5)):
+        raise RuntimeError('Check the saved demo account safety limit.')
+    return cap
+
+
+def risk_totals(adapter,state,account):
+    cap=demo_cap(state,account)
+    if cap is None:
+        net,markets=daily_totals(adapter)
+        return net,markets,{}
+    net,own,markets=demo_day(adapter.mt5,account,MAGIC)
+    return net,markets,dict(bot_net=own,account_cap=cap)
+
+
 def daily_totals(adapter):
     if hasattr(adapter,'day_totals'):
         return adapter.day_totals()
@@ -666,6 +692,15 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
                           reserved_risk=inputs.get('reserved_risk',0))
             remaining=result['daily_allowance']+inputs['realized']
             remaining-=inputs.get("reserved_risk",0)
+            if 'account_cap' in inputs:
+                account_left=opening*inputs['account_cap']/100+inputs['realized']-inputs['reserved_risk']
+                bot_left=opening*effective/100+inputs['bot_net']-inputs['bot_reserved']
+                if not all(map(isfinite,(account_left,bot_left))):
+                    raise RuntimeError('Invalid demo budget.')
+                remaining=min(bot_left,account_left)
+                result.update(bot_remaining=max(0.,bot_left),account_remaining=max(0.,account_left),
+                              day_net=inputs['bot_net'],account_net=inputs['realized'],
+                              budget_scope='Account safety' if account_left<=bot_left else 'Instant')
             if gold_share is not None:
                 totals=inputs.get('market_totals')
                 if symbol not in CONTRACTS or totals is None or None in totals:
@@ -896,13 +931,20 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         # Include the permitted adverse fill and rounded stop in the planned reward.
         target=price_round(worst+direction*target_r*abs(worst-stop),info,buy)
         if not extension and not quick:hold=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
-    realized,totals=daily_totals(adapter)
+    realized,totals,split=risk_totals(adapter,state,account)
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,realized)
     inputs['market_totals']=totals
+    if split:
+        inputs.update(split,bot_reserved=reserved)
     reserved+=sum(manual_risk.values())
     inputs["reserved_risk"]=reserved
-    inputs["own_reserved"]=manual_risk[adapter.symbol]
+    inputs["own_reserved"]=0. if split else manual_risk[adapter.symbol]
     sized=size_result(inputs,**options,symbol=adapter.symbol,demo_budget=demo_budget,gold_share=gold_share,auto_reduce=auto_reduce,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
+    if split and sized.get("daily_exhausted"):
+        scope=sized['budget_scope']
+        raw=(a.balance-realized)*split['account_cap']/100+realized if scope=='Account safety' else sized['daily_allowance']+split['bot_net']
+        if raw>0:return scope+' budget reserved by open positions.'
+        raise RuntimeError(scope+' daily loss limit reached.')
     if reserved and sized.get("daily_exhausted") and sized["daily_allowance"]+realized>0:
         return "Daily loss budget reserved by open positions."
     if sized.get('daily_exhausted'):raise RuntimeError("Daily demo loss budget exhausted.")

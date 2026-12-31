@@ -64,7 +64,12 @@ def hub_wait(adapter,account):
         return 'Waiting for Instant positions or order confirmation.'
     pending=state.get('hub_receipts',{}).get(key)
     protected=(pending.get('order'),) if pending else ()
-    positions,orders=instant_demo.entry_portfolio(adapter,account,protected)
+    def inventory():
+        positions,orders=instant_demo.entry_portfolio(adapter,account,protected)
+        if positions and instant_demo.demo_cap(state,account):
+            positions=instant_demo.verified_demo_positions(adapter,positions,account)
+        return positions,orders
+    positions,orders=inventory()
     if pending:
         order=pending.get('order')
         if not order:return 'Uncertain broker submission. Inspect MT5 before further entries.'
@@ -83,7 +88,7 @@ def hub_wait(adapter,account):
                         or abs(sum(d.volume for d in ins)-sum(d.volume for d in outs))>1e-8):
                     return 'Waiting for full broker closure confirmation.'
             adapter.check_demo(account)
-            positions,orders=instant_demo.entry_portfolio(adapter,account,protected)
+            positions,orders=inventory()
             if not positions and not orders:
                 del state['hub_receipts'][key]
                 try:write_state()
@@ -190,7 +195,7 @@ def update_size_cache(account):
                 info=m.symbol_info(symbol)
                 if not info or info.currency_base!=base or info.currency_profit!='USD':continue
                 tick=instant_demo.quote(ad,now)
-                if realized is None:realized,totals=instant_demo.daily_totals(broker)
+                if realized is None:realized,totals,split=instant_demo.risk_totals(broker,state,account)
                 estimates=[]
                 for direction in ([sample['direction']] if sample.get('direction') in (1,-1) else [1,-1]):
                     buy=direction==1
@@ -207,6 +212,9 @@ def update_size_cache(account):
                         if not 0<risk<float('inf'):raise ValueError('Unknown reserved risk.')
                         reserved+=risk
                         if instant_demo.group_symbol(group)==symbol:own+=risk
+                if split:
+                    inputs.update(split,bot_reserved=reserved-sum(manual_risk.values()))
+                    own-=manual_risk[symbol]
                 inputs.update(market_totals=totals,reserved_risk=reserved,own_reserved=own)
                 items[symbol]=dict(inputs=inputs,stamp=sample['stamp'])
             except Exception:continue
@@ -428,6 +436,52 @@ def instant_receipts(groups):
                                 for r in receipts])
     return latest
 
+def demo_risk_report(pair,trades):
+    cap=instant_demo.demo_cap(state,pair)
+    report=dict(cap=cap,standard=state['daily_limit'])
+    row=trades.get('daily_realized') if trades else None
+    now=time.time()
+    if (not row or not row.get('owners') or not 0<=now-row['captured_at']<=20
+            or now//86400!=row['captured_at']//86400):
+        return report
+    opening=row['balance']-row['net']
+    if opening<=0:return report
+    report.update(opening=opening,net=row['net'],owners=row['owners'])
+    return report
+
+
+def set_demo_cap(body):
+    context=demo_history_context(account_trades)
+    pair=account_trades.get('account'),account_trades.get('server')
+    cap=body.get('cap')
+    if (not context or body.get('account')!=context['account'] or
+            'cap' not in body or 'previous' not in body or
+            body['previous']!=instant_demo.demo_cap(state,pair) or
+            (cap is not None and (type(cap) is not int or cap not in (1,3,5))) or
+            body.get('confirm')!=f'DEMO-{cap or 0}'):
+        raise ValueError('Refresh Engine Hub and confirm the demo account and safety limit.')
+    if cap and not account_trades.get('hedging_demo'):
+        raise ValueError('Separate budgets require an MT5 hedging demo account.')
+    if (state.get('armed') or state.get('live') or instant_demo_arm or demo_arm or
+            state.get('instant_demo_resume') or state.get('hub_receipts',{}).get(context['account']) or
+            account_trades.get('total_positions')!=0 or account_trades.get('total_orders')!=0):
+        raise ValueError('Disarm all engines and wait for a flat account and confirmed orders.')
+    if 'opening' not in demo_risk_report(pair,account_trades):
+        raise ValueError('Wait for verified daily demo history.')
+    old=state.get('demo_account_caps')
+    updated=dict(old or {})
+    if cap is None:updated.pop(context['account'],None)
+    else:updated[context['account']]=cap
+    state['demo_account_caps']=updated
+    try:write_state()
+    except Exception:
+        if old is None:state.pop('demo_account_caps',None)
+        else:state['demo_account_caps']=old
+        raise
+    size_cache.pop(context['account'],None)
+    return dict(ok=True)
+
+
 def instant_daily_guard(account,options):
     """Advisory preflight only. The execution worker checks MT5 again at entry."""
     trades=account_trades
@@ -446,6 +500,20 @@ def instant_daily_guard(account,options):
     currency=trades.get('currency','')
     reason=(f"Daily loss limit reached. Account net {row['net']:.2f} {currency} against a "
             f"{allowance:.2f} {currency} limit ({percent:g}%). Manual trades count. Resets at 00:00 UTC.")
+    cap=instant_demo.demo_cap(state,account)
+    if cap:
+        if not row.get('owners'):
+            return dict(blocked=True,reason='Waiting for verified demo position owners.',unverified=True)
+        own=row['owners'][2]
+        account_allowance=(row['balance']-row['net'])*cap/100
+        safety=max(0.,account_allowance+row['net'])
+        bot_left=max(0.,allowance+own)
+        reason=('Account safety limit reached. Includes manual trades.' if not safety else
+                'Instant daily loss limit reached.' if not bot_left else '')
+        return dict(blocked=bool(reason),reason=reason,currency=currency,percent=percent,
+                    allowance=allowance,remaining=bot_left,account_remaining=safety,
+                    account_cap=cap,net=row['net'],instant=own,manual=row['owners'][3],
+                    other=row['net']-own-row['owners'][3],captured_at=stamp)
     return dict(blocked=remaining<=0,reason=reason if remaining<=0 else '',currency=currency,
                 allowance=allowance,remaining=remaining,percent=percent,
                 **{k:row[k] for k in ('captured_at','net','manual','instant','other')})
@@ -1322,6 +1390,7 @@ def worker(symbol,stop=None):
         try:
             if broker is None:broker=MT5Broker(symbol)
             broker.entry_gate=hub_gate
+            broker.demo_cap=lambda pair:instant_demo.demo_cap(state,pair)
             # Always give the broker's urgent lane the first check, including
             # when a 90-day account history refresh is due.
             status=priority.checkpoint(force=True)
@@ -1846,6 +1915,7 @@ class Handler(BaseHTTPRequestHandler):
                        and 0<=time.time()-metrics.get('updated_at',0)<=20)
                 entitled=premium()
                 self.reply(200,dict(account=key,markets=meters if entitled else {},connected=bool(a.get('connected') and snapshot.get('connection')=='connected'),
+                    demo_risk=demo_risk_report((a.get('account'),a.get('server')),metrics if fresh else None) if a.get('is_demo') else None,
                     demo=bool(a.get('is_demo')),allowed=bool(a.get('trade_allowed')),currency=a.get('currency'),
                     main=bool(state['armed']),broker=bool(state['live']),main_demo=bool(state.get('hub_demo')==key and state['live']),
                     main_reason=(snapshot.get('decision') or {}).get('reason'),symbols=snapshot.get('execution_symbols'),
@@ -1938,7 +2008,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200,{'remembered':action=='start'})
                 return
             # Dashboard authorization is checked above. Verify the mobile identity again on every write.
-            protected = self.path in ('/api/demo-review','/api/studio','/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
+            protected = self.path in ('/api/demo-risk','/api/demo-review','/api/studio','/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
             protected |= self.path in ('/api/instant-demo','/api/hub-main') and body.get('armed') is True
             protected |= self.path=='/api/scalp-demo' and body.get('variant') is not None
             # The membership connector is machine-to-machine and never a browser feature.
@@ -1951,6 +2021,10 @@ class Handler(BaseHTTPRequestHandler):
             if (protected or (proxied and not stop_only)) and not (
                     mobile_controls.desktop(self) or mobile_controls.private_owner(self,write=True)):
                 self.reply(403,{'error':'Use the host dashboard or its private HTTPS link with the host owner’s Tailscale account.'});return
+            if self.path=='/api/demo-risk':
+                with lock:result=set_demo_cap(body)
+                self.reply(200,result)
+                return
             if self.path=='/api/demo-review':
                 with lock:
                     result=update_demo_history(body)
