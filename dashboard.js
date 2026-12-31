@@ -1797,8 +1797,12 @@ function mt5Label(type){
 function connectedType(r){
   return r?.connection==='connected'&&r.account?.connected?r.account.account_type:'unknown';
 }
+function stopAdjustmentText(change){
+  return 'Adaptive SL '+change.original+' → '+change.adjusted+' · '+change.minutes+'m swing '+change.pivot+
+    ' · estimated batch risk $'+change.initial_loss.toFixed(2)+' → $'+change.loss.toFixed(2);
+}
 function usdSummary(p){
-  return 'Fixed '+p.lots+' lots per position · $'+p.batch+' per batch · $'+p.daily+' shared daily loss limit including floating losses. Actual losses can exceed estimates.';
+  return 'Fixed '+p.lots+' lots per position · $'+p.batch+' per batch · $'+p.daily+' shared daily loss limit including floating losses. Adaptive SL '+(p.adaptive_sl?'on':'off')+'. Actual losses can exceed estimates.';
 }
 function reviewRealScalper(engine,account,manage=false){
   const a=botRuntime?.account,s=botSettings;
@@ -2025,6 +2029,7 @@ async function refresh(background=false){
       $('usdMode').value=s.fixed_usd?'fixed':'percent';
       $('usdLots').value=s.fixed_usd?.lots??0.01;
       $('usdBatch').value=s.fixed_usd?.batch??3;
+      $('usdAdaptiveSL').checked=Boolean(s.fixed_usd?.adaptive_sl);
       $('usdDaily').value=s.fixed_usd?.daily??'';
       setText('usdScope','Main · Scalp · Instant on '+$('usdControls').dataset.account);
       showUsdFields();
@@ -2118,6 +2123,7 @@ function renderEvents(events){
         add(`${pattern.matches} independent historical matches · ${(100*pattern.target_rate).toFixed(1)}% targets · model ${d.model_version||'—'}`);
         for(const example of pattern.examples||[])add(`Matched ${stamp(example.time)} · ${example.outcome} · ${example.net_r.toFixed(2)} R`);
       }
+      if(d.stop_adjustment)add(stopAdjustmentText(d.stop_adjustment));
       if(d.request)add(`Requested ${d.request.volume} lots at ${priceText(d.symbol,d.request.price)} · SL ${priceText(d.symbol,d.request.sl)} · TP ${priceText(d.symbol,d.request.tp)}`);
       if(d.order||d.deal)add(`MT5 order ${d.order||'—'} · deal ${d.deal||'—'} · status ${d.retcode} · fill ${priceText(d.symbol,d.fill_price)}`);
       div.append(more);return div;
@@ -2133,6 +2139,7 @@ function renderEvents(events){
           const line=document.createElement('p');
           line.textContent=[request.symbol,request.volume+' lots','Price '+request.price,
             request.sl?'SL '+request.sl:'',request.tp?'TP '+request.tp:''].filter(Boolean).join(' · ');
+          if(d.stop_adjustment)line.textContent+=' · '+stopAdjustmentText(d.stop_adjustment);
           div.append(line);
         }
         if(Object.values(d).some(v=>v&&typeof v==='object')){
@@ -2170,6 +2177,7 @@ function renderEvents(events){
         }
       }
     }
+    if(d.stop_adjustment)add('p',stopAdjustmentText(d.stop_adjustment));
     if(d.request)add('p',`Requested entry ${d.request.price} · stop ${d.request.sl} · target ${d.request.tp} · ${d.request.volume} lots`);
     if(d.mode==='live')add('p',`MT5 status ${d.retcode} · order ${d.order||'—'} · deal ${d.deal||'—'} · fill ${d.fill_price??'—'} · ${d.broker_comment||''}`);
     div.append(more);
@@ -2247,7 +2255,7 @@ function showUsdFields(){
   $('usdFields').hidden=!enabled;
   $('percentFields').hidden=enabled;
 }
-$('usdMode')?.addEventListener('change',()=>{riskDraftDirty=true;riskDraftRevision++;showUsdFields();});
+for(const id of ['usdMode','usdAdaptiveSL'])$(id)?.addEventListener('change',()=>{riskDraftDirty=true;riskDraftRevision++;showUsdFields();});
 for(const id of ['risk','daily','lots','drawdown','usdLots','usdBatch','usdDaily'])$(id)?.addEventListener('input',()=>{riskDraftDirty=true;riskDraftRevision++;});
 $('drawdownDisarm')?.addEventListener('change',()=>{riskDraftDirty=true;riskDraftRevision++;});
 $('save').onclick=async()=>{
@@ -2258,7 +2266,7 @@ $('save').onclick=async()=>{
     const extra={};
     if(!$('usdControls').hidden){
       const fixed=$('usdMode').value==='fixed';
-      const p=fixed?{lots:+$('usdLots').value,batch:+$('usdBatch').value,daily:+$('usdDaily').value}:null;
+      const p=fixed?{lots:+$('usdLots').value,batch:+$('usdBatch').value,daily:+$('usdDaily').value,adaptive_sl:$('usdAdaptiveSL').checked}:null;
       if(fixed&&(!(p.lots>0)||!(p.batch>0)||!(p.daily>=p.batch)))throw Error('Enter positive lots and a daily USD limit at least as large as one batch.');
       if(fixed||botSettings?.fixed_usd){
         extra.usd_account=$('usdControls').dataset.account;
@@ -2579,7 +2587,8 @@ function sizingMoney(value,currency){
 function drawSizeResult(id,r,o,historical=null){
   const cash=n=>sizingMoney(n,r?.currency);
   const count=r?.approved_count??o.count;
-  const status=count===0?'Blocked':count<o.count?'Reduced to '+count:'Full group fits';
+  const adaptive=r?.fixed_usd?.adaptive_sl&&r.requested_stop_loss>r.group_risk_budget;
+  const status=count===0?(adaptive?'Original stop over budget · swing check at entry':'Blocked'):count<o.count?'Reduced to '+count:'Full group fits';
   setText(id+'Budget',r?.affordable==null?'Waiting for broker estimates':[
     r.allocation==null?'Shared budget':'Market remaining '+cash(r.market_remaining)+' of '+cash(r.allocation),
     'Daily budget '+cash(r.daily_allowance)+' · Remaining '+cash(r.daily_remaining),
@@ -2597,7 +2606,7 @@ function drawSizeResult(id,r,o,historical=null){
   const lots=n=>Number(n.toFixed(8));
   const requested=r.requested_each==null?'Automatic sizing':'Requested: '+lots(r.requested_each)+' × '+o.count+' = '+lots(r.requested_total)+' lots';
   const approved=r.volume==null?'Ceiling only: '+lots(r.ceiling)+' each · fresh quote history needed':
-    r.volume===0?'Entry blocked · 0 lots':'Estimated approval: '+lots(r.volume)+' × '+count+' = '+lots(r.total)+' lots';
+    r.volume===0?(adaptive?'Original SL exceeds batch limit':'Entry blocked · 0 lots'):'Estimated approval: '+lots(r.volume)+' × '+count+' = '+lots(r.total)+' lots';
   const old=r.volume==null&&historical;
   setText(id,requested+' · '+approved+(old?' · Last verified: '+old.volume+' each / '+old.total+' total lots (historical)':''));
   setText(id+'Reason','Limiting rule: '+r.reason);
@@ -2662,7 +2671,9 @@ function previewLots(changed=false){
     setText('instantDailyPresetInfo','Edit fixed lots and USD limits in Settings → Risk limits.');
     setText('instantRiskPolicy',usdSummary(instantData.demo.fixed_usd));
   }
-  setText('sizeNote',error||'Estimated volume uses fresh broker stop distances and account risk; actual volume is recalculated at entry.');
+  setText('sizeNote',error||(instantData?.demo?.fixed_usd?.adaptive_sl?
+    'Preview uses the original stop. Adaptive SL checks the latest swing when a signal qualifies.':
+    'Estimated volume uses fresh broker stop distances and account risk; actual volume is recalculated at entry.'));
   const match=$('instantMatchGroup');
   match.hidden=o.sizing!=='fixed'||o.max_lot===null||o.auto_group;
   match.disabled=instantPending||Boolean(instantData?.demo?.armed)||!(o.max_lot>0&&Math.max(o.count,o.btc_count)*o.max_lot<=(instantData?.demo?.max_group_lots??1)+1e-9);
@@ -3358,7 +3369,7 @@ function drawInstant(data){
   $('instantGroupRisk').max=$('instantDailyRisk').max=String(demo.max_risk_percent??1);
   previewLots(resetSizing);
   const lines=(demo.recent||[]).map(r=>{
-    return stamp(r.time)+' · '+(r.symbol||'XAUUSDm')+' · '+r.sent+' / '+r.count+' submissions · '+(r.sized?.requested_count>r.count?'Reduced from '+r.sized.requested_count+' · ':'')+(r.studio_reason?'Chart Studio · ':r.triangle_close?'M2 triangle · ':'')+(r.timed_exits?.length?r.timed_exits.map(x=>x.seconds+'s · '+x.reason).join(' / ')+' · ':'')+(r.target_r?(r.zone_entry?'Zone recovery':r.planned_stop?'Adaptive zones':'Adaptive TP')+' · '+r.target_r+'R · '+r.hold_seconds+'s max · ':r.profile==='superficial'?'Superficial · '+r.hold_seconds+'s max · ':r.runner?'Extended target · ':'Standard target · ')+(r.sized?(r.sized.requested_each==null?'':'Requested '+r.sized.requested_each+' each · ')+r.sized.volume+' approved each · '+r.sized.total+' planned group lots · '+r.sized.reason+(Number.isFinite(r.sized.estimated_stop_loss)?' · Planned SL '+sizingMoney(r.sized.estimated_stop_loss,r.sized.currency):'')+' · ':'')+(r.status==='complete'?(r.entry_wait?(r.sent?'Partial group · ':'No submission · ')+r.entry_wait:'Batch submitted'):r.status==='awaiting_confirmation'?'Awaiting broker receipt confirmation':'Needs reconciliation');
+    return stamp(r.time)+' · '+(r.symbol||'XAUUSDm')+' · '+r.sent+' / '+r.count+' submissions · '+(r.stop_adjustment?stopAdjustmentText(r.stop_adjustment)+' · ':'')+(r.sized?.requested_count>r.count?'Reduced from '+r.sized.requested_count+' · ':'')+(r.studio_reason?'Chart Studio · ':r.triangle_close?'M2 triangle · ':'')+(r.timed_exits?.length?r.timed_exits.map(x=>x.seconds+'s · '+x.reason).join(' / ')+' · ':'')+(r.target_r?(r.zone_entry?'Zone recovery':r.zone_entry!=null?'Adaptive zones':'Adaptive TP')+' · '+r.target_r+'R · '+r.hold_seconds+'s max · ':r.profile==='superficial'?'Superficial · '+r.hold_seconds+'s max · ':r.runner?'Extended target · ':'Standard target · ')+(r.sized?(r.sized.requested_each==null?'':'Requested '+r.sized.requested_each+' each · ')+r.sized.volume+' approved each · '+r.sized.total+' planned group lots · '+r.sized.reason+(Number.isFinite(r.sized.estimated_stop_loss)?' · Planned SL '+sizingMoney(r.sized.estimated_stop_loss,r.sized.currency):'')+' · ':'')+(r.status==='complete'?(r.entry_wait?(r.sent?'Partial group · ':'No submission · ')+r.entry_wait:'Batch submitted'):r.status==='awaiting_confirmation'?'Awaiting broker receipt confirmation':'Needs reconciliation');
   });
   if(!lines.length)lines.push('No entry attempts yet.');
   updateParagraphs($('instantHistory'),lines);

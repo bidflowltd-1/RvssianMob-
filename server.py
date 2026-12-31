@@ -781,7 +781,7 @@ def instant_status():
         report['timing']=report['market_timing']['XAUUSDm']
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=day_limit)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','target_r','triangle_close','studio_reason','timed_exits','zone_entry','planned_stop','planned_target')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','target_r','triangle_close','studio_reason','timed_exits','zone_entry','planned_stop','planned_target','stop_adjustment')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):

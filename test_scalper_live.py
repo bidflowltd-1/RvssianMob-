@@ -9,6 +9,13 @@ import test_demo_execution as scalp
 from broker import MT5Broker, check_scalper
 
 
+def swing_bars(stamp,price,minutes=1):
+    period=minutes*60
+    return [dict(time=int(stamp)//period*period-(16-i)*period,
+                 low=price-(.65 if i==12 else .2),high=price+(.65 if i==12 else .2),close=price)
+            for i in range(17)]
+
+
 class LiveScalpers(unittest.TestCase):
     def setUp(self):
         self.state=dict(server.DEFAULT,live=False,armed=False,risk_percent=.25,daily_limit=1,
@@ -61,6 +68,94 @@ class LiveScalpers(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'Uncertain'):send()
         self.assertEqual(len(m.sent),1)
         self.assertTrue(server.demo_arm and server.instant_demo_arm and self.state['armed'])
+
+    def test_main_and_scalp_keep_lots_and_targets_with_structural_stop(self):
+        from broker import fixed_usd
+        t=scalp.DemoChecks()
+        self.addCleanup(t.doCleanups)
+        t.setUp()
+        m=t.m
+        vars(m.account).update(trade_mode=2,balance=40,equity=40,currency='USD')
+        policy=dict(lots=.01,batch=3,daily=4,adaptive_sl=True)
+        self.state.update(fixed_usd_accounts={'Exness-test:123':policy},live=True,armed=True)
+        t.state=self.state
+        main=t.b
+        main.usd_policy=lambda status:fixed_usd(self.state,status)
+        main.real_authority=server.real_authority
+        server.real_session.update(identity=server.real_identity(main.status()))
+        m.copy_rates_from_pos=Mock(side_effect=lambda s,f,start,n:swing_bars(3651,100,f))
+        t.plan.update(stop=96)
+        for plan in (None,t.plan):
+            order=main.execute(1,3,.25,1,1,self.state['magic'],dry_run=False,expected_account=t.account,plan=plan)
+            self.assertLessEqual(order['stop_adjustment']['loss'],3.0000001)
+            self.assertEqual(order['stop_adjustment']['minutes'],15 if plan else 60)
+        t.b=self.authorize(main,'Scalp')
+        t.attempt()
+        self.assertEqual(len(m.sent),3)
+        self.assertEqual(t.plan['stop'],96)
+        for row in m.sent:
+            self.assertEqual(row['volume'],.01)
+            self.assertTrue(96<row['sl']<99.35)
+        self.assertEqual(m.sent[-1]['tp'],102)
+
+    @patch('time.time',return_value=instant.NOW)
+    def test_structural_instant_batches(self,clock):
+        for direction in (1,-1):
+            ad=self.instant_adapter()
+            m=ad.mt5
+            vars(m.a).update(balance=40,equity=40)
+            m.DEAL_TYPE_BUY,m.DEAL_TYPE_SELL=0,1
+            m.history_deals_get=lambda *args,**kw:[] if args else m.deals
+            m.TIMEFRAME_M1=1
+            bars=swing_bars(instant.NOW,2000)
+            m.copy_rates_from_pos=lambda *args:bars
+            policy=dict(lots=.01,batch=3,daily=4,adaptive_sl=True)
+            key=instant.identity(instant.ACCOUNT)
+            self.state.update(fixed_usd_accounts={key:policy},instant_demo_ledger={})
+            price=m.tick.ask if direction==1 else m.tick.bid
+            c=dict(symbol=ad.symbol,account=key,stamp=instant.NOW,direction=direction,price=price,distance=2.)
+            def send():
+                return instant_demo.run(ad,instant.ACCOUNT,c,instant.NOW-1,2,self.state,Mock(),Mock(),
+                                        now=instant.NOW,independent=True)
+            field='low' if direction==1 else 'high'
+            previous=bars[-1][field]
+            bars[-1][field]=2000-direction
+            with self.assertRaises(instant_demo.EntryWait):send()
+            bars[-1][field]=previous
+            self.assertFalse(m.sent)
+            send()
+            self.assertEqual(len(m.sent),2)
+            group=self.state['instant_demo_ledger'][key]['groups'][0]
+            change=group['stop_adjustment']
+            self.assertGreater(change['initial_loss'],3)
+            self.assertLessEqual(group['sized']['estimated_stop_loss'],3.0000001)
+            self.assertGreater(group['sized']['estimated_stop_loss'],2.97)
+            self.assertGreater(direction*(change['pivot']-change['adjusted']),.05)
+            for row in m.sent:
+                self.assertEqual(row['sl'],change['adjusted'])
+                self.assertEqual(row['volume'],.01)
+                self.assertAlmostEqual(row['tp'],instant_demo.price_round(price+direction*.78,m.info,direction==1))
+
+    def test_stop_fit_fails_closed_and_never_tightens_a_fitting_stop(self):
+        from broker import fit_batch_stop, NoStructuralStop, recheck_structure
+        m=instant.Fake()
+        m.TIMEFRAME_M1=1
+        policy=dict(lots=.01,batch=3,daily=4,adaptive_sl=True)
+        bars=swing_bars(instant.NOW,2000)
+        m.copy_rates_from_pos=Mock(return_value=bars)
+        def fit(stop=1998,**kw):
+            return fit_batch_stop(m,'XAUUSDm',m.info,m.tick,1,stop,2000.3,policy,2,1,**kw)
+        self.assertEqual(fit(1999.1),(1999.1,None))
+        m.copy_rates_from_pos.assert_not_called()
+        with self.assertRaises(NoStructuralStop):fit(boundary=1998.5)
+        bars[-1]['time']-=60
+        with self.assertRaises(NoStructuralStop):fit()
+        bars[-1]['time']+=60
+        _,details=fit()
+        bars[-1]['low']=1999
+        with self.assertRaises(NoStructuralStop):recheck_structure(m,'XAUUSDm',m.tick,1,details)
+        policy['adaptive_sl']=False
+        self.assertEqual(fit(),(1998,None))
 
     def test_fixed_usd_main_and_scalp(self):
         from broker import fixed_usd

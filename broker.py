@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from core import Bar
 from training import closed_rates,H1_HISTORY
-from math import ceil, isfinite, isclose
+from math import ceil, floor, isfinite, isclose
 from pathlib import Path
 import json
 import time
@@ -141,9 +141,10 @@ def check_equity_drawdown(status, net, limit, disarm=False):
     return drawdown
 
 def validate_fixed_usd(policy,max_lots):
-    if not isinstance(policy,dict) or set(policy)!={'lots','batch','daily'}:
+    if (not isinstance(policy,dict) or set(policy)-{'adaptive_sl'}!={'lots','batch','daily'}
+            or type(policy.get('adaptive_sl',False)) is not bool):
         raise ValueError('Enter fixed lots and both USD limits.')
-    if any(not _finite(v) or v<=0 for v in policy.values()):
+    if any(not _finite(policy[k]) or policy[k]<=0 for k in ('lots','batch','daily')):
         raise ValueError('Fixed lots and USD limits must be positive numbers.')
     if not _finite(max_lots) or policy['lots']>min(max_lots,1.) or round(policy['lots'],8)!=policy['lots']:
         raise ValueError('Fixed lots exceed the account or 1 lot position ceiling.')
@@ -159,6 +160,92 @@ def fixed_usd(settings,status):
     if key not in profiles:return None
     if status.get('currency')!='USD':raise ValueError('Fixed dollar sizing requires a USD account.')
     return validate_fixed_usd(profiles[key],settings['max_lots'])
+
+
+class NoStructuralStop(RuntimeError):
+    """A fresh signal is required before reconsidering this setup."""
+
+
+def stop_structure(m,symbol,minutes,tick,direction):
+    """Confirm a two-sided pivot with closed bars. The open bar can veto it."""
+    period=minutes*60
+    try:
+        frame=getattr(m,f'TIMEFRAME_M{minutes}' if minutes<60 else 'TIMEFRAME_H1')
+        bars=m.copy_rates_from_pos(symbol,frame,0,17)
+        if bars is None or len(bars)!=17:raise ValueError
+        current=int(tick.time)//period*period
+        for i,bar in enumerate(bars):
+            stamp=_bar_value(bar,'time',0)
+            high,low,close=(_bar_value(bar,k,j) for k,j in [('high',2),('low',3),('close',4)])
+            if (stamp!=current-(16-i)*period or not all(_finite(x) for x in (high,low,close))
+                    or not 0<low<=close<=high):raise ValueError
+        typical,_=typical_conditions_from_bars(bars[:-1])
+        if not typical:raise ValueError
+    except Exception as exc:
+        raise NoStructuralStop('Adaptive SL needs fresh, continuous candle history.') from exc
+    # Transform highs so buys and sells use the same strict pivot test.
+    values=[direction*(_bar_value(b,'low',3) if direction==1 else _bar_value(b,'high',2)) for b in bars]
+    for i in range(13,3,-1):
+        if values[i]<min(values[i-2:i]+values[i+1:i+3]):
+            if min(*values[i+1:],direction*tick.bid)<=values[i]:break
+            return direction*values[i],typical,current
+    raise NoStructuralStop('Adaptive SL found no intact confirmed swing.')
+
+
+def fit_batch_stop(m,symbol,info,tick,direction,original,worst,policy,count,minutes,
+                   *,boundary=None,spread_multiple=5,scale_minimum=False):
+    """Keep the widest affordable tick outside the buffered invalidation level."""
+    if not policy or not policy.get('adaptive_sl'):return original,None
+    buy=direction==1
+    side=m.ORDER_TYPE_BUY if buy else m.ORDER_TYPE_SELL
+    lots=policy['lots']
+    fees=expected_trade_costs(m,symbol,info,buy,lots)
+    def cost(price):
+        def loss(volume):
+            pnl=m.order_calc_profit(side,symbol,volume,worst,price)
+            if not _finite(pnl) or pnl>=0:raise NoStructuralStop('Adaptive SL risk estimate unavailable.')
+            return -pnl
+        amount=loss(lots)
+        if scale_minimum and lots!=info.volume_min:
+            amount=max(amount,loss(info.volume_min)*lots/info.volume_min)
+        return (amount+fees)*count
+    initial=cost(original)
+    if initial<=policy['batch']+1e-12:return original,None
+    pivot,typical,bar=stop_structure(m,symbol,minutes,tick,direction)
+    step=float(info.trade_tick_size)
+    spread=tick.ask-tick.bid
+    entry=tick.ask if buy else tick.bid
+    # MT5 candles are bid prices. Short stops trigger on ask.
+    edge=pivot if buy else pivot+spread
+    if boundary is not None:
+        edge=min(edge,boundary) if buy else max(edge,boundary)
+    buffer=max(step,spread,.15*typical)
+    required=max(direction*(entry-edge)+buffer,spread_multiple*spread,
+                 spread+max(info.trade_stops_level*info.point,step),.5*typical)
+    limit=entry-direction*required
+    start=round(original/step)
+    end=floor(direction*limit/step+1e-9)
+    last=end-direction*start
+    def price(n):return round((start+direction*n)*step,info.digits)
+    if last<1 or cost(price(last))>policy['batch']+1e-12:
+        raise NoStructuralStop('Batch limit would put the stop inside protected structure. Entry skipped.')
+    lo,hi=1,last
+    while lo<hi:
+        mid=(lo+hi)//2
+        if cost(price(mid))<=policy['batch']+1e-12:hi=mid
+        else:lo=mid+1
+    adjusted=price(lo)
+    if direction*(adjusted-original)<=0 or direction*(entry-adjusted)+1e-10<required:
+        raise NoStructuralStop('No valid structural stop on the broker tick grid.')
+    return adjusted,dict(original=original,adjusted=adjusted,pivot=pivot,minutes=minutes,
+                         bar=bar,initial_loss=initial,loss=cost(adjusted),buffer=buffer)
+
+
+def recheck_structure(m,symbol,tick,direction,details):
+    if not details:return
+    pivot,_,bar=stop_structure(m,symbol,details['minutes'],tick,direction)
+    if (bar!=details['bar'] or pivot!=details['pivot'] or tick.ask-tick.bid>details['buffer']+1e-10):
+        raise NoStructuralStop('Market structure or spread changed before submission.')
 
 
 def usd_remaining(policy,status,net,reserved=0.):
@@ -614,6 +701,7 @@ class MT5Broker:
             if min(direction*(market_exit-stop),direction*(target-market_exit))<minimum:
                 raise RuntimeError('Stop or target violates broker minimum distance.')
         check_levels(tick)
+        adjustment=None
         def stop_cost(lots):
             pnl=m.order_calc_profit(side,self.symbol,lots,worst_entry,stop)
             if not _finite(pnl) or pnl>=0:
@@ -631,6 +719,20 @@ class MT5Broker:
             volume=round(minvol+floor((raw-minvol)/symbol.volume_step+1e-9)*symbol.volume_step,8)
         if not minvol<=volume<=min(max_lots,symbol.volume_max):
             raise RuntimeError('Rounded volume exceeds the allowed lot limits.')
+        if policy and policy.get('adaptive_sl'):
+            minutes=1 if scalp_demo else 15 if plan else 60
+            boundary=(min(plan['zone']) if buy else max(plan['zone'])) if plan else None
+            try:
+                stop,adjustment=fit_batch_stop(m,self.symbol,symbol,tick,direction,stop,worst_entry,
+                    policy,1,minutes,boundary=boundary,spread_multiple=10 if scalp_demo else 5)
+            except NoStructuralStop as exc:
+                if scalp_demo:raise ScalpQuoteWait(str(exc)) from exc
+                raise
+            if adjustment:
+                check_levels(tick)
+                if scalp_demo:
+                    plan=dict(plan,stop=stop)
+                    validate_scalp_tick(tick,plan,direction,worst_entry)
         def check_cost(budget):
             # MT5 may round a minimum-lot estimate in the account currency.
             loss=stop_cost(volume)
@@ -668,6 +770,11 @@ class MT5Broker:
             if plan and not plan['zone'][0]<=final_price<=plan['zone'][1]:
                 raise RuntimeError('Price left the entry zone during order checking.')
             check_levels(final_tick)
+            if adjustment:
+                try:recheck_structure(m,self.symbol,final_tick,direction,adjustment)
+                except NoStructuralStop as exc:
+                    if scalp_demo:raise ScalpQuoteWait(str(exc)) from exc
+                    raise
             if direction*(final_price-worst_entry)>0:
                 raise RuntimeError('Price moved beyond the sized risk allowance.')
         gate=getattr(self,'entry_gate',None)
@@ -691,7 +798,7 @@ class MT5Broker:
             raise RuntimeError(f'Broker rejected order: {result}')
         return dict(mode='live',order=int(result.order),deal=int(result.deal),retcode=int(result.retcode),
                     broker_comment=result.comment,fill_price=float(result.price) if result.deal else None,
-                    request=request,risk_budget=cash)
+                    request=request,risk_budget=cash,stop_adjustment=adjustment)
 
     def check_demo(self,expected_account):
         m=self.mt5

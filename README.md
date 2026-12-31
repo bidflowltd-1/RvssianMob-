@@ -21,6 +21,8 @@ On the connected real USD account, stop entries on all three engines and open **
 
 One Main or Scalp order is one batch. For Instant the batch includes all requested positions in one market group. The bot checks the exact lot size against broker increments, the account lot ceiling, any group ceiling, and estimated loss at the strategy stop. An unaffordable batch is skipped. A later change in broker conditions can stop remaining orders in a partially filled batch.
 
+Enable **Adaptive SL** in the fixed-lot settings to permit a tighter initial stop for over-budget batches. Existing profiles default to off. The engine checks M1 for both scalpers, M15 for Main patterns and H1 for Main hourly signals. A swing must have two closed candles on each side and remain intact through the current candle. The stop must clear the swing and any applicable entry boundary with room for spread, volatility and broker minimums. Aurum keeps the widest affordable stop on the broker tick grid and leaves the target and lots unchanged. It skips setups without a suitable level. Daily limits remain separate. The Instant preview uses the original stop until a live signal qualifies.
+
 The daily dollar limit replaces percentage sizing and percentage drawdown checks for these real orders. It resets at midnight UTC. The budget uses account results including manual trades, floating losses and reserved stop risk. Profits cannot raise it above the configured amount. The limits block new entries and do not force liquidations. Slippage, gaps and costs can cause larger losses. Paper and demo sizing stay unchanged.
 
 ### Main account checks

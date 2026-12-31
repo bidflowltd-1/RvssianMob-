@@ -96,11 +96,11 @@ class WebAppTests(unittest.TestCase):
         a=dict(account=42,server='Live',currency='USD',account_type='real',connected=True,trade_allowed=True)
         snapshot=dict(connection='connected',account=a,main_checked_at=time.monotonic(),bars=100)
         state=dict(server.DEFAULT,live=True,armed=False)
-        p=dict(lots=.01,batch=3,daily=4)
+        p=dict(lots=.01,batch=3,daily=4,adaptive_sl=True)
         with patch.multiple(server,state=state,snapshot=snapshot,instant_demo_arm={},demo_arm={},
                 log=Mock(),write_state=Mock(),scalper_sessions={}):
             with self.assertRaises(HTTPError):save(p,'Live:43')
-            for bad in (dict(daily=0),dict(batch=5),dict(lots=True),dict(batch=1.005)):
+            for bad in (dict(daily=0),dict(batch=5),dict(lots=True),dict(batch=1.005),dict(adaptive_sl=1)):
                 with self.assertRaises(HTTPError):save(p|bad)
             save(p)
             self.assertEqual(server.fixed_usd(state,a),p)
@@ -108,6 +108,8 @@ class WebAppTests(unittest.TestCase):
             self.assertIsNone(server.fixed_usd(state,dict(a,account_type='demo')))
             old=['USD']+[state[k] for k in server.SCALPER_LIMITS]
             body=dict(armed=True,expected_main=['Live',42,'real',True],real_review=old)
+            with self.assertRaises(ValueError):server.validate_main_request(body,state,a,0)
+            body['real_review']=old+[dict(p,adaptive_sl=False)]
             with self.assertRaises(ValueError):server.validate_main_request(body,state,a,0)
             body['real_review']=old+[p]
             server.validate_main_request(body,state,a,0)

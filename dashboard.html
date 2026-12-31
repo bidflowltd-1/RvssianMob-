@@ -491,6 +491,8 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
               <p id="usdScope"></p>
               <label>Lots per position<input id="usdLots" type="number" min="0.00000001" max="1" step="any" value="0.01"></label>
               <label>Maximum loss per batch (USD)<input id="usdBatch" type="number" min="0.01" step="0.01" value="3"></label>
+              <label class="check"><input id="usdAdaptiveSL" type="checkbox">Adaptive SL · all three bots</label>
+              <p>Tighten an over-budget stop only if it can stay beyond a confirmed swing. Otherwise skip the setup. Lot size and target stay unchanged.</p>
               <label>Shared daily loss limit (USD)<input id="usdDaily" type="number" min="0.01" step="0.01" placeholder="Enter a daily limit"></label>
               <p>One Main or Scalp trade counts as a batch. Instant counts all positions in one market group. The daily limit includes floating losses and open stop risk. Resets at 00:00 UTC.</p>
               <p>These limits block new entries. They do not close positions. Slippage, gaps and fees can increase losses.</p>

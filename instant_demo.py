@@ -4,7 +4,7 @@ Called only by the existing serial MT5 owner; no independent MT5 connection.
 from math import ceil, floor, isfinite, isclose
 import time
 import instant_zones as zones
-from broker import fixed_usd, usd_remaining, check_drawdown, reserved_open_risk, expected_trade_costs, check_scalper, select_filling, pending_blockers, demo_day
+from broker import fit_batch_stop, recheck_structure, NoStructuralStop, fixed_usd, usd_remaining, check_drawdown, reserved_open_risk, expected_trade_costs, check_scalper, select_filling, pending_blockers, demo_day
 from instant_scalp import HORIZON, MID_HOLD, RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD, EXTRA_COST_R
 
 MAGIC = 526043
@@ -954,6 +954,21 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         # Include the permitted adverse fill and rounded stop in the planned reward.
         target=price_round(worst+direction*target_r*abs(worst-stop),info,buy)
         if not extension and not quick:hold=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
+    adjustment=None
+    if policy and policy.get('adaptive_sl') and not candidate.get('studio_rule'):
+        boundary=None
+        if zone_plan:
+            boundary=candidate['zone_context']['support' if buy else 'resistance']
+        try:
+            stop,adjustment=fit_batch_stop(m,adapter.symbol,info,tick,direction,stop,worst,
+                policy,count,1,boundary=boundary,scale_minimum=True)
+        except NoStructuralStop as exc:raise EntryWait(str(exc)) from exc
+        if adjustment:
+            # Keep the original TP and conservative worst-fill allowance. Use
+            # the actual tighter stop for drift, spread, receipt and trail checks.
+            distance=direction*(entry-stop)
+            candidate=dict(candidate,distance=distance)
+            entry_tick(adapter,candidate,time.time())
     realized,totals,split=risk_totals(adapter,state,account)
     if real:
         check_drawdown(adapter.status(),realized,state['equity_drawdown_limit'],state['equity_drawdown_disarm'],policy)
@@ -994,6 +1009,8 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         raise EntryWait('Loss at the stop for the approved lots exceeds the group or daily risk budget.')
     sized['estimated_stop_loss']=loss
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
+    if adjustment:
+        group.update(stop_adjustment=adjustment,planned_stop=stop,planned_target=target)
     # Display metadata travels with the existing reservation, with no extra writes.
     if target_r:group.update(exit_policy=zones.FAST if quick else zones.POLICY if zone_plan else ADAPTIVE_EXIT,target_r=target_r)
     if extension:group.update(exit_policy=zones.STRUCTURE,structure_minutes=candidate['structure_minutes'])
@@ -1023,6 +1040,9 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         raise RuntimeError('Invalid broker protection distance.')
     def checked_price():
         tick,price=entry_tick(adapter,candidate,time.time())
+        if adjustment:
+            try:recheck_structure(m,adapter.symbol,tick,direction,adjustment)
+            except NoStructuralStop as exc:raise EntryWait(str(exc)) from exc
         # The signal and first sizing tick can be on opposite sides of the
         # permitted drift band. Keep the full deviation inside the priced risk.
         if direction*(price-entry)>.10*distance+1e-10:
@@ -1252,6 +1272,8 @@ def manage(adapter,account,state,save,log,now=None,legacy_events=None):
                     r.get("position_id")==position_id(p) for r in g.get("receipts",[]))),{})
         runner=bool(group.get("runner") and group.get("initial_distance",0)>0)
         cost_distance=group["initial_distance"] if runner else abs(p.tp-p.price_open)/.39
+        if group.get('stop_adjustment'):
+            cost_distance=direction*(p.price_open-group['planned_stop'])
         if group.get('studio_plan'):
             # Scale the existing protective trail to original fill risk, independently of reward.
             cost_distance=direction*(p.price_open-group['studio_plan']['stop'])
