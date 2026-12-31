@@ -117,7 +117,16 @@ def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None
             rules=rules,plan=signal,expected_account=account,before_submit=reserve,
             equity_drawdown_limit=settings.get('equity_drawdown_limit',DEFAULT_EQUITY_DRAWDOWN_LIMIT),
             equity_drawdown_disarm=bool(settings.get('equity_drawdown_disarm',False)),
-            extra_reserved_risk=extra)
+            extra_reserved_risk=extra,
+            sizing_mode=settings.get('sizing_mode','fixed'),
+            fixed_lot=settings.get('fixed_lot',0.01),
+            enforce_percent_risk=bool(settings.get('enforce_percent_risk',False)),
+            enforce_account_open_risk_cap=bool(settings.get('enforce_account_open_risk_cap',False)),
+            enforce_equity_drawdown_breaker=bool(settings.get('enforce_equity_drawdown_breaker',False)),
+            max_loss_per_day_usd=settings.get('max_loss_per_day_usd'),
+            max_loss_per_batch_usd=settings.get('max_loss_per_batch_usd'),
+            day_loss_usd=float(settings.get('day_loss_usd') or 0.0),
+            batch_loss_usd=float(settings.get('batch_loss_usd') or 0.0))
         detail.update(result)
         if result.get('mode')=='paper':
             request=result['request']
@@ -155,7 +164,16 @@ def risk_kwargs(adapter,settings,account):
         extra=paper_reserved_risk(adapter.mt5,settings.get('paper_positions'),account)
     return dict(equity_drawdown_limit=settings.get('equity_drawdown_limit',DEFAULT_EQUITY_DRAWDOWN_LIMIT),
                 equity_drawdown_disarm=bool(settings.get('equity_drawdown_disarm',False)),
-                extra_reserved_risk=extra)
+                extra_reserved_risk=extra,
+                sizing_mode=settings.get('sizing_mode','fixed'),
+                fixed_lot=settings.get('fixed_lot',0.01),
+                enforce_percent_risk=bool(settings.get('enforce_percent_risk',False)),
+                enforce_account_open_risk_cap=bool(settings.get('enforce_account_open_risk_cap',False)),
+                enforce_equity_drawdown_breaker=bool(settings.get('enforce_equity_drawdown_breaker',False)),
+                max_loss_per_day_usd=settings.get('max_loss_per_day_usd'),
+                max_loss_per_batch_usd=settings.get('max_loss_per_batch_usd'),
+                day_loss_usd=float(settings.get('day_loss_usd') or 0.0),
+                batch_loss_usd=float(settings.get('batch_loss_usd') or 0.0))
 
 
 def record_paper_fill(settings,account,symbol,direction,result,opened):

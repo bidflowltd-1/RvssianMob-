@@ -75,6 +75,14 @@ def run(adapter,account,feed,variant,armed_at,state,save,log):
     result=adapter.execute(plan['direction'],abs(plan['entry']-plan['stop']),
         state['risk_percent'],state['daily_limit'],state['max_lots'],MAGIC,
         dry_run=False,plan=plan,expected_account=account,before_submit=reserve,scalp_demo=True,
+        sizing_mode=state.get('sizing_mode','fixed'),fixed_lot=state.get('fixed_lot',0.01),
+        enforce_percent_risk=bool(state.get('enforce_percent_risk',False)),
+        enforce_account_open_risk_cap=bool(state.get('enforce_account_open_risk_cap',False)),
+        enforce_equity_drawdown_breaker=bool(state.get('enforce_equity_drawdown_breaker',False)),
+        max_loss_per_day_usd=state.get('max_loss_per_day_usd'),
+        max_loss_per_batch_usd=state.get('max_loss_per_batch_usd'),
+        day_loss_usd=float(state.get('day_loss_usd') or 0.0),
+        batch_loss_usd=float(state.get('batch_loss_usd') or 0.0),
         **(dict(equity_drawdown_limit=state['equity_drawdown_limit'],
                 equity_drawdown_disarm=state['equity_drawdown_disarm']) if real else {}))
     attempt=state.get('scalp_last_attempt',{}).get(identifier)

@@ -507,7 +507,10 @@ class MT5Broker:
     def execute(self,direction,atr,risk_percent,daily_limit,max_lots,magic,dry_run=True,rules=None,
                 plan=None,expected_account=None,before_submit=None,scalp_demo=False,
                 equity_drawdown_limit=DEFAULT_EQUITY_DRAWDOWN_LIMIT,equity_drawdown_disarm=False,
-                extra_reserved_risk=0.):
+                extra_reserved_risk=0.,sizing_mode='fixed',fixed_lot=0.01,
+                enforce_percent_risk=False,enforce_account_open_risk_cap=False,
+                enforce_equity_drawdown_breaker=False,max_loss_per_day_usd=None,
+                max_loss_per_batch_usd=None,day_loss_usd=0.0,batch_loss_usd=0.0):
         from strategies import DEFAULT_RULES
         rules = rules or DEFAULT_RULES
         m=self.mt5;status=self.status();symbol=m.symbol_info(self.symbol);tick=m.symbol_info_tick(self.symbol)
@@ -528,6 +531,10 @@ class MT5Broker:
             check_scalper(self,expected_account,True,'Scalp')
             validate_scalp_tick(tick,plan,direction)
         elif tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds the active strategy limit.')
+        from lot_policy import dollar_block, fixed_volume
+        use_percent = sizing_mode == 'percent' or enforce_percent_risk
+        use_open_risk = use_percent or enforce_account_open_risk_cap
+        use_drawdown = use_percent or enforce_equity_drawdown_breaker
         cap=None
         if not dry_run and getattr(self,'entry_gate',None):
             if status.get('is_demo') and expected_account and getattr(self,'demo_cap',None):
@@ -539,8 +546,11 @@ class MT5Broker:
                 net=self.day_net()
             else:
                 net,own,_=demo_day(m,expected_account,magic)
-            check_equity_drawdown(current,net,equity_drawdown_limit,equity_drawdown_disarm)
-            reserved=reserved_open_risk(m,extra_reserved_risk)
+            if use_drawdown:
+                check_equity_drawdown(current,net,equity_drawdown_limit,equity_drawdown_disarm)
+            reserved=reserved_open_risk(m,extra_reserved_risk) if use_open_risk else 0.0
+            if not use_percent:
+                return None
             if cap is not None:
                 return demo_cash(current,net,own,risk_percent,daily_limit,cap,reserved,extra_reserved_risk)
             return _risk_budget(current,net,risk_percent,daily_limit,reserved)
@@ -581,17 +591,26 @@ class MT5Broker:
                 raise RuntimeError('Broker cannot calculate loss to the stop.')
             return -pnl+expected_trade_costs(m,self.symbol,symbol,buy,lots)
         per_min=stop_cost(minvol)
-        raw=min(float(max_lots),float(symbol.volume_max),cash*minvol/per_min)
-        if raw<minvol:raise RuntimeError('Minimum lot exceeds remaining risk budget.')
-        volume=round(minvol+floor((raw-minvol)/symbol.volume_step+1e-9)*symbol.volume_step,8)
+        if use_percent:
+            raw=min(float(max_lots),float(symbol.volume_max),cash*minvol/per_min)
+            if raw<minvol:raise RuntimeError('Minimum lot exceeds remaining risk budget.')
+            volume=round(minvol+floor((raw-minvol)/symbol.volume_step+1e-9)*symbol.volume_step,8)
+        else:
+            volume=fixed_volume(fixed_lot,minvol,symbol.volume_step,symbol.volume_max,max_lots)
         if not minvol<=volume<=min(max_lots,symbol.volume_max):
             raise RuntimeError('Rounded volume exceeds the allowed lot limits.')
         def check_cost(budget):
             # MT5 may round a minimum-lot estimate in the account currency.
             loss=stop_cost(volume)
+            if budget is None:
+                return loss
             if loss>budget and not isclose(loss,budget,rel_tol=1e-12):
                 raise RuntimeError('Loss at the stop exceeds the available risk budget.')
-        check_cost(cash)
+            return loss
+        expected_loss=check_cost(cash) if cash is not None or max_loss_per_day_usd or max_loss_per_batch_usd else stop_cost(volume)
+        blocked=dollar_block(day_loss_usd,batch_loss_usd,max_loss_per_day_usd,max_loss_per_batch_usd,expected_loss)
+        if blocked:
+            raise RuntimeError(blocked)
         request=dict(action=m.TRADE_ACTION_DEAL,symbol=self.symbol,volume=volume,type=side,
                      price=entry,sl=stop,tp=target,deviation=deviation,magic=magic,
                      comment=('Aurum scalp live' if status.get('account_type')=='real' else 'Aurum scalp demo') if scalp_demo else 'Aurum pattern' if plan else 'Aurum structure')
@@ -610,7 +629,11 @@ class MT5Broker:
             self.verify_real_authority(final_status,entry=True)
             if scalp_demo:check_scalper(self,expected_account,True,'Scalp')
             if reprice:
-                check_cost(min(cash,available_cash(final_status)))
+                latest=available_cash(final_status)
+                if cash is not None and latest is not None:
+                    check_cost(min(cash,latest))
+                elif max_loss_per_day_usd or max_loss_per_batch_usd:
+                    check_cost(None)
             if self.occupied(expected_account if not dry_run else None):raise RuntimeError('A position or pending order appeared during order checking.')
             final_tick=m.symbol_info_tick(self.symbol)
             if scalp_demo:validate_scalp_tick(final_tick,plan,direction,worst_entry)

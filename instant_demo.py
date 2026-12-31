@@ -666,7 +666,9 @@ def daily_totals(adapter):
 
 def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',auto_group=False,
                 group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,
-                account_daily_limit=None,gold_share=None,auto_reduce=False,symbol=None,demo_budget=None):
+                account_daily_limit=None,gold_share=None,auto_reduce=False,symbol=None,demo_budget=None,
+                enforce_percent_risk=True,fixed_lot=0.01,max_loss_per_day_usd=None,
+                max_loss_per_batch_usd=None,day_loss_usd=0.0,batch_loss_usd=0.0):
     demo_policy(demo_budget)
     allocation_options(gold_share,auto_reduce)
     options=sizing_options(count,max_lot,group_lots,sizing,auto_group)
@@ -678,6 +680,10 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
                 group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
     limits={'Group cap':group_lots/count,'Position limit':MAX_POSITION_LOTS if max_lot is not None else DEFAULT_POSITION_LIMIT}
     if max_lot is not None:limits['Fixed request' if sizing=='fixed' else 'Position cap']=max_lot
+    if not enforce_percent_risk:
+        from lot_policy import DEFAULT_FIXED_LOT
+        requested=float(max_lot if max_lot is not None else fixed_lot or DEFAULT_FIXED_LOT)
+        limits={'Fixed request':requested,'Broker maximum':inputs['maximum'] if inputs else requested}
     if inputs:
         if 'equity' in inputs:
             account_limit=inputs['account_daily_limit'] if account_daily_limit is None else account_daily_limit
@@ -720,13 +726,20 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
             risk,remaining=inputs['risk'],inputs['remaining']
             result.update(currency=inputs.get('currency'))
         loss=inputs['loss_per_lot']*count
-        if not all(isfinite(v) for v in (risk,remaining,loss)) or risk<=0 or loss<=0:
-            raise RuntimeError("Risk inputs unavailable.")
-        limits.update({'Broker maximum':inputs['maximum'],'Equity risk limit':risk/loss,
-                       'Daily loss budget':max(0,remaining)/loss})
-        result.update(group_risk_budget=risk,daily_remaining=max(0,remaining),
-                      daily_exhausted=remaining<=0,
-                      requested_stop_loss=loss*requested if requested is not None else None)
+        if not enforce_percent_risk:
+            if not isfinite(loss) or loss<=0:
+                raise RuntimeError("Risk inputs unavailable.")
+            result.update(group_risk_budget=float('inf'),daily_remaining=float('inf'),
+                          daily_exhausted=False,
+                          requested_stop_loss=loss*(requested or fixed_lot or 0.01))
+        else:
+            if not all(isfinite(v) for v in (risk,remaining,loss)) or risk<=0 or loss<=0:
+                raise RuntimeError("Risk inputs unavailable.")
+            limits.update({'Broker maximum':inputs['maximum'],'Equity risk limit':risk/loss,
+                           'Daily loss budget':max(0,remaining)/loss})
+            result.update(group_risk_budget=risk,daily_remaining=max(0,remaining),
+                          daily_exhausted=remaining<=0,
+                          requested_stop_loss=loss*requested if requested is not None else None)
     raw=min(limits.values())
     reason=', '.join(k for k,v in limits.items() if abs(v-raw)<1e-10)
     if not inputs:return dict(result,ceiling=raw,volume=None,reason=reason)
@@ -936,7 +949,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         target=price_round(worst+direction*target_r*abs(worst-stop),info,buy)
         if not extension and not quick:hold=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
     realized,totals,split=risk_totals(adapter,state,account)
-    if real:
+    if real and state.get('enforce_equity_drawdown_breaker'):
         check_equity_drawdown(adapter.status(),realized,state['equity_drawdown_limit'],state['equity_drawdown_disarm'])
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,realized)
     if real:inputs['maximum']=min(inputs['maximum'],state['max_lots'])
@@ -946,15 +959,22 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     reserved+=sum(manual_risk.values())
     inputs["reserved_risk"]=reserved
     inputs["own_reserved"]=0. if split else manual_risk[adapter.symbol]
-    sized=size_result(inputs,**options,symbol=adapter.symbol,demo_budget=demo_budget,gold_share=gold_share,auto_reduce=auto_reduce,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
-    if split and sized.get("daily_exhausted"):
-        scope=sized['budget_scope']
-        raw=(a.balance-realized)*split['account_cap']/100+realized if scope=='Account safety' else sized['daily_allowance']+split['bot_net']
-        if raw>0:return scope+' budget reserved by open positions.'
-        raise RuntimeError(scope+' daily loss limit reached.')
-    if reserved and sized.get("daily_exhausted") and sized["daily_allowance"]+realized>0:
-        return "Daily loss budget reserved by open positions."
-    if sized.get('daily_exhausted'):raise RuntimeError("Daily demo loss budget exhausted.")
+    enforce=bool(state.get('enforce_percent_risk'))
+    sized=size_result(inputs,**options,symbol=adapter.symbol,demo_budget=demo_budget,gold_share=gold_share,auto_reduce=auto_reduce,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent,
+                      enforce_percent_risk=enforce,fixed_lot=state.get('fixed_lot',0.01),
+                      max_loss_per_day_usd=state.get('max_loss_per_day_usd'),
+                      max_loss_per_batch_usd=state.get('max_loss_per_batch_usd'),
+                      day_loss_usd=float(state.get('day_loss_usd') or 0.0),
+                      batch_loss_usd=float(state.get('batch_loss_usd') or 0.0))
+    if enforce:
+        if split and sized.get("daily_exhausted"):
+            scope=sized['budget_scope']
+            raw=(a.balance-realized)*split['account_cap']/100+realized if scope=='Account safety' else sized['daily_allowance']+split['bot_net']
+            if raw>0:return scope+' budget reserved by open positions.'
+            raise RuntimeError(scope+' daily loss limit reached.')
+        if reserved and sized.get("daily_exhausted") and sized["daily_allowance"]+realized>0:
+            return "Daily loss budget reserved by open positions."
+        if sized.get('daily_exhausted'):raise RuntimeError("Daily demo loss budget exhausted.")
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
     if drawn and abs(volume-plan['lots'])>1e-9:
@@ -966,9 +986,15 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     if type(pnl) not in (int,float) or not isfinite(pnl) or pnl>=0:
         raise RuntimeError('Broker loss estimate unavailable for the approved lots.')
     loss=max(sized['estimated_stop_loss'],-pnl*count)
-    budget_limit=min(sized['group_risk_budget'],sized['daily_remaining'],sized.get('market_remaining',float('inf')))
-    if loss>budget_limit and not isclose(loss,budget_limit,rel_tol=1e-12):
-        raise EntryWait('Loss at the stop for the approved lots exceeds the group or daily risk budget.')
+    if enforce:
+        budget_limit=min(sized['group_risk_budget'],sized['daily_remaining'],sized.get('market_remaining',float('inf')))
+        if loss>budget_limit and not isclose(loss,budget_limit,rel_tol=1e-12):
+            raise EntryWait('Loss at the stop for the approved lots exceeds the group or daily risk budget.')
+    from lot_policy import dollar_block
+    blocked=dollar_block(state.get('day_loss_usd') or 0.0, state.get('batch_loss_usd') or 0.0,
+                         state.get('max_loss_per_day_usd'), state.get('max_loss_per_batch_usd'), loss)
+    if blocked:
+        raise EntryWait(blocked)
     sized['estimated_stop_loss']=loss
     group={"symbol":adapter.symbol,"time":now,"stamp":candidate["stamp"],"count":count,"status":"reserved","sent":0,"outstanding":True,"tickets":[],"receipts":[],"max_lot":max_lot,"sizing":sizing,"group_lots":group_lots,"auto_group":auto_group,"group_risk_percent":group_risk_percent,"daily_risk_percent":daily_risk_percent,"sized":sized,"runner":runner,"runner_score":score,"initial_distance":distance,"profile":profile,"hold_seconds":hold}
     # Display metadata travels with the existing reservation, with no extra writes.

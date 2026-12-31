@@ -485,11 +485,20 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
         <article id="portfolio"><h2><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg> Account activity</h2><p id="botPositionSummary">Waiting for MT5 positions.</p><a href="#accountTrades" class="jump">View trades <svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></article>
         <article id="paperMonitor"><h2><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg> BTC Uno Reverse</h2><div class="eyebrow">Paper monitor</div><p id="unoPaper">Waiting for monitor status.</p></article>
         <article id="riskPanel"><h2>Risk limits</h2>
+          <label>Sizing<select id="sizingMode"><option value="fixed">Fixed lot</option><option value="percent">Percent of equity</option></select></label>
+          <label>Fixed lot<input id="fixedLot" type="number" min=".01" max="100" step=".01" value="0.01"></label>
           <label>Risk per trade (% of equity)<input id="risk" type="number" min=".01" max="1" step=".01"></label>
           <label>Daily realized loss limit (%)<input id="daily" type="number" min=".01" max="1" step=".01"></label>
           <label>Floating equity drawdown limit (%)<input id="drawdown" type="number" min=".01" max="5" step=".01"></label>
           <label class="check"><input id="drawdownDisarm" type="checkbox">Disarm Main when the equity drawdown limit is hit</label>
           <label>Maximum lots<input id="lots" type="number" min=".01" max="100" step=".01"></label>
+          <label>Max loss per day (USD, empty = unlimited)<input id="maxLossDay" type="number" min="0" step="0.01" placeholder="Unlimited"></label>
+          <label>Max loss per batch (USD, empty = unlimited)<input id="maxLossBatch" type="number" min="0" step="0.01" placeholder="Unlimited"></label>
+          <label>Trades per batch<input id="batchSize" type="number" min="1" max="100" step="1" value="4"></label>
+          <label class="check"><input id="enforcePercentRisk" type="checkbox">Re-enable percent-risk and daily budget blocks</label>
+          <label class="check"><input id="enforceOpenRisk" type="checkbox">Re-enable account-wide open-risk cap</label>
+          <label class="check"><input id="enforceDrawdown" type="checkbox">Re-enable equity drawdown breaker for entries</label>
+          <p class="training-note">Default sizing is a fixed 0.01 lot on Main, Scalp and Instant. Percent budgets, the open-risk cap and the drawdown breaker stay off unless you re-enable them. Every order still carries a broker stop-loss, and MT5 margin checks still apply. Instant already uses batches; Main and Scalp treat a batch as the configured number of consecutive trades.</p>
           <button id="save" class="primary">Save limits</button>
         </article>
       </div>
