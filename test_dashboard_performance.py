@@ -36,7 +36,7 @@ class DashboardPerformance(unittest.TestCase):
         self.assertTrue(server.accepts_gzip('br, gzip;q=0.8'))
         self.assertFalse(server.accepts_gzip('gzip;q=0, br'))
         self.assertFalse(server.accepts_gzip(''))
-        for name in ('dashboard.js','dashboard.html'):
+        for name in ('dashboard.js','dashboard.html','aurum-bot.js'):
             path=server.ROOT/name
             packed=server.compressed_asset(path,path.stat().st_mtime_ns,path.stat().st_size)
             self.assertEqual(gzip.decompress(packed),path.read_bytes())

@@ -391,6 +391,31 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
 .lab-grid dt{color:var(--muted)}.lab-grid dd{margin:0;text-align:right}
 .lab-gain,.lab-loss,.lab-total{margin-top:8px;font-size:21px;font-weight:650}
 .lab-gain{color:var(--green)}.lab-loss{color:var(--red)}#performanceLab .lab-warning{color:var(--gold);margin-bottom:0}
+.aurum-bot{position:relative;width:148px;height:148px;flex:none;border-radius:16px;background:radial-gradient(ellipse at 50% 78%,#f0cd8618,transparent 62%),var(--surface-inset);border:1px solid var(--line);overflow:hidden}
+.aurum-bot canvas{display:block;width:100%;height:100%}
+.aurum-bot.compact{width:92px;height:92px;border-radius:14px}
+.aurum-bot[data-state=live]{border-color:color-mix(in srgb,var(--gold) 55%,var(--line));box-shadow:inset 0 0 0 1px #f0cd8622}
+.aurum-bot[data-state=trading]{border-color:color-mix(in srgb,var(--green) 50%,var(--line))}
+.aurum-bot[data-state=error]{border-color:color-mix(in srgb,var(--red) 50%,var(--line))}
+.bot-card,.bot-stage-row,.hub-top,.instant-bot-head,.scalp-bot-head{display:flex;align-items:center;gap:14px}
+.bot-card{align-items:stretch}.bot-card .bot-copy,.bot-stage-copy{min-width:0;flex:1}
+.bot-live-label{color:var(--gold);font-size:12px;font-weight:650;letter-spacing:.04em;margin:2px 0 0}
+.bot-live-detail{color:var(--muted);font-size:12px;margin:0}
+.bot-stage-row{align-items:flex-start;margin-bottom:4px}
+.hub-top .aurum-bot{margin-right:4px}
+.instant-bot-head,.scalp-bot-head{margin-bottom:10px}
+.instant-bot-head h2,.scalp-bot-head h2{margin:0}
+@media(max-width:660px){
+  .aurum-bot{width:112px;height:112px}.aurum-bot.compact{width:72px;height:72px}
+  .bot-card,.bot-stage-row,.hub-top{align-items:flex-start}
+  .top{grid-template-columns:minmax(0,1fr)}
+  .top article:first-child{grid-column:auto}
+  .bot-card .value{overflow-wrap:anywhere}
+}
+@media(prefers-reduced-motion:no-preference){
+  #feedState[data-fresh=true]:before{animation:aurum-feed 1.8s ease-out infinite}
+}
+@keyframes aurum-feed{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--green) 45%,transparent)}100%{box-shadow:0 0 0 8px transparent}}
 </style>
   <link rel="stylesheet" href="/studio.css">
 </head>
@@ -437,11 +462,12 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
       <div class="top" id="trading">
         <article><div class="eyebrow"><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg> Account equity</div><div class="value" id="equity">—</div><div id="balance">Waiting for account</div></article>
         <article><div class="eyebrow"><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16.247 7.761a6 6 0 0 1 0 8.478"/><path d="M19.075 4.933a10 10 0 0 1 0 14.134"/><path d="M4.925 19.067a10 10 0 0 1 0-14.134"/><path d="M7.753 16.239a6 6 0 0 1 0-8.478"/><circle cx="12" cy="12" r="2"/></svg> MT5 connection</div><div id="connection" class="value">—</div><div id="account"></div></article>
-        <article><div class="eyebrow"><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg> Main bot</div><div id="mode" class="value">—</div><div id="bar"></div></article>
+        <article class="bot-card"><div class="aurum-bot compact" data-bot-host="status"></div><div class="bot-copy"><div class="eyebrow"><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg> Main bot</div><div id="mode" class="value">—</div><div class="bot-live-label" data-bot-label>Idle</div><div id="bar"></div></div></article>
       </div>
       <div class="grid">
-        <article id="tradeControlCard"><h2><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg> Aurum Main</h2>
-          <p id="engineSummary"></p>
+        <article id="tradeControlCard"><div class="bot-stage-row"><div class="aurum-bot" data-bot-host="main"></div><div class="bot-stage-copy"><h2><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg> Aurum Main</h2>
+          <p class="bot-live-label" data-bot-label>Idle</p><p class="bot-live-detail" data-bot-detail>Waiting for the trading host</p>
+          <p id="engineSummary"></p></div></div>
           <div class="actions"><button id="arm" class="primary">Start bot</button><button id="stop" class="danger">Disarm bot</button></div>
           <label class="check"><input id="live" type="checkbox">Send orders to the connected MT5 account</label>
           <p id="tradeStatus"></p>
@@ -472,6 +498,7 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
     </div>
 
   </main>
+  <script src="/aurum-bot.js"></script>
   <script src="/studio.js"></script>
   <script src="/dashboard.js"></script>
 </body>
