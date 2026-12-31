@@ -397,6 +397,10 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
 .aurum-bot[data-state=live]{border-color:color-mix(in srgb,var(--gold) 55%,var(--line));box-shadow:inset 0 0 0 1px #f0cd8622}
 .aurum-bot[data-state=trading]{border-color:color-mix(in srgb,var(--green) 50%,var(--line))}
 .aurum-bot[data-state=error]{border-color:color-mix(in srgb,var(--red) 50%,var(--line))}
+.aurum-bot[data-learning=true]{border-color:color-mix(in srgb,#7ec8ff 55%,var(--gold));box-shadow:inset 0 0 18px #7ec8ff22}
+.learning-head{display:flex;align-items:flex-start;gap:14px;margin-bottom:8px}
+.learning-head .learning-copy{min-width:0;flex:1}
+.learning-head h2{margin-bottom:8px}
 .bot-card,.bot-stage-row,.hub-top,.instant-bot-head,.scalp-bot-head{display:flex;align-items:center;gap:14px}
 .bot-card{align-items:stretch}.bot-card .bot-copy,.bot-stage-copy{min-width:0;flex:1}
 .bot-live-label{color:var(--gold);font-size:12px;font-weight:650;letter-spacing:.04em;margin:2px 0 0}
@@ -486,7 +490,7 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
         </article>
       </div>
       <div class="grid">
-        <article id="learning"><h2>Learning status</h2><div id="learningScores"></div>
+        <article id="learning"><div class="learning-head"><div class="aurum-bot" data-bot-host="learning"></div><div class="learning-copy"><h2>Learning status</h2><p class="bot-live-label" data-bot-label>Idle</p><p class="bot-live-detail" data-bot-detail>Waiting for the trading host</p><div id="learningScores"></div></div></div>
           <p class="training-note">Execution follows the active strategy in Settings. Pattern models require their outcome and historical-match checks to pass.</p>
         </article>
         <article id="updates"><h2>Code updates</h2><p id="version"></p>

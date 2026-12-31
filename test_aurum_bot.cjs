@@ -20,4 +20,12 @@ assert.equal(bot.resolve({connection:'connected',connected:true,armed:true,feedE
 assert.equal(bot.resolve({connection:'Waiting',connected:false}).state,'idle');
 assert.equal(bot.resolve({connection:'Waiting',connected:false,armed:true}).state,'error');
 assert.match(bot.resolve({connection:'connected',armed:true,live:true,hubDemo:true}).detail,/Demo/);
+const learning=bot.resolve({connection:'connected',connected:true,armed:true,live:true,trainingStatus:'running',trainingMessage:'Training XAUUSDm on available H1 history.'});
+assert.equal(learning.state,'live');
+assert.equal(learning.learning,true);
+assert.match(learning.label,/Learning/);
+assert.match(learning.detail,/Training XAUUSDm/);
+assert.equal(bot.resolve({connection:'connected',connected:true,trainingStatus:'queued'}).learning,true);
+assert.equal(bot.resolve({connection:'connected',connected:true,trainingStatus:'completed'}).learning,false);
+assert.equal(bot.resolve({connection:'connected',connected:true,armed:true,live:true,positions:[{source:'Aurum Main'}],trainingStatus:'running'}).state,'trading');
 console.log('Aurum bot state mapping passed');

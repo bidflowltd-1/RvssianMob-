@@ -14,25 +14,37 @@ globalThis.AurumBot=(()=>{
     const enginesOn=Boolean(input.armed||input.scalpDemo||input.instantArmed||input.memberPaper);
     const liveOrders=Boolean((input.armed&&input.live)||input.scalpDemo||input.instantArmed);
     if(input.unreachable||input.statusError||input.connection==='Unreachable')
-      return pack('error',input.statusError||'Dashboard unreachable',open);
+      return pack('error',input.statusError||'Dashboard unreachable',open,input);
     if(input.connection&&!['connected','—','Unreachable'].includes(input.connection))
-      return pack(enginesOn||liveOrders?'error':'idle',input.lastError||'Waiting for MT5',open);
+      return pack(enginesOn||liveOrders?'error':'idle',input.lastError||'Waiting for MT5',open,input);
     if(input.lastError&&enginesOn)
-      return pack('error',input.lastError,open);
+      return pack('error',input.lastError,open,input);
     if(input.feedError&&(enginesOn||liveOrders))
-      return pack('error',input.feedError,open);
-    if(open>0)return pack('trading',open===1?'Holding 1 Aurum position':'Holding '+open+' Aurum positions',open);
-    if(liveOrders)return pack('live',input.hubDemo||input.scalpDemo||input.instantArmed?'Demo entries armed':'Live orders armed',open);
-    if(input.armed||input.memberPaper)return pack('watching',input.memberPaper&&!input.armed?'Member paper · watching setups':'Paper mode · watching setups',open);
+      return pack('error',input.feedError,open,input);
+    if(open>0)return pack('trading',open===1?'Holding 1 Aurum position':'Holding '+open+' Aurum positions',open,input);
+    if(liveOrders)return pack('live',input.hubDemo||input.scalpDemo||input.instantArmed?'Demo entries armed':'Live orders armed',open,input);
+    if(input.armed||input.memberPaper)return pack('watching',input.memberPaper&&!input.armed?'Member paper · watching setups':'Paper mode · watching setups',open,input);
     if(input.connected||input.connection==='connected')
-      return pack('paused',pending?'Disarmed · pending orders remain':'Disarmed · waiting to start',open);
-    return pack('idle','Waiting for the trading host',open);
+      return pack('paused',pending?'Disarmed · pending orders remain':'Disarmed · waiting to start',open,input);
+    return pack('idle','Waiting for the trading host',open,input);
   }
-  function pack(state,detail,open){return {state,label:LABELS[state],detail,open};}
+  function learningOf(input){
+    const status=input.trainingStatus||input.training?.status||'';
+    return status==='queued'||status==='running'||Boolean(input.learning);
+  }
+  function pack(state,detail,open,input={}){
+    const learning=learningOf(input);
+    const message=input.trainingMessage||input.training?.message||'';
+    return {
+      state,open,learning,learningMessage:learning?message:'',
+      label:LABELS[state]+(learning?' · Learning':''),
+      detail:learning?detail+' · '+(message||'Models are training'):detail
+    };
+  }
 
   const reduced=()=>globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
   const hosts=new Map();
-  let gl,prog,buf,idx,glCanvas,raf=0,lastState='idle',burstUntil=0,openCount=0,ready=false,failed=false;
+  let gl,prog,buf,idx,glCanvas,raf=0,lastState='idle',lastLearning=false,burstUntil=0,openCount=0,ready=false,failed=false;
   const u={};
 
   function mat4(){return new Float32Array(16);}
@@ -193,7 +205,8 @@ globalThis.AurumBot=(()=>{
   }
 
   const GOLD=[.93,.76,.42],GOLD2=[.78,.58,.24],DARK=[.10,.13,.18],INK=[.06,.08,.11],
-        GREEN=[.36,.87,.71],RED=[1,.57,.55],MUTED=[.42,.48,.58];
+        GREEN=[.36,.87,.71],RED=[1,.57,.55],MUTED=[.42,.48,.58],
+        BRAIN=[.42,.78,.98],BRAIN2=[.62,.52,.98],CORE=[.95,.97,1],SPARK=[.55,.92,.86];
 
   function palette(state){
     if(state==='error')return {visor:RED,gem:RED,ring:RED,emit:.55};
@@ -204,19 +217,20 @@ globalThis.AurumBot=(()=>{
     return {visor:[.55,.48,.28],gem:GOLD2,ring:GOLD2,emit:.16};
   }
 
-  function renderBot(state,t,burst){
+  function renderBot(state,t,burst,learning){
     const w=glCanvas.width,h=glCanvas.height;
     gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     const eye=[0,1.18,3.35],proj=persp(Math.PI/5.2,w/h,.1,20),view=lookAt(eye,[0,.78,0],[0,1,0]),vp=mul(proj,view);
     gl.useProgram(prog);gl.enableVertexAttribArray(u.pos);gl.enableVertexAttribArray(u.nrm);
     const pal=palette(state),motion=!reduced();
     const bob=motion?(state==='idle'||state==='paused'?.018:state==='trading'?.01:.03)*Math.sin(t*(state==='live'?3.2:1.6)):0;
-    const yaw=motion?(state==='live'?.18*Math.sin(t*.7):state==='watching'?.1*Math.sin(t*.45):state==='error'?.04*Math.sin(t*8):0):0;
+    const yaw=motion?(state==='live'?.18*Math.sin(t*.7):state==='watching'?.1*Math.sin(t*.45):state==='error'?.04*Math.sin(t*8):learning?.06*Math.sin(t*.9):0):0;
     const tilt=state==='paused'?.08:state==='error'?.05:0;
     const root=compose(trans(0,bob,0),rotY(yaw),rotX(tilt));
     const spin=motion?(state==='live'?t*1.8:state==='watching'?t*.9:state==='trading'?t*.35:state==='idle'?t*.22:0):0;
     const scan=motion&&(state==='live'||state==='watching')?.16*Math.sin(t*(state==='live'?4.4:2.2)):0;
     const pulse=motion&&(state==='live'||burst)?(.12+.1*Math.sin(t*6)):0;
+    const think=learning?(motion?.5+.5*Math.sin(t*5.4):.72):0;
 
     drawMesh('cyl',compose(root,trans(0,.04,0),scale(1.05,.05,1.05)),vp,INK,.2,0,1,eye);
     drawMesh('hex',compose(root,trans(0,.1,0),scale(.78,.08,.78)),vp,GOLD2,.85,.04,1,eye);
@@ -229,11 +243,36 @@ globalThis.AurumBot=(()=>{
     drawMesh('sph',compose(root,trans(.52,.62,0),scale(.1,.1,.1)),vp,GOLD,.8,.05,1,eye);
     drawMesh('cyl',compose(root,trans(-.58,.4,0),rotZ(.35),scale(.045,.22,.045)),vp,GOLD2,.7,.02,1,eye);
     drawMesh('cyl',compose(root,trans(.58,.4,0),rotZ(-.35),scale(.045,.22,.045)),vp,GOLD2,.7,.02,1,eye);
-    drawMesh('hex',compose(root,trans(0,.98,0),scale(.4,.34,.36)),vp,GOLD,.78,.06+pulse*.4,1,eye);
+    if(learning){
+      const lobe=.175+think*.022;
+      drawMesh('sph',compose(root,trans(-.1,1.06,.06),scale(lobe,lobe*.88,lobe*.9)),vp,BRAIN,.16,.5+think*.45,.98,eye);
+      drawMesh('sph',compose(root,trans(.1,1.06,.06),scale(lobe,lobe*.88,lobe*.9)),vp,BRAIN2,.16,.46+think*.4,.98,eye);
+      drawMesh('sph',compose(root,trans(0,1.08,.12),scale(.072+think*.018,.066+think*.016,.068)),vp,CORE,.08,.82+think*.2,1,eye);
+      for(let i=0;i<7;i++){
+        const a=(motion?t*1.7:0)+i*Math.PI*2/7;
+        const fold=.032+((i%2)?think*.01:0);
+        drawMesh('sph',compose(root,trans(Math.cos(a)*.14,1.06+Math.sin(a*2)*.04,.05+Math.sin(a)*.08),scale(fold,fold,fold)),vp,i%2?SPARK:CORE,.12,.75+think*.25,.94,eye);
+      }
+    }
+    drawMesh('hex',compose(root,trans(0,.98,0),scale(.4,.34,.36)),vp,GOLD,.78,.06+pulse*.4+(learning?.12+think*.18:0),learning?.28:1,eye);
     drawMesh('box',compose(root,trans(0,.98,.3),scale(.5,.16,.06)),vp,INK,.15,0,1,eye);
-    drawMesh('box',compose(root,trans(scan,.98,.335),scale(.16,.045,.02)),vp,pal.visor,.2,pal.emit+.25,1,eye);
-    drawMesh('cyl',compose(root,trans(0,1.28,0),scale(.035,.18,.035)),vp,GOLD2,.7,0,1,eye);
-    drawMesh('sph',compose(root,trans(0,1.42,0),scale(.07,.07,.07)),vp,pal.gem,.4,pal.emit+.3,1,eye);
+    drawMesh('box',compose(root,trans(scan,.98,.335),scale(.16,.045,.02)),vp,learning?CORE:pal.visor,.2,(learning?.55+think*.3:pal.emit+.25),1,eye);
+    drawMesh('cyl',compose(root,trans(0,1.28,0),scale(.035,.18,.035)),vp,GOLD2,.7,learning?.2+think*.2:0,1,eye);
+    drawMesh('sph',compose(root,trans(0,1.42,0),scale(.07+think*.02,.07+think*.02,.07+think*.02)),vp,learning?CORE:pal.gem,.4,pal.emit+.3+think*.45,1,eye);
+    if(learning){
+      const orbit=motion?t:0;
+      for(let i=0;i<6;i++){
+        const a=orbit*(1.55+i*.08)+i*Math.PI/3;
+        const y=1.02+Math.sin(a*2+orbit*.8)*.09;
+        const node=.028+((i+Math.floor(orbit*3))%3===0?.012:0);
+        drawMesh('sph',compose(root,trans(Math.cos(a)*.5,y,Math.sin(a)*.44),scale(node,node,node)),vp,i%2?CORE:SPARK,.1,.8+think*.2,.95,eye);
+        const b=a+Math.PI/6, mid=.5+.08*Math.sin(orbit*4+i);
+        drawMesh('sph',compose(root,trans(Math.cos(b)*mid,1.04+Math.sin(orbit*3+i)*.05,Math.sin(b)*mid),scale(.014,.014,.014)),vp,BRAIN,.05,.9,.8,eye);
+      }
+      drawMesh('halo',compose(root,trans(0,1.02,0),rotX(1.18),rotY(orbit*2.3),scale(1.18,1.18,1.18)),vp,BRAIN,.25,.4+think*.25,.72,eye);
+      drawMesh('ring',compose(root,trans(0,1.06,0),rotX(.85),rotY(-orbit*2.8),scale(.88,.88,.88)),vp,SPARK,.35,.32+think*.2,.78,eye);
+      drawMesh('halo',compose(root,trans(0,1.0,0),rotX(Math.PI/2),rotY(orbit*1.4),scale(1.28+think*.08,1.28+think*.08,1.28+think*.08)),vp,CORE,.2,.28+think*.2,.45,eye);
+    }
     drawMesh('ring',compose(root,trans(0,.62,0),rotX(1.15),rotY(spin),scale(1.05,1.05,1.05)),vp,pal.ring,.75,.12+pulse, .92,eye);
     drawMesh('ring',compose(root,trans(0,.38,0),rotX(1.35),rotY(-spin*1.25),scale(.92,.92,.92)),vp,GOLD2,.7,.08,.8,eye);
     if(state==='live'||state==='watching')
@@ -244,15 +283,21 @@ globalThis.AurumBot=(()=>{
     }
   }
 
-  function paintFallback(canvas,state){
+  function paintFallback(canvas,state,learning){
     const ctx=canvas.getContext('2d');if(!ctx)return;
     const w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);
     const pal=palette(state),cx=w/2,cy=h*.56,s=Math.min(w,h);
     ctx.fillStyle='#1a2230';ctx.beginPath();ctx.ellipse(cx,cy+s*.28,s*.28,s*.06,0,0,Math.PI*2);ctx.fill();
     ctx.fillStyle='#c9a45a';ctx.beginPath();ctx.moveTo(cx,cy-s*.28);ctx.lineTo(cx+s*.18,cy-s*.08);ctx.lineTo(cx+s*.14,cy+s*.16);
     ctx.lineTo(cx-s*.14,cy+s*.16);ctx.lineTo(cx-s*.18,cy-s*.08);ctx.closePath();ctx.fill();
+    if(learning){
+      ctx.fillStyle='#7ec8ff';ctx.beginPath();ctx.arc(cx-s*.04,cy-s*.16,s*.055,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#b7a6ff';ctx.beginPath();ctx.arc(cx+s*.04,cy-s*.16,s*.055,0,Math.PI*2);ctx.fill();
+      ctx.strokeStyle='#9be7dc';ctx.lineWidth=Math.max(1,s*.012);
+      ctx.beginPath();ctx.arc(cx,cy-s*.16,s*.12,0,Math.PI*2);ctx.stroke();
+    }
     ctx.fillStyle='#0c1016';ctx.fillRect(cx-s*.12,cy-s*.1,s*.24,s*.07);
-    ctx.fillStyle=`rgb(${pal.visor.map(v=>Math.round(v*255)).join(',')})`;ctx.fillRect(cx-s*.05,cy-s*.085,s*.1,s*.04);
+    ctx.fillStyle=`rgb(${(learning?[.95,.97,1]:pal.visor).map(v=>Math.round(v*255)).join(',')})`;ctx.fillRect(cx-s*.05,cy-s*.085,s*.1,s*.04);
   }
 
   function sizeCanvas(canvas){
@@ -275,7 +320,7 @@ globalThis.AurumBot=(()=>{
       const dpr=Math.min(globalThis.devicePixelRatio||1,1.5);
       const side=Math.round(220*dpr);
       if(glCanvas.width!==side){glCanvas.width=side;glCanvas.height=side;}
-      renderBot(lastState,reduced()?0:t,burst&&!reduced());
+      renderBot(lastState,reduced()?0:t,burst&&!reduced(),lastLearning);
     }
     for(const host of shown){
       sizeCanvas(host.canvas);
@@ -283,7 +328,7 @@ globalThis.AurumBot=(()=>{
       if(!ctx)continue;
       ctx.clearRect(0,0,host.canvas.width,host.canvas.height);
       if(useGL)ctx.drawImage(glCanvas,0,0,host.canvas.width,host.canvas.height);
-      else paintFallback(host.canvas,lastState);
+      else paintFallback(host.canvas,lastState,lastLearning);
     }
     if(!reduced()||burst)raf=requestAnimationFrame(frame);
   }
@@ -307,10 +352,12 @@ globalThis.AurumBot=(()=>{
     if(resolved.open>openCount)burstUntil=performance.now()+900;
     openCount=resolved.open;
     lastState=resolved.state;
+    lastLearning=Boolean(resolved.learning);
     const nodes=document.querySelectorAll('[data-bot-host]');
     for(const node of nodes){
       ensureHost(node);
       node.dataset.state=resolved.state;
+      node.dataset.learning=String(lastLearning);
       const canvas=node.querySelector('canvas');
       if(canvas)canvas.setAttribute('aria-label','Aurum bot · '+resolved.label+'. '+resolved.detail);
     }
