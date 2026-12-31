@@ -30,7 +30,10 @@ globalThis.AurumBot=(()=>{
   }
   function learningOf(input){
     const status=input.trainingStatus||input.training?.status||'';
-    return status==='queued'||status==='running'||Boolean(input.learning);
+    const message=input.trainingMessage||input.training?.message||'';
+    if(status==='running')return true;
+    if(status==='queued'&&message&&!/when MT5 connects/i.test(message))return true;
+    return Boolean(input.learning);
   }
   function pack(state,detail,open,input={}){
     const learning=learningOf(input);

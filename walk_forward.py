@@ -23,6 +23,7 @@ from execution import choose_pattern
 from history_data import (SYMBOLS, load_candle_csv, load_market_file, month_range,
                           prepare_exness_history, save_market)
 from outcome_model import MAX_HOLD, learn_setups
+from patterns import MIN_MATCHES
 from strategies import DEFAULT_ENABLED_SETUPS, DEFAULT_RULES, enabled_setups_for
 
 PROTOCOL = 'aurum-walk-forward-v1'
@@ -347,6 +348,15 @@ def rough_sharpe(daily):
     return mean / math.sqrt(variance) * math.sqrt(252)
 
 
+def summarize_pattern_samples(trades, start_equity):
+    groups = {'thin': [], 'complete': []}
+    for trade in trades:
+        sample = trade.get('pattern_sample')
+        if sample in groups:
+            groups[sample].append(trade)
+    return {key: summarize_trades(rows, start_equity) for key, rows in groups.items()}
+
+
 def summarize_trades(trades, start_equity):
     net_r = [trade['net_r'] for trade in trades]
     net_cash = [trade['net_cash'] for trade in trades]
@@ -480,6 +490,8 @@ class Book:
             net_r=net / risk_cash, commission=commission, swap=swap,
             spread_cost=spread_cost, slippage=slip_total, costs=costs,
             risk_cash=position['risk_cash'], deviation=position['deviation'],
+            pattern_matches=position.get('pattern_matches'),
+            pattern_sample=position.get('pattern_sample'),
         )
         self.balance += net
         self.day_realized += net
@@ -545,6 +557,9 @@ def try_enter(book, prepared, index, strategy, plan, window, costs, account):
         window=window['label'] if window else None, deviation=deviation,
         mid_entry=mid_entry, spread_cost=spread_cost,
         entry_slip_cash=slip * volume * contract, atr=atr,
+        pattern_matches=((plan.get('assessment') or {}).get('pattern') or {}).get('matches'),
+        pattern_sample=('thin' if (((plan.get('assessment') or {}).get('pattern') or {}).get('matches') or 0) < MIN_MATCHES
+                        else 'complete') if plan.get('assessment') else None,
         mid_exit=lambda fill_price, reason, slip_px, side=side, spread=entry_bar.spread: _mid_exit(
             side, fill_price, reason, slip_px, spread),
         raw_entry=quote,
@@ -814,6 +829,7 @@ def build_report(prepared_markets, costs, account, windows_cfg, data_meta):
         aligned_strategy=aligned_strategy,
         combined={k: v for k, v in combined.items() if k != 'trades'} | {'trade_count': len(combined['trades'])},
         combined_trades=combined['trades'],
+        pattern_samples=summarize_pattern_samples(combined['trades'], account['equity']),
         deviation=deviation_distribution(combined['trades'] or [trade for item in aligned.values() for trade in item['trades']]),
         live_deviation=deviation_distribution(combined['trades']),
         diagnostic_deviation=deviation_distribution([trade for item in aligned.values() for trade in item['trades']]),
@@ -861,6 +877,17 @@ def render_markdown(report):
     lines.append(f"- account_trades: {costs['sources']['account_trades']}")
     lines += ['', '## Combined live book', '']
     lines += _summary_table('Combined', report['combined'])
+    samples = report.get('pattern_samples') or {}
+    if samples:
+        lines += ['', '## Main pattern samples', '',
+                  'Thin-sample entries have fewer than 20 similar-pattern matches. Complete-pattern entries have 20 or more. Both use the same costs and risk limits.',
+                  '',
+                  '| Sample | Trades | Net R | Net USD | Expectancy R | Win rate | Costs |',
+                  '|---|---:|---:|---:|---:|---:|---:|']
+        for key, label in (('thin', 'Thin sample'), ('complete', 'Complete pattern')):
+            summary = samples.get(key) or {}
+            lines.append('| {label} | {trades} | {net_r} | {net_cash} | {expectancy_r} | {win_rate} | {costs} |'.format(
+                label=label, **{k: _fmt(summary.get(k)) for k in ('trades', 'net_r', 'net_cash', 'expectancy_r', 'win_rate', 'costs')}))
     lines += ['', '## Per strategy and symbol', '']
     lines.append('| Strategy | Symbol | Trades | Net R | Net USD | Expectancy R | Win rate | Profit factor | Max DD R | Sharpe | Cost share | Verdict |')
     lines.append('|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|')

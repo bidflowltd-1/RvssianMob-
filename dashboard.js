@@ -1755,7 +1755,99 @@ $('strategyForm').onsubmit = event => {
   for (const [key,,,,scale] of strategyFields) rules[key] = Number(fields.get(key))/scale;
   changeStrategy('strategies', {name: fields.get('name'), rules});
 };
-let statusRefreshGeneration=0,statusRefreshBusy=false,riskDraftRevision=0,riskDraftDirty=false,riskSavePending=false;
+let statusRefreshGeneration=0,statusRefreshBusy=false,riskDraftRevision=0,riskDraftDirty=false,riskSavePending=false,liveControlBusy=false,entryScoresLoaded=false;
+function trainingBlocksEntries(training){
+  const status=training?.status,message=training?.message||'';
+  if(status==='running')return true;
+  return status==='queued'&&message&&!/when MT5 connects/i.test(message);
+}
+function waitReason(r){
+  return r.decision?.reason||(r.connection==='connected'?'Waiting for a confirmed structure event':(r.last_error||'Waiting for the trading host'));
+}
+function renderBrainStatus(r){
+  const brain=r.brain||{};
+  const news=brain.news||{};
+  const regime=brain.regime||{};
+  const model=brain.model||{};
+  const prediction=Number.isFinite(model.prediction_net_r)?model.prediction_net_r.toFixed(3)+' R':'not trained';
+  setText('brainStatus',[
+    news.message||'News calendar waiting.',
+    news.enabled?(news.active?'Blackout is blocking new gold entries.':'News blackout is armed.'):'News blackout is off.',
+    'Regime '+(regime.label||'unknown')+(regime.session?' · '+regime.session:''),
+    'Model '+(model.mode||'shadow')+' · predicted net '+prediction+(model.shadow?' · shadow only':'')
+  ].join(' · '));
+}
+function renderOverviewRisk(r){
+  const risk=r.overview_risk;
+  if(!risk){setText('overviewRisk','Waiting for remaining daily risk.');return;}
+  if(risk.error||!Number.isFinite(risk.remaining)){
+    setText('overviewRisk',(risk.delayed?'Delayed · ':'')+(risk.error||'Remaining daily risk is unavailable.'));
+    return;
+  }
+  const currency=risk.currency||r.account?.currency||'';
+  const cash=v=>v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+(currency?' '+currency:'');
+  const reserved=Number.isFinite(risk.reserved)?cash(risk.reserved):'unavailable';
+  setText('overviewRisk',(risk.delayed?'Delayed · ':'')+'Remaining daily risk '+cash(risk.remaining)+' · reserved stop risk '+reserved);
+}
+async function pollLiveControls(){
+  if(!token||document.hidden||$('workspace')?.hidden||statusRefreshBusy||liveControlBusy)return;
+  liveControlBusy=true;
+  try{
+    const data=await refreshRead('status?view=dashboard');
+    if(!token||$('workspace')?.hidden)return;
+    const r=data.runtime,s=data.settings;
+    botRuntime=r;botSettings=s;botStatusError='';
+    if(r.training)botTraining=r.training;
+    setText('connection',r.connection);
+    $('connection').dataset.connected=String(r.connection==='connected');
+    setText('mode',!s.armed?(r.member_paper_main?'Member paper':'Disarmed'):s.live?(s.hub_demo?'MT5 Demo':'Live'):'Paper');
+    $('mode').dataset.mode=!s.armed?'Disarmed':s.live?'Live':'Paper';
+    setText('lastDecision',waitReason(r));
+    renderOverviewRisk(r);
+    renderBrainStatus(r);
+    setText('demoSummary',r.demo_variant?'Demo entries armed · '+(scalpNames[r.demo_variant]||'Daily review'):'Demo entries off');
+    if(trainingBlocksEntries(r.training))setText('demoSummary',(r.demo_variant?'Demo entries stay armed for open Scalp positions. ':'')+'New entries wait until training finishes.');
+    if($('demoState'))$('demoState').textContent=(r.demo_variant?'Demo on. ':'Demo off. ')+(r.demo_status||'Uses the selected strategy and existing risk limits.');
+    if(typeof syncAurumBot==='function')syncAurumBot();
+  }catch{}
+  finally{liveControlBusy=false;}
+}
+async function renderEntryScores(){
+  const host=$('entryScores');
+  if(!host)return;
+  try{
+    const data=await api('learning-scores');
+    host.replaceChildren();
+    const add=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;host.append(node);};
+    add('h3','Shipped entry scores');
+    const walk=data.walk_forward,main=data.main,scalp=data.scalp;
+    if(walk?.summary){
+      add('p',`Walk-forward ${walk.built_at||''} · live combined book ${walk.summary.trades} trades · ${Number(walk.summary.net_r).toFixed(2)} R · ${Number(walk.summary.net_cash).toFixed(2)} USD · verdict ${walk.verdict||'—'}. Same costs and risk limits.`);
+    }else add('p','Walk-forward report is not available yet.');
+    if(main){
+      for(const [key,label] of [['thin','Thin-sample Main'],['complete','Complete-pattern Main']]){
+        const row=main[key]||{};
+        add('p',`${label} · ${row.trades||0} trades · ${Number(row.net_r||0).toFixed(2)} R · costs ${Number(row.costs||0).toFixed(2)} USD`);
+      }
+    }else add('p','Main thin-sample and complete-pattern scores are waiting for the refreshed walk-forward report.');
+    if(scalp){
+      const fib=scalp.fibonacci||{},comp=scalp.compression||{},variants=scalp.variants||{};
+      add('p',`Fibonacci Scalp replay · ${fib.trades||0} trades · ${Number(fib.net_r||0).toFixed(2)} R`);
+      for(const key of ['fib-balanced','fib-deep']){
+        const row=variants[key]||fib.variants?.[key];
+        if(row)add('p',`${key==='fib-balanced'?'Balanced Fib':'Deep Fib'} · ${row.trades||0} trades · ${Number(row.net_r||0).toFixed(2)} R`);
+      }
+      add('p',`Compression-retest Scalp · ${comp.trades||0} trades · ${Number(comp.net_r||0).toFixed(2)} R`);
+      if(scalp.daily_selector)add('p',`Shipped daily selector after warm-up · ${scalp.daily_selector.trades||0} trades · ${Number(scalp.daily_selector.net_r||0).toFixed(2)} R. Fibonacci still needs 12 trades, 57% wins and positive net R. Compression-retest can overlay at 4 trades and positive net R. Daily signal cap stays 5.`);
+    }else add('p','Scalp Fibonacci and compression-retest scores are not available yet.');
+    entryScoresLoaded=true;
+  }catch(error){
+    host.replaceChildren();
+    const p=document.createElement('p');
+    p.textContent='Entry scores delayed. '+error.message;
+    host.append(p);
+  }
+}
 function refreshNotice(message){
   const el=$('refreshStatus');if(!el)return;
   if(el.textContent!==message)el.textContent=message;
@@ -1812,24 +1904,16 @@ async function refresh(background=false){
   setText('balance','Balance  '+amount(r.account?.balance));
   setText('build','Aurum  '+r.version);
   setText('demoSummary',r.demo_variant?'Demo entries armed · '+(scalpNames[r.demo_variant]||'Daily review'):'Demo entries off');
+  if(trainingBlocksEntries(r.training))setText('demoSummary',(r.demo_variant?'Demo entries stay armed for open Scalp positions. ':'')+'New entries wait until training finishes.');
   setText('mode',!s.armed?(r.member_paper_main?'Member paper':'Disarmed'):s.live?(s.hub_demo?'MT5 Demo':'Live'):'Paper');
   $('mode').dataset.mode=!s.armed?'Disarmed':s.live?'Live':'Paper';
   setText('bar',r.symbol+' · '+(r.last_bar?'Last closed H1 bar '+stamp(r.last_bar)+' · '+priceText(r.symbol,r.last_close):'Waiting for closed candles'));
   const patterns=r.execution_engine==='patterns';
   setText('engineSummary',patterns?'15-minute setups with 1-hour and 4-hour confirmation · '+(r.execution_symbols||[]).join(' + '):'H1 structure strategy');
   if(patterns)setText('bar',r.execution_bar?'Last M15 · '+stamp(r.execution_bar):'Waiting for current M15 analysis');
-  setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
-  const brain=r.brain||{};
-  const news=brain.news||{};
-  const regime=brain.regime||{};
-  const model=brain.model||{};
-  const prediction=Number.isFinite(model.prediction_net_r)?model.prediction_net_r.toFixed(3)+' R':'not trained';
-  setText('brainStatus',[
-    news.message||'News calendar waiting.',
-    news.enabled?(news.active?'Blackout is blocking new gold entries.':'News blackout is armed.'):'News blackout is off.',
-    'Regime '+(regime.label||'unknown')+(regime.session?' · '+regime.session:''),
-    'Model '+(model.mode||'shadow')+' · predicted net '+prediction+(model.shadow?' · shadow only':'')
-  ].join(' · '));
+  setText('lastDecision',waitReason(r));
+  renderOverviewRisk(r);
+  renderBrainStatus(r);
   const access=r.scalp;
   scalpEnabled=Boolean(access?.enabled);
   const db=$('demoScalp');
@@ -1842,6 +1926,7 @@ async function refresh(background=false){
   setText('scalpAttempt',attempt?'Last Scalp attempt · '+stamp(attempt.at)+' · '+attempt.symbol+' · '+attempt.status+
     (attempt.deal?' Deal #'+attempt.deal:attempt.order?' Order #'+attempt.order:''):'No Scalp attempt recorded for this account since tracking began.');
   $('demoState').textContent=(r.demo_variant?'Demo on. ':'Demo off. ')+(r.demo_status||'Uses the selected strategy and existing risk limits.');
+  if(trainingBlocksEntries(r.training)&&!r.demo_status)$('demoState').textContent='Training in progress. New Scalp entries wait until training finishes.';
   db.onclick=async()=>{
     if(!r.demo_variant&&!confirm('Arm regular Scalp on MT5 DEMO for Gold and Bitcoin? Orders may be sent automatically.'))return;
     db.disabled=true;
@@ -1908,6 +1993,7 @@ async function refresh(background=false){
     loadPanel('comparison',renderStrategyComparison),
   ]);
   if(!currentPanel()||page!==activePage())return;
+  if(page==='learning')await renderEntryScores();
   const delayed=[];
   ['Strategies','Market analysis','Activity log','Training','Account trades','Comparison'].forEach((name,i)=>{
     if(panels[i].status==='rejected')delayed.push(name);
@@ -3410,7 +3496,7 @@ function drawHub(h,research){
   const busy=h.pending||d.receipt_blocked||d.legacy_pending;
   const exposed=h.positions?.length||h.orders?.some(o=>o.blocks_aurum!==false);
   setText('hubAccount',!h.connected?'MT5 disconnected':(h.demo?'MT5 Demo':'MT5 broker')+' · '+h.account+' · '+on.filter(Boolean).length+' active');
-  setText('hubGate',!local?'Arming requires the host’s private HTTPS link and matching Tailscale sign-in.':!h.updated?'Waiting for current broker inventory':busy?'Entry hold · '+(h.pending||'Instant')+' awaiting broker reconciliation':exposed?'Gold / Bitcoin · '+h.positions.length+' positions · '+h.orders.length+' pending · Instant checks each market':h.orders?.length?'Manual pending orders are independent · one Instant batch per market':'Gold and Bitcoin clear · one Instant batch per market');
+  setText('hubGate',!local?'Arming requires the host’s private HTTPS link and matching Tailscale sign-in.':h.training?.blocks_entries?'Training in progress. Open Scalp and Instant positions stay managed. New entries wait until training finishes.':!h.updated?'Waiting for current broker inventory':busy?'Entry hold · '+(h.pending||'Instant')+' awaiting broker reconciliation':exposed?'Gold / Bitcoin · '+h.positions.length+' positions · '+h.orders.length+' pending · Instant checks each market':h.orders?.length?'Manual pending orders are independent · one Instant batch per market':'Gold and Bitcoin clear · one Instant batch per market');
   setText('hubLimits',h.demo_risk?.cap?'Separate demo budgets · Account safety '+h.demo_risk.cap+'% · Main and Scalp risk per entry '+h.risk+'% · Instant attempts '+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—'):'Main & Scalp · '+h.risk+'% risk per entry. Account · '+h.daily+'% standard daily limit. Instant · '+(d.demo_budget?d.demo_budget+'% elevated daily budget · ':'')+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—')+' daily attempts.');
   const reasons=[h.main_reason||'Waiting for strategy data.',h.scalp?h.scalp_reason||'Waiting for the next M1 signal.':h.access?.enabled?'Ready for the selected M1 strategy.':'Enable Scalp in Controls first.',d.conflict||d.message||'Waiting for broker data.'];
   const labels=[(h.symbols||[]).join(' · ')||'Active strategy','XAUUSDm · BTCUSDm · '+(h.scalp||scalpVariant.value),(d.profile==='superficial'?'Superficial Mode · ':'')+'Gold × '+d.count+' · Bitcoin × '+(d.btc_count??d.count)+' per group'];
@@ -4012,7 +4098,7 @@ board.append($('scalpBoard'),$('scalpRisk'));
 scalpView.append(board);
 const studies=document.createElement('article');
 studies.className='sc-wide';
-studies.innerHTML='<h2>Historical simulations</h2><p>These are replayed setups. Daily Review requires at least 12 trades, a 57% win rate and positive net R in the previous 20 days. Observe applies to automatic selection only.</p>';
+studies.innerHTML='<h2>Historical simulations</h2><p>These are replayed setups. Daily Review requires at least 12 Fibonacci trades, a 57% win rate and positive net R in the previous 20 days. Compression-retest can overlay when it has at least 4 trades and positive net R in those 20 days. The daily signal cap stays at 5. Observe applies to automatic selection only.</p>';
 const older=document.createElement('details');
 older.innerHTML='<summary>Previous Gold backtests</summary>';
 older.append($('scalpResearch'));
@@ -4143,6 +4229,7 @@ async function pollTraining(){
   }catch{}
 }
 setInterval(()=>{if(token&&!document.hidden)refresh(true)},15000);
+setInterval(()=>{if(token&&!document.hidden)pollLiveControls()},3000);
 setInterval(()=>{if(token&&!document.hidden)pollTraining()},4000);
 document.addEventListener('visibilitychange',()=>{
   cancelLivePoll();

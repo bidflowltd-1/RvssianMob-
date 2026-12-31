@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlparse,parse_qs
 from uuid import uuid4
 from core import inspect,trade_candidate
-from broker import MT5Broker,SUPPORTED_SYMBOLS,TerminalOffline,DrawdownLimit,check_equity_drawdown,DEFAULT_EQUITY_DRAWDOWN_LIMIT
+from broker import MT5Broker,SUPPORTED_SYMBOLS,TerminalOffline,DrawdownLimit,check_equity_drawdown,DEFAULT_EQUITY_DRAWDOWN_LIMIT,reserved_open_risk,paper_reserved_risk
 from strategies import StrategyBook
 from strategy_comparison import build_comparison
 from analyzer import Candle, analyze
@@ -754,8 +754,12 @@ def process_instant(account):
             log('instant_batches_resumed',{s:l['remaining'] for s,l in instant_demo_arm['permissions'].items()})
         conflict=instant_conflict()
         if conflict:raise RuntimeError(conflict)
-        if training_status['status'] in ('queued','running') or restart_required:
-            raise RuntimeError('Training or restart active; Instant demo disarmed.')
+        if restart_required:
+            raise RuntimeError('Restart active; Instant demo disarmed.')
+        if training_blocks_entries():
+            instant_demo_status['message']=TRAINING_WAIT.replace('open positions','open Instant positions')
+            signal_journal.receipt(key,instant_demo_status['message'])
+            return
         if update_lock.locked():
             message='Instant armed · entries paused during update check. Waiting for a fresh signal.'
             instant_demo_status['message']=message
@@ -884,7 +888,7 @@ def process_demo(account):
     if not a or a.trade_mode!=broker.mt5.ACCOUNT_TRADE_MODE_DEMO or (a.login,a.server)!=account:
         demo_arm.clear()
         return
-    if demo_arm and (demo_arm['account']!=account or not scalp_access().get('enabled') or training_status['status'] in ('queued','running')):
+    if demo_arm and (demo_arm['account']!=account or not scalp_access().get('enabled')):
         demo_arm.clear()
     if not a.trade_allowed or not broker.mt5.terminal_info().trade_allowed:
         demo_arm.clear()
@@ -897,12 +901,17 @@ def process_demo(account):
             for result in broker.for_symbol(symbol).close_expired_patterns(demo.MAGIC,account,scalp_demo=True):
                 log('scalp_demo_exit',result)
     if demo_arm:
+        if training_blocks_entries():
+            snapshot['demo_status']=TRAINING_WAIT.replace('open positions','open Scalp positions')
+            return
         wait=hub_wait(broker,account)
         if wait:
             snapshot['demo_status']=wait
             return
         snapshot['demo_status']=demo.route(broker,account,live_feed.read(),demo_arm['variant'],
                                          demo_arm['at'],state,write_state,log)
+    elif training_blocks_entries():
+        snapshot['demo_status']=TRAINING_WAIT
 
 ROOT=Path(__file__).resolve().parent
 DATA=Path(os.environ.get('AURUM_DATA_DIR') or ROOT/'private')
@@ -975,6 +984,91 @@ restart_required=False
 history_status={}
 training_status={'status':'queued','message':'Expanded training will start when MT5 connects.','results':{}}
 pattern_logs={}
+TRAINING_WAIT='Training in progress. Managing open positions. New entries wait until training finishes.'
+
+def training_waiting_for_mt5():
+    return (training_status.get('status')=='queued'
+            and 'when MT5 connects' in (training_status.get('message') or ''))
+
+def training_blocks_entries():
+    status=training_status.get('status')
+    if status=='running':
+        return True
+    return status=='queued' and not training_waiting_for_mt5()
+
+def overview_risk_report():
+    account=snapshot.get('account') or {}
+    delayed=True
+    error=None
+    remaining=reserved=daily_net=None
+    currency=account.get('currency')
+    try:
+        if snapshot.get('connection')!='connected' or not account.get('connected'):
+            raise RuntimeError(snapshot.get('last_error') or 'Waiting for a connected MT5 account.')
+        daily=(account_trades or {}).get('daily_realized') or {}
+        if daily.get('net') is None or daily.get('balance') is None:
+            raise RuntimeError((account_trades or {}).get('error') or 'Daily realized result is delayed.')
+        captured=daily.get('captured_at') or 0
+        delayed=time.time()-captured>120
+        daily_net=float(daily['net'])
+        start=float(daily['balance'])-daily_net
+        if snapshot.get('overview_reserved') is None:
+            raise RuntimeError('Open stop risk is delayed.')
+        reserved=float(snapshot['overview_reserved'])
+        remaining=start*float(state['daily_limit'])/100+daily_net-reserved
+        if not all(map(isfinite,(start,daily_net,reserved,remaining))) or start<=0:
+            raise RuntimeError('Daily loss budget is unavailable.')
+    except Exception as exc:
+        error=str(exc)
+        delayed=True
+    return dict(remaining=remaining,reserved=reserved,daily_net=daily_net,currency=currency,
+                daily_limit=state.get('daily_limit'),delayed=delayed,error=error,
+                updated_at=snapshot.get('overview_risk_at'))
+
+def refresh_overview_risk():
+    reserved=None
+    try:
+        if broker is None or snapshot.get('connection')!='connected':
+            raise RuntimeError('Waiting for a connected MT5 account.')
+        account=snapshot.get('account') or {}
+        reserved=reserved_open_risk(broker.mt5)
+        paper=state.get('paper_positions') or []
+        if paper:
+            reserved+=paper_reserved_risk(broker.mt5,paper,(account.get('account'),account.get('server')))
+    except Exception:
+        reserved=None
+    with lock:
+        snapshot['overview_reserved']=reserved
+        snapshot['overview_risk_at']=time.time()
+        snapshot['overview_risk']=overview_risk_report()
+
+def learning_scores():
+    result=dict(main=None,scalp=None,walk_forward=None)
+    walk_path=ROOT/'research'/'walk-forward.json'
+    if walk_path.exists():
+        report=json.loads(walk_path.read_text(encoding='utf8'))
+        combined=report.get('combined') or {}
+        result['walk_forward']=dict(built_at=report.get('built_at'),verdict=combined.get('verdict'),
+            verdict_reason=combined.get('verdict_reason'),summary=combined.get('summary'),
+            account=report.get('account'),costs=(report.get('costs') or {}).get('account_type'),
+            data=report.get('data'))
+        result['main']=report.get('pattern_samples')
+    scalp_path=ROOT/'research'/'scalp-gold.json'
+    if scalp_path.exists():
+        scalp=json.loads(scalp_path.read_text(encoding='utf8'))
+        base=scalp.get('base') or {}
+        fib_keys=('fib-balanced','fib-deep')
+        fib_rows=[base[key] for key in fib_keys if key in base]
+        result['scalp']=dict(first=scalp.get('first'),last=scalp.get('last'),candles=scalp.get('candles'),
+            archives=scalp.get('archives'),
+            fibonacci=dict(trades=sum(row.get('trades',0) for row in fib_rows),
+                           net_r=sum(row.get('net_r',0) for row in fib_rows),
+                           variants={key:base.get(key) for key in fib_keys}),
+            compression=base.get('compression-retest'),
+            daily_selector=scalp.get('daily_selector'),
+            variants={key:base.get(key) for key in (*fib_keys,'compression-retest')})
+    return result
+
 TOKEN=os.environ.get('AURUM_ADMIN_TOKEN','')
 if not TOKEN and (DATA/'admin_token.txt').exists():
     TOKEN=(DATA/'admin_token.txt').read_text().strip()
@@ -1251,7 +1345,7 @@ def run_history(mt5,pair):
         finish_history('failed','History review stopped. '+str(exc)[:180])
 
 
-def run_training(mt5):
+def run_training(mt5, checkpoint=None):
     with lock:
         if training_status['status']!='queued':
             return
@@ -1267,7 +1361,7 @@ def run_training(mt5):
         with lock:
             training_status['message']=f'Training {symbol} on available H1 history.'
         try:
-            report=train_hourly(mt5,symbol,DATA/'training')
+            report=train_hourly(mt5,symbol,DATA/'training',checkpoint=checkpoint)
         except Exception as exc:
             report={'error':str(exc)}
             failures.append(symbol)
@@ -1275,7 +1369,7 @@ def run_training(mt5):
             training_status['results'][symbol]=report
     with lock:
         training_status['message']='Rebuilding M15 models with H1 and H4 context.'
-    refresh_market_reports(mt5,force=True)
+    refresh_market_reports(mt5,force=True,checkpoint=checkpoint)
     with lock:
         unqualified=[]
         for symbol, report in market_reports.items():
@@ -1401,13 +1495,15 @@ def worker(symbol,stop=None):
             priority.checkpoint()
             if time.monotonic()-account_poll>10:
                 refresh_account_trades(broker.mt5,checkpoint=priority.checkpoint,compute=compute)
+                refresh_overview_risk()
                 account_poll=time.monotonic()
             priority.checkpoint()
             with lock:
                 pair=(status['account'],status['server'])
                 update_size_cache(pair)
             priority.checkpoint()
-            run_training(broker.mt5)
+            run_training(broker.mt5,checkpoint=priority.checkpoint)
+            refresh_overview_risk()
             status=broker.status()
             if not status['connected']:raise RuntimeError('MT5 disconnected during training.')
             recent=broker.mt5.copy_rates_from_pos(symbol,broker.mt5.TIMEFRAME_H1,1,1)
@@ -1959,6 +2055,8 @@ class Handler(BaseHTTPRequestHandler):
                     instant=instant_status() if entitled else dict(armed=bool(instant_demo_arm),locked=True,
                             link_paused=bool(instant_demo_arm.get('link_paused')),
                             conflict=instant_demo_status['message'] if instant_demo_arm.get('link_paused') else 'Premium required for Instant entries.'),pending=('Scalp' if pending.get('magic')==demo.MAGIC else 'Main') if pending else None,
+                    training={'status':training_status.get('status'),'message':training_status.get('message'),
+                              'blocks_entries':training_blocks_entries()},
                     positions=metrics.get('positions') if fresh else None,orders=metrics.get('orders') if fresh else None,
                     deals=metrics.get('deals',[]) if fresh else [],updated=metrics.get('updated_at') if fresh else None,
                     daily=min(state['daily_limit'],instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else state['daily_limit'],risk=state['risk_percent']))
@@ -1976,9 +2074,12 @@ class Handler(BaseHTTPRequestHandler):
                     if last:settings['scalp_last_attempt']={key:last}
                 self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access(),demo_variant=demo_arm.get('variant'),
                               member_paper_main=bool(paired_controls(snapshot.get('account')).get('main')),
-                              training={'status':training_status.get('status'),'message':training_status.get('message')}),'settings':settings})
+                              training={'status':training_status.get('status'),'message':training_status.get('message')},
+                              overview_risk=overview_risk_report()),'settings':settings})
                 return
             if path=='/api/training':self.reply(200,training_status);return
+            if path=='/api/learning-scores':
+                self.reply(200,learning_scores());return
 
             if path=='/api/analyzer':
                 reports={}
@@ -2304,11 +2405,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Finish the code update and restart Aurum before training.')
                     if training_status['status'] in ('queued','running'):
                         raise ValueError('Training is already queued or running.')
-                    if instant_demo_arm or instant_demo_status.get('open'):raise ValueError('Pause Instant demo and wait for its positions to close before training.')
-                    demo_arm.clear()
                     state.update(armed=False,live=False,hub_demo=None)
                     write_state()
-                    training_status.update(status='queued',message='Training queued. Bot disarmed.')
+                    training_status.update(status='queued',message='Training queued. Main disarmed. Scalp and Instant keep managing open positions; new entries wait until training finishes.')
                     self.reply(202,training_status)
                 return
             if self.path=='/api/settings':

@@ -9,6 +9,7 @@ This research tool asks whether Aurum's M15 range-breakout, liquidity-sweep and 
 - The first months are a train/warmup window and are not scored. Later months are unseen test windows. The split then rolls forward.
 - Isolated books score each strategy and symbol on its own. The combined book trades gold and Bitcoin together under the live account-wide reserved-risk cap, 1% daily budget and 1.5% equity-drawdown breaker.
 - Live pattern execution defaults to gold range breakout only. Bitcoin setups, gold liquidity sweeps and retests stay in the code and can be re-enabled per symbol. Isolated diagnostic rows still score every setup.
+- Combined live trades are also split into thin-sample entries (fewer than 20 similar-pattern matches) and complete-pattern entries (20 or more). Both use the same costs and risk limits.
 - History is ready after 40 resolved setups and 40 scored forecasts. If the online model has not beaten its baseline, entries use the baseline probability. Pattern matches must beat that same causal baseline rather than a fixed 70% gold / 55% Bitcoin cutoff.
 
 ## How to run

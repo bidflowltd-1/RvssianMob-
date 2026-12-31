@@ -1,7 +1,7 @@
 # Aurum walk-forward backtest
 
 Protocol: `aurum-walk-forward-v1`  
-Built: 2026-12-31T07:10:01Z
+Built: 2026-12-31T07:23:44Z
 
 ## Verdict
 
@@ -39,6 +39,15 @@ Live-qualified results use the active strategy set, recalibrated gates, H1/H4 al
 - Rough Sharpe: 0.0627
 - Costs: 20.5943 USD; share of gross profit: 0.6370
 - Bootstrap 95% expectancy R: -0.3199 to 0.3003
+
+## Main pattern samples
+
+Thin-sample entries have fewer than 20 similar-pattern matches. Complete-pattern entries have 20 or more. Both use the same costs and risk limits.
+
+| Sample | Trades | Net R | Net USD | Expectancy R | Win rate | Costs |
+|---|---:|---:|---:|---:|---:|---:|
+| Thin sample | 23 | 9.6550 | 172.6526 | 0.4198 | 0.5217 | 9.5571 |
+| Complete pattern | 41 | -10.2293 | -168.4806 | -0.2495 | 0.2439 | 11.0372 |
 
 ## Per strategy and symbol
 
@@ -182,10 +191,6 @@ Deviation is the live `broker.order_deviation` allowance in broker points. Caps 
 ## Upgrade comparison, gold range breakout
 
 All rows use the same Exness windows and costs. Unfiltered rows ignore the live model and pattern gates.
-
-Current `main` includes PR #89, which stopped treating a thin similar-pattern sample as a hard veto. That is why the live-gated book is 64 trades / -0.57R here, not the older 43-trade / -9.36R report from before that change. Unfiltered gold breakout is unchanged at 132 trades / +18.91R.
-
-News blackout is on by default. Smarter exits stay opt-in. The regime brain stays in shadow mode. No book clears the promotion gate: the best candidate, unfiltered plus news, still has a bootstrap lower bound of -0.06R.
 
 | Book | Trades | Net R | Net USD | PF | Max DD R | Expectancy R | Bootstrap 95% | Cost share | Verdict |
 |---|---:|---:|---:|---:|---:|---:|---|---:|---|
