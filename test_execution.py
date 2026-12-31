@@ -70,7 +70,8 @@ class ExecutionTests(unittest.TestCase):
                                      'pattern':{'qualified':True,'matches':20,'target_rate':.75}})
         self.report=dict(account=123,server='Exness-test',last=at,context={'H1':1,'H4':1},
                          strategies=[dict(name='Range breakout',signal=self.signal)])
-        self.rules={**DEFAULT_RULES,'engine':'patterns','symbols':['XAUUSDm','BTCUSDm']}
+        self.rules={**DEFAULT_RULES,'engine':'patterns','symbols':['XAUUSDm','BTCUSDm'],
+                    'enabled_setups':{'XAUUSDm':['Range breakout'],'BTCUSDm':['Range breakout']}}
         self.settings=dict(armed=True,live=True,risk_percent=.25,daily_limit=1,max_lots=1,magic=526041)
         self.events=[]
         self.run=lambda:run_pattern(self.adapter,self.report,(123,'Exness-test'),self.rules,
@@ -201,6 +202,7 @@ class ExecutionTests(unittest.TestCase):
         self.report['strategies'][0]['name']='Breakout retest'
         self.assertIsNone(read())
         self.rules['include_retests']=True
+        self.rules['enabled_setups']={'XAUUSDm':['Breakout retest'],'BTCUSDm':[]}
         self.assertEqual(read(),'Breakout retest')
         self.rules['symbols']=['BTCUSDm']
         self.assertIsNone(read())

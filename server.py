@@ -1220,7 +1220,9 @@ def run_training(mt5):
                 failures.append(symbol)
             rules=strategy_book.active()['rules'] if strategy_book else {}
             if rules.get('engine')=='patterns' and symbol in rules.get('symbols',SUPPORTED_SYMBOLS):
-                eligible=[s for s in report.get('strategies',[]) if s['name']!='Breakout retest' or rules.get('include_retests')]
+                from strategies import enabled_setups_for
+                allowed=set(enabled_setups_for(rules,symbol))
+                eligible=[s for s in report.get('strategies',[]) if s['name'] in allowed]
                 if eligible and not any(training_readiness(s)['model_ready'] and s.get('holdout',{}).get('trades',0)>0 for s in eligible):
                     unqualified.append(symbol)
         message=('Some training failed. Review each market below.' if failures else
@@ -1527,8 +1529,10 @@ def m15_selection(report,symbol,active,account,feedback,now=None):
         return dict(setup=None,reason='Waiting for the connected MT5 account.')
     if not report.get('timing'):
         return dict(setup=None,reason='Waiting for verified M15 candle timestamps.')
+    from strategies import enabled_setups_for
     chosen,reason=choose_pattern(report,(account['account'],account['server']),now,
-                                 rules.get('include_retests',False),feedback,active['id'],symbol,rules.get('motif_guards',{}).get(symbol))
+                                 rules.get('include_retests',False),feedback,active['id'],symbol,rules.get('motif_guards',{}).get(symbol),
+                                 enabled_setups_for(rules,symbol))
     return dict(setup=chosen['name'] if chosen else None,reason=reason)
 
 
@@ -2292,7 +2296,9 @@ def load_market(symbol):
     strategy_book=StrategyBook(market_dir/'strategies.json',name=f'{symbol} structure')
     if not state.get('pattern_execution_migrated'):
         if strategy_book.active()['rules'].get('engine')!='patterns':
-            rules={**strategy_book.active()['rules'],'engine':'patterns','symbols':list(SUPPORTED_SYMBOLS)}
+            from strategies import DEFAULT_ENABLED_SETUPS
+            rules={**strategy_book.active()['rules'],'engine':'patterns','symbols':['XAUUSDm'],
+                   'enabled_setups':{key:list(value) for key,value in DEFAULT_ENABLED_SETUPS.items()}}
             strategy_book.create('M15 patterns · H1/H4 confirmation',rules)
         state['pattern_execution_migrated']=True
         write_state()

@@ -4,9 +4,14 @@ from patterns import PatternMemory,candle_shape,required_rate
 
 MAX_HOLD = 24
 EXTRA_COST_R = .02
-MIN_TARGET_PROBABILITY = .45
-MIN_RESOLVED = 100
+# History is ready once Brier scoring can start: 40 resolved setups produce
+# 40 scored forecasts. The previous 100-setup minimum was a cold-start lock;
+# a six-month gold warmup never reached it.
+MIN_RESOLVED = 40
 MIN_SCORED_FORECASTS = 40
+# Kept for callers that still display a numeric floor. Live entries now
+# require the decision probability to beat the recent baseline, not 45%.
+MIN_TARGET_PROBABILITY = 0.0
 FEATURE_NAMES = ('Intercept', 'Directional candle body', 'Directional close location',
                  'Directional momentum', 'Spread relative to risk', 'Stop relative to range')
 RETEST_FEATURES = ('Breakout distance in ATR', 'Time to retest', 'Touch relative to level in ATR',
@@ -28,9 +33,12 @@ def training_readiness(strategy):
     checks=dict(history=resolved>=MIN_RESOLVED and scored>=MIN_SCORED_FORECASTS,
                 model_quality=brier is not None and baseline is not None and brier<baseline,
                 costs=expectancy is not None and expectancy>0)
+    # Model quality is reported, but a model that has not beaten baseline no
+    # longer blocks entries. The decision then uses the baseline probability.
     return dict(resolved=resolved,required_resolved=MIN_RESOLVED,scored=scored,
                 required_scored=MIN_SCORED_FORECASTS,brier=brier,baseline_brier=baseline,
-                expectancy_r=expectancy,checks=checks,model_ready=all(checks.values()),
+                expectancy_r=expectancy,checks=checks,
+                model_ready=checks['history'] and checks['costs'],
                 selected_trades=(strategy.get('holdout') or {}).get('trades'),
                 raw_trades=(strategy.get('raw_holdout') or {}).get('trades'),
                 rejected=(strategy.get('diagnostics') or {}).get('independent_failures',{}))
@@ -134,30 +142,39 @@ def learn_setups(candles, setups, lookback, retest=False, symbol=None):
             x.extend((min(3., evidence['impulse_atr']), evidence['age']/8, evidence['touch_atr'],
                       min(3., evidence['reclaim_atr']), evidence['efficiency']))
         shape = candle_shape(candles,index,setup['direction'])
-        pattern = memory.search(shape,index,required_rate(symbol))
         baseline = (wins+1)/(resolved+2)
+        pattern = memory.search(shape,index,required_rate(symbol, baseline))
         contributions = [w*v for w,v in zip(weights,x)]
         odds = log(baseline/(1-baseline))+sum(contributions)
         probability = 1/(1+exp(-max(-20, min(20, odds))))
         stats = score_rows(scored[-200:])
+        model_quality = (stats['brier'] is not None and stats['baseline_brier'] is not None
+                         and stats['brier']<stats['baseline_brier'])
+        # If the online model has not beaten the base rate, do not trade its
+        # noisier probability. Fall back to the causal baseline instead.
+        decision_probability = probability if model_quality else baseline
+        probability_floor = baseline
         checks = dict(history=resolved>=MIN_RESOLVED and stats['scored']>=MIN_SCORED_FORECASTS,
-                      model_quality=stats['brier'] is not None and stats['brier']<stats['baseline_brier'],
+                      model_quality=model_quality,
                       costs=stats['expectancy_r'] is not None and stats['expectancy_r']>0,
-                      probability=probability>=MIN_TARGET_PROBABILITY,patterns=pattern['qualified'])
-        blocked_by=next((key for key,passed in checks.items() if not passed),None)
+                      probability=decision_probability>=probability_floor,patterns=pattern['qualified'])
+        blocking = ('history','costs','probability','patterns')
+        blocked_by=next((key for key in blocking if not checks[key]),None)
         reason = 'Target-before-stop model qualifies this setup.'
         if resolved < MIN_RESOLVED or stats['scored'] < MIN_SCORED_FORECASTS:
-            reason = 'Target-before-stop training needs 100 resolved setups and 40 scored forecasts.'
-        elif stats['brier'] >= stats['baseline_brier']:
-            reason = 'Target-before-stop model has not beaten its recent baseline.'
-        elif stats['expectancy_r'] <= 0:
+            reason = 'Target-before-stop training needs 40 resolved setups and 40 scored forecasts.'
+        elif stats['expectancy_r'] is None or stats['expectancy_r'] <= 0:
             reason = 'Recent raw setups have non-positive average return after assumed costs.'
-        elif probability < MIN_TARGET_PROBABILITY:
-            reason = 'Target-before-stop probability is below 45%.'
+        elif decision_probability < probability_floor:
+            reason = 'Target-before-stop probability is below the recent baseline.'
         elif not pattern['qualified']:
             reason = pattern['reason']
+        elif not model_quality:
+            reason = 'Target-before-stop baseline qualifies this setup; the online model has not beaten that baseline.'
         forecasts.append(dict(probability=probability, baseline=baseline, resolved=resolved,
-                              qualified=reason=='Target-before-stop model qualifies this setup.',
+                              decision_probability=decision_probability,
+                              probability_floor=probability_floor,
+                              qualified=blocked_by is None,
                               reason=reason, recent=stats,
                               pattern=pattern,
                               checks=checks,blocked_by=blocked_by,

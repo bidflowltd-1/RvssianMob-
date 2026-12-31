@@ -28,16 +28,20 @@ class PatternTests(unittest.TestCase):
             memory.add(index,self.shape,outcome,index*900)
         return memory
 
-    def test_seventy_percent_is_a_historical_filter(self):
-        report=self.memory(14).search(self.shape,2000)
+    def test_baseline_rate_is_a_historical_filter(self):
+        report=self.memory(8).search(self.shape,2000,threshold=.40)
         self.assertEqual(report['matches'],20)
-        self.assertEqual(report['target_rate'],.7)
+        self.assertEqual(report['target_rate'],.4)
         self.assertTrue(report['qualified'])
-        self.assertLess(report['interval'][0],.7)
+        self.assertFalse(self.memory(7).search(self.shape,2000,threshold=.40)['qualified'])
+        self.assertTrue(self.memory(14).search(self.shape,2000)['qualified'])
         self.assertFalse(self.memory(13).search(self.shape,2000)['qualified'])
 
-    def test_market_specific_cutoffs(self):
+    def test_legacy_market_cutoffs_remain_available_without_a_baseline(self):
         from patterns import required_rate
+        self.assertEqual(required_rate('XAUUSDm'), .70)
+        self.assertEqual(required_rate('BTCUSDm'), .55)
+        self.assertEqual(required_rate('XAUUSDm', .25), .25)
         for wins,btc,gold in [(10,False,False),(11,True,False),(13,True,False),(14,True,True)]:
             for symbol,expected in [('BTCUSDm',btc),('XAUUSDm',gold)]:
                 self.assertEqual(self.memory(wins).search(self.shape,2000,required_rate(symbol))['qualified'],expected)

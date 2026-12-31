@@ -2,6 +2,7 @@
 import json
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from pathlib import Path
 from statistics import mean
 from math import isfinite
 from movement_research import stats
@@ -123,3 +124,82 @@ def score(db,account,server,symbol,now):
                 filtered_outcomes=dict(filtered),known_pairs=len(known),scenarios=scenarios,weekly=weekly,
                 milestones=milestones,review_ready=ready,
                 notes="Only new observed candles after protocol registration; fixed setup priority, full six-hour reservation even on no-fill. Baseline H1/H4 aligned; candidate adds frozen cost/risk filter (Gold 1.25 ATR / 0.35R; BTC 1 ATR / 0.20R; maximum 4 ATR). Paired known outcomes only; censored/open unknown, no-fill zero. Spread already included; additional bps scenarios exclude actual commissions and swap. No statistical proof, no automatic promotion.")
+
+
+PROMOTION_PROTOCOL = "walk-forward-promotion-v1"
+DEFAULT_PROMOTION_THRESHOLDS = {
+    "min_oos_trades": 30,
+    "min_expectancy_r": 0.0,
+    "min_profit_factor": 1.05,
+    "max_drawdown_r": 25.0,
+    "require_bootstrap_ci_low_above": 0.0,
+    "max_cost_share": 0.60,
+    "min_positive_window_fraction": 0.50,
+}
+
+
+def _threshold_map(thresholds):
+    merged = dict(DEFAULT_PROMOTION_THRESHOLDS)
+    if thresholds:
+        merged.update(thresholds)
+    return merged
+
+
+def _combined_summary(report):
+    combined = report.get("combined") or {}
+    return combined.get("summary") or combined
+
+
+def evaluate_promotion(report, thresholds=None, strategy=None, symbol=None):
+    """Decide whether a frozen walk-forward report may promote a strategy change.
+
+    Live activation stays unchanged unless the operator runs this gate. A
+    passing result is necessary but still not a guarantee of future profit.
+    """
+    limits = _threshold_map(thresholds)
+    if strategy and symbol:
+        block = (report.get("isolated") or {}).get(f"{strategy}|{symbol}") or {}
+        summary = block.get("summary") or {}
+        windows = block.get("windows") or []
+        scope = f"{strategy}|{symbol}"
+    elif strategy:
+        block = (report.get("per_strategy") or {}).get(strategy) or {}
+        summary = block.get("summary") or {}
+        windows = block.get("windows") or []
+        scope = strategy
+    else:
+        summary = _combined_summary(report)
+        windows = (report.get("combined") or {}).get("windows") or []
+        scope = "combined"
+    trades = summary.get("trades") or 0
+    expectancy = summary.get("expectancy_r")
+    profit_factor = summary.get("profit_factor")
+    drawdown = summary.get("max_drawdown_r")
+    cost_share = summary.get("cost_share")
+    interval = summary.get("bootstrap_expectancy_r") or {}
+    scored_windows = [row for row in windows if row.get("trades")]
+    positive = sum(1 for row in scored_windows if (row.get("net_r") or 0) > 0)
+    window_fraction = (positive / len(scored_windows)) if scored_windows else None
+    checks = {
+        "protocol": report.get("protocol") == "aurum-walk-forward-v1",
+        "trades": trades >= limits["min_oos_trades"],
+        "expectancy": expectancy is not None and expectancy > limits["min_expectancy_r"],
+        "profit_factor": profit_factor is not None and profit_factor >= limits["min_profit_factor"],
+        "drawdown": drawdown is not None and drawdown <= limits["max_drawdown_r"],
+        "bootstrap": interval.get("low") is not None and interval["low"] > limits["require_bootstrap_ci_low_above"],
+        "costs": cost_share is None or cost_share <= limits["max_cost_share"],
+        "windows": window_fraction is not None and window_fraction >= limits["min_positive_window_fraction"],
+    }
+    failed = [name for name, passed in checks.items() if not passed]
+    return dict(protocol=PROMOTION_PROTOCOL, scope=scope, passed=not failed, checks=checks,
+                failed=failed, thresholds=limits, trades=trades, expectancy_r=expectancy,
+                profit_factor=profit_factor, max_drawdown_r=drawdown, cost_share=cost_share,
+                bootstrap_low=interval.get("low"), positive_window_fraction=window_fraction,
+                notes="Opt-in gate over frozen walk-forward results. Default live strategy activation is unchanged.")
+
+
+def load_promotion_thresholds(path):
+    if path is None:
+        return dict(DEFAULT_PROMOTION_THRESHOLDS)
+    payload = json.loads(Path(path).read_text(encoding="utf8"))
+    return _threshold_map(payload.get("thresholds") or payload)
