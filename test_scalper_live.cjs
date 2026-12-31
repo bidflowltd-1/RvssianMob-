@@ -9,10 +9,8 @@ const env={botRuntime:{connection:'connected',account,main_fresh:true},riskDraft
 vm.runInNewContext(code.slice(code.indexOf('function connectedType('),code.indexOf('function renderMainControls(')),env);
 const approve=env.reviewRealScalper;
 assert.equal(approve('Instant','Test:43'),null);
-env.botSettings.live=true;
-assert.equal(approve('Instant','Test:42'),null);
-env.botSettings.live=false;
 assert.equal(prompts,0);
+env.botSettings.live=true;
 assert.equal(approve('Scalp','Test:42'),null);
 assert.equal(approve('Instant','Test:42').confirm,'REAL Instant');
 response='REAL Scalp';

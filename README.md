@@ -11,7 +11,7 @@ The Aurum v0.33.1 desktop preview is available as `AurumSetup.exe`. Ask the Auru
 
 ### Real Scalp and Instant Scalp
 
-Stop Main entries and turn off Main broker mode. Open the engine’s Controls page, check the selected MT5 server and login, strategy, sizing and limits, then type **REAL Scalp** or **REAL Instant** when prompted. Both engines can be armed separately. Existing access and exposure checks still apply. Instant needs a hedging account. Gold entries require a current news calendar outside the blackout. Instant group risk cannot exceed the account risk percentage. Elevated demo budgets are unavailable.
+Main, Scalp and Instant can stay armed together on one verified real account. Approve each separately in any order. Main and Scalp wait for open Gold or Bitcoin exposure and unresolved orders to clear. Instant can still run one protected group per market. Open the engine’s Controls page, check the selected MT5 server and login, strategy, sizing and limits, then type **REAL Scalp** or **REAL Instant** when prompted. Both engines can be armed separately. Existing access and exposure checks still apply. Instant needs a hedging account. Gold entries require a current news calendar outside the blackout. Instant group risk cannot exceed the account risk percentage. Elevated demo budgets are unavailable.
 
 Stopping entries leaves exit management active for matching owned trades. Restart, disconnect, account change or loss of trading permissions ends the live session. Monitor positions in MT5 and use the exit-only control to resume management without new entries. Reapprove any new batches. Real orders can lose money, including with experimental adaptive exits.
 

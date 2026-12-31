@@ -52,29 +52,61 @@ demo_arm={}
 legacy_recovery={}
 VERSION='0.32.10-account-preview'
 
+def real_scalpers_match(a):
+    if a.get('account_type')!='real' or state.get('hub_demo'):return False
+    identity=real_identity(a)
+    return all(not arm or (arm.get('real')==identity==scalper_sessions.get(engine)
+                           and arm.get('account')==(a.get('account'),a.get('server')))
+               for engine,arm in (('Scalp',demo_arm),('Instant',instant_demo_arm)))
+
+
 def instant_conflict():
-    if state.get('live') and not state.get('hub_demo'):
-        return 'Aurum Main broker orders are enabled. Turn off Main broker mode before arming Instant.'
+    if state.get('live') and not state.get('hub_demo') and not real_scalpers_match(snapshot.get('account') or {}):
+        return 'Aurum Main broker orders require matching real approvals or Main Demo in Engine Hub.'
     if demo_arm and not demo_arm.get('account'):
         return 'Regular Aurum Scalp MT5 demo account is unverified.'
     return None
 
-def hub_wait(adapter,account):
+def receipt_keys(key):
+    # Solo Main can trade both markets independently. When a scalper joins,
+    # every outstanding receipt must be accounted for before another entry.
+    return (key,*(f'{key}:Main:{s}' for s in SUPPORTED_SYMBOLS))
+
+
+def hub_pending(key):
+    receipts=state.get('hub_receipts',{})
+    return next((receipts[k] for k in receipt_keys(key) if k in receipts),None)
+
+
+def hub_wait(adapter,account,*,real_main=False,solo_symbol=None):
     """Only the serial broker worker reads MT5. No delayed signal is queued."""
     key=instant_demo.identity(account)
-    check_scalper(adapter,account)
+    def verify():
+        if not real_main:
+            check_scalper(adapter,account)
+            return
+        status=adapter.status()
+        if (status['account'],status['server'])!=account or not real_authority(status):
+            raise RuntimeError('Main real account or permissions changed during reconciliation.')
+    verify()
     groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
     if any(g.get('outstanding') or g.get('status')!='complete' for g in groups):
         return 'Waiting for Instant positions or order confirmation.'
-    pending=state.get('hub_receipts',{}).get(key)
-    protected=(pending.get('order'),) if pending else ()
+    receipts=state.get('hub_receipts',{})
+    pending_keys=[k for k in receipt_keys(key) if k in receipts and
+                  (not solo_symbol or k==key or receipts[k]['symbol']==solo_symbol or not receipts[k].get('order'))]
+    protected=tuple(receipts[k].get('order') for k in pending_keys)
     def inventory():
         positions,orders=instant_demo.entry_portfolio(adapter,account,protected)
-        if positions and not getattr(adapter,'live_engine',None) and instant_demo.demo_cap(state,account):
+        if solo_symbol and key not in receipts:
+            positions=[p for p in positions if p.symbol==solo_symbol]
+            orders=[o for o in orders if o.symbol==solo_symbol]
+        if positions and not real_main and not getattr(adapter,'live_engine',None) and instant_demo.demo_cap(state,account):
             positions=instant_demo.verified_demo_positions(adapter,positions,account)
         return positions,orders
     positions,orders=inventory()
-    if pending:
+    for receipt_key in pending_keys:
+        pending=receipts[receipt_key]
         order=pending.get('order')
         if not order:return 'Uncertain broker submission. Inspect MT5 before further entries.'
         rows=adapter.mt5.history_deals_get(ticket=order)
@@ -91,13 +123,13 @@ def hub_wait(adapter,account):
                         or any(d.symbol!=pending['symbol'] or not 0<d.volume<float('inf') for d in linked)
                         or abs(sum(d.volume for d in ins)-sum(d.volume for d in outs))>1e-8):
                     return 'Waiting for full broker closure confirmation.'
-            check_scalper(adapter,account)
+            verify()
             positions,orders=inventory()
             if not positions and not orders:
-                del state['hub_receipts'][key]
+                del receipts[receipt_key]
                 try:write_state()
                 except Exception:
-                    state['hub_receipts'][key]=pending
+                    receipts[receipt_key]=pending
                     raise
     if positions or orders:return instant_demo.exposure_message(positions,orders,state.get("magic",526041))
     return None
@@ -118,8 +150,8 @@ def review_scalper(engine,body,a):
             or snapshot.get('connection')!='connected' or not a.get('connected') or not a.get('trade_allowed')
             or not 0<=time.monotonic()-snapshot.get('main_checked_at',-100)<=15):
         raise ValueError('Refresh the trade-enabled real account before confirming.')
-    if state.get('live') or state.get('hub_demo'):
-        raise ValueError('Stop Main entries and turn off Main broker order mode first.')
+    if not real_scalpers_match(a) or (state.get('live') and state.get('armed') and not real_authority(a,True)):
+        raise ValueError('Check active engine approvals for the current real account.')
     limits=[state.get(k) for k in SCALPER_LIMITS]
     if (any(type(x) not in (int,float) or not 0<x<=cap for x,cap in zip(limits,(1,1,100,5)))
             or type(limits[-1]) is not bool or body.get('confirm')!='REAL '+engine
@@ -137,7 +169,7 @@ def scoped_broker(engine,account):
         return bool(status.get('connected') and status.get('trade_allowed')
                     and scalper_sessions.get(engine)==identity==real_identity(status)
                     and (not entry or (arm.get('real')==identity and arm.get('account')==account
-                                       and not state.get('live') and not state.get('hub_demo'))))
+                                       and not state.get('hub_demo'))))
     adapter=copy(broker)
     adapter.live_engine=engine
     adapter.real_authority=allowed
@@ -224,6 +256,8 @@ def hub_gate(adapter,account,magic,stage,result=None):
     if stage=='limit':
         return min(result,instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else result
     if stage in ('received','unsent'):
+        solo_key=f'{key}:Main:{adapter.symbol}'
+        if magic!=demo.MAGIC and solo_key in state.get('hub_receipts',{}):key=solo_key
         pending=state.get('hub_receipts',{}).get(key)
         if (not pending or 'order' in pending or pending.get('magic')!=magic
                 or pending.get('symbol')!=adapter.symbol):
@@ -244,19 +278,31 @@ def hub_gate(adapter,account,magic,stage,result=None):
             pending['order']=int(result.order)
             write_state()
         return
-    if magic!=demo.MAGIC and not state.get('hub_demo'):
+    # Journal real Main even when it starts alone. A scalper may arm while
+    # the broker is still reporting the first Main fill.
+    real_main=magic!=demo.MAGIC and not state.get('hub_demo') and bool(real_session.get('identity'))
+    if real_main:
+        status=adapter.status()
+        if (magic!=state['magic'] or (status['account'],status['server'])!=account
+                or not real_authority(status,True) or not real_scalpers_match(status)):
+            raise RuntimeError('Main needs matching real account approvals.')
+    elif magic!=demo.MAGIC and not state.get('hub_demo'):
         groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
         if any(g.get('outstanding') or g.get('status')!='complete' for g in groups):
             raise RuntimeError('Previous Instant exposure is unresolved.')
         if state.get('hub_receipts',{}).get(key):raise RuntimeError('Previous demo order is still unresolved.')
         if instant_demo_arm or demo_arm:raise RuntimeError('Use Main Demo in Engine Hub.')
         return
-    if magic!=demo.MAGIC and state.get('hub_demo')!=key:raise RuntimeError('Main Demo account changed.')
-    reason=hub_wait(adapter,account)
+    elif magic!=demo.MAGIC and state.get('hub_demo')!=key:raise RuntimeError('Main Demo account changed.')
+    solo=adapter.symbol if real_main and not (demo_arm or instant_demo_arm) else None
+    reason=hub_wait(adapter,account,real_main=real_main,solo_symbol=solo)
     if reason:raise RuntimeError(reason)
     if stage=='reserve':
-        check_scalper(adapter,account)
+        if real_main:
+            if not real_authority(adapter.status(),True):raise RuntimeError('Main approval changed.')
+        else:check_scalper(adapter,account)
         pending=dict(magic=magic,symbol=adapter.symbol,time=time.time())
+        if solo:key=f'{key}:Main:{solo}'
         state.setdefault('hub_receipts',{})[key]=pending
         write_state()
         return pending
@@ -594,7 +640,7 @@ def set_demo_cap(body):
     if cap and not account_trades.get('hedging_demo'):
         raise ValueError('Separate budgets require an MT5 hedging demo account.')
     if (state.get('armed') or state.get('live') or instant_demo_arm or demo_arm or
-            state.get('instant_demo_resume') or state.get('hub_receipts',{}).get(context['account']) or
+            state.get('instant_demo_resume') or hub_pending(context['account']) or
             account_trades.get('total_positions')!=0 or account_trades.get('total_orders')!=0):
         raise ValueError('Disarm all engines and wait for a flat account and confirmed orders.')
     if 'opening' not in demo_risk_report(pair,account_trades):
@@ -686,7 +732,7 @@ def instant_status():
             if isinstance(trades.get('instant_performance'),dict):
                 report['performance']=dict(markets=trades['instant_performance'],currency=trades.get('currency'),
                                            updated_at=trades['updated_at'],history_from=trades.get('history_from'))
-        report['hub_receipt']=bool(state.get('hub_receipts',{}).get(instant_demo.identity(account)))
+        report['hub_receipt']=bool(hub_pending(instant_demo.identity(account)))
         book=state.get('instant_demo_ledger',{}).get(instant_demo.identity(account),{'groups':[]})
         report['legacy_pending']=sum('receipts' not in g and g.get('status')!='complete' for g in book.get('groups',[]))
         report['legacy_recovery']=legacy_recovery.get(instant_demo.identity(account)) if report['legacy_pending'] else None
@@ -903,7 +949,7 @@ def process_instant(account):
             return
         instant_demo.guard(active,account)
         signal_journal.receipt(key)
-        if state.get('hub_receipts',{}).get(key):
+        if hub_pending(key):
             wait=hub_wait(active,account)
             if wait:
                 instant_demo_status['message']=wait
@@ -1443,7 +1489,7 @@ def history_ready(pair):
         raise ValueError('Disarm all engines before training from MT5 history.')
     key=instant_demo.identity(pair)
     groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
-    if (instant_demo_status.get('open') or state.get('hub_receipts',{}).get(key)
+    if (instant_demo_status.get('open') or hub_pending(key)
             or any(g.get('outstanding') or g.get('status')!='complete' for g in groups)):
         raise ValueError('Wait for existing positions and broker confirmations to finish.')
     if restart_required:raise ValueError('Restart Aurum before training.')
@@ -1542,7 +1588,7 @@ def submit_studio(pair,status,rule,candidate):
     controls=paired_controls(dict(server=pair[1],account=pair[0]))
     if (state.get('armed') or state.get('live') or state.get('hub_demo') or demo_arm or instant_demo_arm
             or controls.get('main') or controls.get('scalp')
-            or state.get('hub_receipts',{}).get(key)):
+            or hub_pending(key)):
         raise ValueError('Finish other broker activity and disarm the engines before approving.')
     if training_status['status'] in ('queued','running') or restart_required or update_lock.locked():
         raise ValueError('Wait until training, updates and restarts finish.')
@@ -1600,9 +1646,10 @@ def service_instant_cycle():
                 for lane in instant_demo_arm['permissions'].values():
                     lane['at']=max(lane['at'],instant_demo_arm['at'])
                 if restored_link:log('instant_link_restored','Rechecking permissions, exposure and receipts before new signals.')
-        if state.get('hub_receipts',{}).get(instant_demo.identity(pair)) and status['trade_allowed']:
+        if hub_pending(instant_demo.identity(pair)) and status['trade_allowed']:
             receipt_broker=scoped_broker('Scalp',pair)
-            if status.get('is_demo') or receipt_broker is not broker:hub_wait(receipt_broker,pair)
+            if real_authority(status):hub_wait(broker,pair,real_main=True)
+            elif status.get('is_demo') or receipt_broker is not broker:hub_wait(receipt_broker,pair)
         process_instant(pair)
         if studio.items:
             try:
@@ -2196,7 +2243,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/engine-hub':
                 a=snapshot.get('account') or {}
                 key=instant_demo.identity((a.get('account'),a.get('server')))
-                pending=state.get('hub_receipts',{}).get(key)
+                pending=hub_pending(key)
                 metrics=account_trades
                 fresh=(snapshot.get('connection')=='connected' and a.get('connected') and not metrics.get('error')
                        and (metrics.get('account'),metrics.get('server'))==(a.get('account'),a.get('server'))
@@ -2517,6 +2564,8 @@ class Handler(BaseHTTPRequestHandler):
                             or body.get('account')!=f"{account['server']}:{account['account']}"):
                         raise ValueError('MT5 account changed or disconnected.')
                     hub_owner=bool(state.get('hub_demo')==body['account'] and state['armed'] and state['live'] and account.get('is_demo'))
+                    # Preserve the paired Scalp preference. The connector cannot arm real Main.
+                    hub_owner=hub_owner or (state['live'] and account.get('account_type')=='real')
                     local_paper=state['armed'] and not state['live']
                     if (state['armed'] or state['live']) and not (hub_owner or local_paper):
                         member_lease.clear()
@@ -2545,7 +2594,8 @@ class Handler(BaseHTTPRequestHandler):
                         demo_arm.clear()
                         snapshot['demo_status']='Entries off.'
                     else:
-                        if state.get('live') and not state.get('hub_demo'):raise ValueError('Turn off Main broker order mode first.')
+                        if state.get('live') and not state.get('hub_demo') and not real_scalpers_match(snapshot.get('account') or {}):
+                            raise ValueError('Check Main and Scalp account approvals.')
                         access=scalp_access()
                         if not access.get('enabled') or access.get('account')!=body.get('account'):
                             raise ValueError('Enable Scalp for the connected account first.')
@@ -2612,7 +2662,8 @@ class Handler(BaseHTTPRequestHandler):
                     if state.get('hub_demo') and state.get('live') and body.get('live') is True:
                         raise ValueError('Stop Main Demo in Engine Hub before switching execution mode.')
                     if (instant_demo_arm or demo_arm) and (body.get('live') is True or (body.get('armed') is True and body.get('live',state['live']) is True)):
-                        raise ValueError('Stop Instant and Scalp before enabling Main broker mode.')
+                        if not real_scalpers_match(current):
+                            raise ValueError('Active scalpers must be approved for this real account.')
                     if 'appearance' in body:
                         if body['appearance'] not in ('ambient','classic'):raise ValueError('Choose Ambient or Classic.')
                         changes['appearance']=body['appearance']
@@ -2646,8 +2697,11 @@ class Handler(BaseHTTPRequestHandler):
                         changes['live']=False
                     if changes.get('armed') is False or changes.get('live',state['live']):
                         if 'armed' in changes or 'live' in changes:
-                            changes['member_permit']=None
-                            member_lease.clear()
+                            if current.get('account_type')=='real' and changes.get('live',state['live']):
+                                if member_lease:member_lease['main']=False
+                            else:
+                                changes['member_permit']=None
+                                member_lease.clear()
                     if 'live' in changes or 'armed' in changes:
                         if changes.get('live') is not None or changes.get('armed') is False:changes['hub_demo']=None
                     if changes.get('armed') is False:

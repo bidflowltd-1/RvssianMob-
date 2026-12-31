@@ -35,7 +35,7 @@ class WebAppTests(unittest.TestCase):
                 return json.load(resp)
         a=dict(account=42,server='Live',currency='USD',account_type='real',is_demo=False,
                connected=True,trade_allowed=True)
-        snapshot=dict(connection='connected',account=a,main_checked_at=time.monotonic())
+        snapshot=dict(connection='connected',account=a,bars=100,main_checked_at=time.monotonic())
         state=dict(server.DEFAULT,live=False,armed=False)
         key='Live:42'
         review=['USD']+[state[k] for k in server.SCALPER_LIMITS]
@@ -43,14 +43,17 @@ class WebAppTests(unittest.TestCase):
         observer.read.return_value={}
         with patch.multiple(server,state=state,snapshot=snapshot,broker=Mock(),instant_observer=observer,
                 scalp_access=Mock(return_value=dict(enabled=True,account=key)),instant_demo_arm={},
-                instant_demo_status={},demo_arm={},scalper_sessions={},log=Mock(),write_state=Mock(),
+                instant_demo_status={},demo_arm={},scalper_sessions={},real_session={},member_lease={},log=Mock(),write_state=Mock(),
                 signal_journal=Mock(),training_status={'status':'completed'},restart_required=False):
             plan=dict(account=key,variant='daily')
             with self.assertRaises(HTTPError):post('scalp-demo',**plan)
             plan.update(confirm='REAL Scalp',real_review=review)
-            state['live']=True
-            with self.assertRaises(HTTPError):post('scalp-demo',**plan)
-            state['live']=False
+            def arm_main():
+                post('settings',live=True,expected_main=['Live',42,'real',False])
+                post('settings',armed=True,expected_main=['Live',42,'real',True],real_review=review)
+            arm_main()
+            with patch.dict(server.real_session,identity=('Other',42,'real','USD')):
+                with self.assertRaises(HTTPError):post('scalp-demo',**plan)
             post('scalp-demo',**plan)
             self.assertEqual(set(server.scalper_sessions),{'Scalp'})
             batch=dict(account=key,count=2,batches=dict(XAUUSDm=5,BTCUSDm=10),armed=True,real_review=review)
@@ -63,7 +66,19 @@ class WebAppTests(unittest.TestCase):
             snapshot['main_checked_at']=time.monotonic()
             self.assertTrue(post('instant-demo',**batch)['armed'])
             self.assertNotIn('instant_demo_resume',state)
+            self.assertTrue(server.real_authority(a,True))
+            self.assertIsNone(server.instant_conflict())
+            post('hub-main',armed=False)
+            self.assertFalse(state['live'])
+            self.assertTrue(server.demo_arm and server.instant_demo_arm)
+            with patch.dict(server.demo_arm,real=None):
+                with self.assertRaises(HTTPError):arm_main()
+            arm_main()
+            self.assertTrue(server.real_authority(a,True))
+            for engine in ('Scalp','Instant'):
+                self.assertTrue(server.scoped_broker(engine,(42,'Live')).real_authority(a,True))
             post('instant-demo',armed=False)
+            self.assertTrue(server.real_authority(a,True))
             self.assertTrue(server.demo_arm)
             self.assertFalse(server.instant_demo_arm)
             post('instant-manage',account=key,confirm='REAL Instant',real_review=review)

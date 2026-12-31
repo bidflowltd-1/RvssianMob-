@@ -28,6 +28,40 @@ class LiveScalpers(unittest.TestCase):
         arm.update(real=ident,account=pair)
         return server.scoped_broker(engine,pair)
 
+    def test_main_and_scalpers_share_receipts_and_block_overlapping_entries(self):
+        from test_execution import FakeMT5
+        main=object.__new__(MT5Broker)
+        main.mt5=FakeMT5()
+        main.symbol='XAUUSDm'
+        main.real_authority=server.real_authority
+        main.entry_gate=server.hub_gate
+        pair=(123,'Exness-test')
+        server.real_session.update(identity=server.real_identity(main.status()))
+        self.state.update(armed=True,live=True,hub_receipts={})
+        def send():
+            return main.execute(1,1,.25,1,1,self.state['magic'],dry_run=False,expected_account=pair)
+        send()
+        scalp_adapter=self.authorize(main,'Scalp')
+        instant_adapter=self.authorize(main,'Instant')
+        m=main.mt5
+        m.history_deals_get=lambda *args,**kw:[]
+        self.assertIn('history',server.hub_wait(scalp_adapter,pair))
+        self.assertIn('history',server.hub_wait(instant_adapter,pair))
+        with self.assertRaisesRegex(RuntimeError,'history'):send()
+        entry=SimpleNamespace(order=111,entry=0,magic=self.state['magic'],symbol=main.symbol,
+                              position_id=44,ticket=222,type=0,volume=.01)
+        closed=SimpleNamespace(entry=1,symbol=main.symbol,position_id=44,ticket=223,type=1,volume=.01)
+        m.history_deals_get=lambda *args,**kw:[] if args else [entry] if 'ticket' in kw else [entry,closed]
+        self.assertIsNone(server.hub_wait(scalp_adapter,pair))
+        self.assertFalse(self.state['hub_receipts'])
+        self.state['instant_demo_ledger']={'Exness-test:123':{'groups':[dict(status='complete',outstanding=True)]}}
+        with self.assertRaisesRegex(RuntimeError,'Instant positions'):send()
+        self.state['instant_demo_ledger'].clear()
+        server.hub_gate(scalp_adapter,pair,scalp.MAGIC,'reserve')
+        with self.assertRaisesRegex(RuntimeError,'Uncertain'):send()
+        self.assertEqual(len(m.sent),1)
+        self.assertTrue(server.demo_arm and server.instant_demo_arm and self.state['armed'])
+
     def test_scalp_submission_and_scope(self):
         t=scalp.DemoChecks()
         self.addCleanup(t.doCleanups)

@@ -1800,8 +1800,8 @@ function connectedType(r){
 function reviewRealScalper(engine,account,manage=false){
   const a=botRuntime?.account,s=botSettings;
   if(connectedType(botRuntime)!=='real'||!a.trade_allowed||!botRuntime.main_fresh||
-     account!==a.server+':'+a.account||!s||s.live||riskDraftDirty||riskSavePending){
-    notice('Verify the current real account, save risk settings and turn off Main broker mode first.');
+     account!==a.server+':'+a.account||!s||riskDraftDirty||riskSavePending){
+    notice('Verify the current real account and save risk settings first.');
     return null;
   }
   const phrase='REAL '+engine;
@@ -3600,7 +3600,7 @@ function drawHub(h,research){
     setText('hm'+i,labels[i]);setText('hr'+i,reasons[i]);
     const b=$('hb'+i);b.textContent=on[i]?(i===0&&!h.main?'Turn off order mode':'Stop entries'):h.demo?'Arm demo':i===0?'Use Main controls':h.account_type==='real'?'Review in Controls':'Analysis only';
     if(!on[i]&&h.connected&&!h.demo){
-      setText('hr'+i,i===0?'Open Controls to review Main order settings.':h.account_type==='real'?(h.broker?'Turn off Main broker mode first.':'Open Controls to review real-money orders.'):'Verify MT5 account type.');
+      setText('hr'+i,i===0?'Open Controls to review Main order settings.':h.account_type==='real'?'Open Controls to review real-money orders.':'Verify MT5 account type.');
       b.disabled=true;
       continue;
     }
