@@ -46,6 +46,9 @@ def _fresh_quote(tick):
 def _bar_value(bar, key, index):
     if isinstance(bar, dict):
         return bar.get(key)
+    if getattr(getattr(bar,'dtype',None),'names',None):
+        # MT5 stores tick_volume before spread. Convert NumPy scalars to Python.
+        return bar[key].item() if key in bar.dtype.names else None
     try:
         return bar[index]
     except Exception:
@@ -55,7 +58,7 @@ def typical_conditions_from_bars(bars):
     """Median true range and spread from already closed candles."""
     ranges, spreads = [], []
     previous_close = None
-    for bar in bars or []:
+    for bar in (() if bars is None else bars):
         high, low, close, spread = (_bar_value(bar, 'high', 2), _bar_value(bar, 'low', 3),
                                     _bar_value(bar, 'close', 4), _bar_value(bar, 'spread', 5))
         if not all(_finite(v) for v in (high, low, close)) or high < low:
@@ -420,6 +423,7 @@ class MT5Broker:
         adapter.mt5=self.mt5
         adapter.demo_cap=getattr(self,'demo_cap',None)
         adapter.entry_gate=getattr(self,'entry_gate',None)
+        adapter.real_authority=getattr(self,'real_authority',None)
         adapter.symbol=symbol
         return adapter
     def bars(self,count=H1_HISTORY,checkpoint=None):
@@ -435,12 +439,30 @@ class MT5Broker:
             raise TerminalOffline('MT5 terminal is disconnected.')
         if not account or not terminal or not symbol:raise RuntimeError('MT5 account, terminal or symbol info unavailable.')
         verify_current(account,terminal)
+        mode = getattr(account, 'trade_mode', None)
+        account_type = {
+            getattr(m, 'ACCOUNT_TRADE_MODE_DEMO', 0): 'demo',
+            getattr(m, 'ACCOUNT_TRADE_MODE_CONTEST', 1): 'contest',
+            getattr(m, 'ACCOUNT_TRADE_MODE_REAL', 2): 'real',
+        }.get(mode, 'unknown') if type(mode) is int else 'unknown'
+        expert = getattr(account,'trade_expert',None)
+        api_disabled = getattr(terminal,'tradeapi_disabled',None)
+        permissions = (expert is True and api_disabled is False if account_type=='real'
+                       else expert is not False and api_disabled is not True)
         return dict(account=int(account.login),server=account.server,currency=account.currency,
+                    account_type=account_type,expert_allowed=expert,api_disabled=api_disabled,
                     is_demo=getattr(account,'trade_mode',None)==getattr(m,'ACCOUNT_TRADE_MODE_DEMO',0),
                     equity=float(account.equity),balance=float(account.balance),
-                    connected=bool(terminal.connected),trade_allowed=bool(terminal.trade_allowed and account.trade_allowed),
+                    connected=bool(terminal.connected),trade_allowed=bool(terminal.trade_allowed and account.trade_allowed and permissions and account_type!='unknown'),
                     terminal_trade_allowed=bool(terminal.trade_allowed),account_trade_allowed=bool(account.trade_allowed),
                     symbol=self.symbol,digits=symbol.digits)
+    def verify_real_authority(self,status,entry=False):
+        if status.get('account_type')!='real':
+            return
+        authority=getattr(self,'real_authority',None)
+        if not authority or not authority(status,entry):
+            raise RuntimeError('Main has no real-money approval for this MT5 account.')
+
     def day_net(self):
         return self.day_totals()[0]
 
@@ -480,6 +502,8 @@ class MT5Broker:
             raise RuntimeError('MT5 account changed before order preparation.')
         if not tick or not status['connected'] or (not dry_run and not status['trade_allowed']):
             raise RuntimeError(f'Terminal, account or {self.symbol} quote is not ready for trading.')
+        if not dry_run:
+            self.verify_real_authority(status,entry=True)
         if not _fresh_quote(tick):
             raise RuntimeError('A fresh valid broker quote is required.')
         if self.occupied(expected_account if not dry_run else None):raise RuntimeError(f'{self.symbol} already has an open position or pending order.')
@@ -565,9 +589,10 @@ class MT5Broker:
             raise RuntimeError(f'Broker order check failed: {check}')
         def check_submission(reprice=False):
             final_status=self.status()
-            if (any(final_status[k]!=status[k] for k in ('account','server','is_demo','currency'))
+            if (final_status.get('account_type')!=status.get('account_type') or any(final_status[k]!=status[k] for k in ('account','server','is_demo','currency'))
                     or not final_status['connected'] or not final_status['trade_allowed']):
                 raise RuntimeError('MT5 account or order permissions changed during order checking.')
+            self.verify_real_authority(final_status,entry=True)
             if scalp_demo:self.check_demo(expected_account)
             if reprice:
                 check_cost(min(cash,available_cash(final_status)))
@@ -622,6 +647,7 @@ class MT5Broker:
         status=self.status()
         if (status['account'],status['server'])!=expected_account or not status['trade_allowed']:
             raise RuntimeError('Account or trading permissions changed before timed exits.')
+        self.verify_real_authority(status)
         positions=m.positions_get(symbol=self.symbol)
         orders=m.orders_get(symbol=self.symbol)
         if positions is None or orders is None:
@@ -687,7 +713,7 @@ class MT5Broker:
                 raise RuntimeError('Timed exit is waiting for a fresh quote.')
             current=self.status()
             if ((current['account'],current['server'])!=expected_account or not current['trade_allowed']
-                    or not current['connected'] or current['is_demo']!=status['is_demo']):
+                    or not current['connected'] or current.get('account_type')!=status.get('account_type') or current['is_demo']!=status['is_demo']):
                 raise RuntimeError('Account changed before timed exit submission.')
             if scalp_demo:self.check_demo(expected_account)
             result=m.order_send(request)
@@ -709,6 +735,15 @@ class MT5Broker:
         status = self.status()
         if (status['account'], status['server']) != expected_account or not status['trade_allowed']:
             raise RuntimeError('Account or trading permissions changed before exit management.')
+        self.verify_real_authority(status)
+        def send_exit(request):
+            current=self.status()
+            if (not current['connected'] or not current['trade_allowed']
+                    or (current['account'],current['server'])!=expected_account
+                    or current.get('account_type')!=status.get('account_type')):
+                raise RuntimeError('Account or permissions changed before exit submission.')
+            self.verify_real_authority(current)
+            return m.order_send(request)
         positions = m.positions_get(symbol=self.symbol)
         if positions is None:
             raise RuntimeError('Cannot verify open positions for exit management.')
@@ -716,6 +751,10 @@ class MT5Broker:
         if not owned:
             return []
         path = Path(state_path)
+        if status.get('account_type')=='real':
+            import hashlib
+            scope=hashlib.sha256(json.dumps(expected_account).encode()).hexdigest()
+            path=path.with_name('real_exits_'+scope+'.json')
         stored = {}
         if path.exists():
             try:
@@ -747,7 +786,7 @@ class MT5Broker:
                                deviation=20, magic=magic, comment='Aurum pattern news')
                 info = m.symbol_info(self.symbol)
                 request['type_filling'] = select_filling(m, info, allow_return=True)
-                result = m.order_send(request)
+                result = send_exit(request)
                 if result is None or result.retcode not in (m.TRADE_RETCODE_DONE, m.TRADE_RETCODE_DONE_PARTIAL, m.TRADE_RETCODE_PLACED):
                     raise RuntimeError(f'News flatten rejected: {result}')
                 stored.pop(key, None)
@@ -770,7 +809,7 @@ class MT5Broker:
                     check = m.order_check(request)
                     if check is None or check.retcode not in (0, m.TRADE_RETCODE_DONE):
                         continue
-                    result = m.order_send(request)
+                    result = send_exit(request)
                     if result is None or result.retcode not in (m.TRADE_RETCODE_DONE, m.TRADE_RETCODE_DONE_PARTIAL, m.TRADE_RETCODE_PLACED):
                         raise RuntimeError(f'Stop modification rejected: {result}')
                     results.append(dict(position=int(position.ticket), reason='tighten_stop', sl=state['stop']))
@@ -782,7 +821,7 @@ class MT5Broker:
                                    deviation=20, magic=magic, comment='Aurum pattern partial')
                     info = m.symbol_info(self.symbol)
                     request['type_filling'] = select_filling(m, info, allow_return=True)
-                    result = m.order_send(request)
+                    result = send_exit(request)
                     if result is None or result.retcode not in (m.TRADE_RETCODE_DONE, m.TRADE_RETCODE_DONE_PARTIAL, m.TRADE_RETCODE_PLACED):
                         raise RuntimeError(f'Partial close rejected: {result}')
                     results.append(dict(position=int(position.ticket), reason='partial', volume=action['volume']))

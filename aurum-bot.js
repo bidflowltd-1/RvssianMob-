@@ -3,7 +3,7 @@
 globalThis.AurumBot=(()=>{
   'use strict';
   const LABELS={
-    idle:'Idle',watching:'Watching',live:'Live trading',trading:'In a trade',
+    idle:'Idle',watching:'Watching',live:'Orders armed',trading:'In a trade',
     paused:'Paused',error:'Error'
   };
   const AURUM=new Set(['Aurum Main','Aurum Scalp','Aurum Instant Scalp']);
@@ -22,7 +22,7 @@ globalThis.AurumBot=(()=>{
     if(input.feedError&&(enginesOn||liveOrders))
       return pack('error',input.feedError,open,input);
     if(open>0)return pack('trading',open===1?'Holding 1 Aurum position':'Holding '+open+' Aurum positions',open,input);
-    if(liveOrders)return pack('live',input.hubDemo||input.scalpDemo||input.instantArmed?'Demo entries armed':'Live orders armed',open,input);
+    if(liveOrders)return pack('live',input.armed&&input.live&&input.accountType==='real'?'Live orders armed':input.hubDemo||input.scalpDemo||input.instantArmed||input.accountType==='demo'?'Demo entries armed':'MT5 orders armed',open,input);
     if(input.armed||input.memberPaper)return pack('watching',input.memberPaper&&!input.armed?'Member paper · watching setups':'Paper mode · watching setups',open,input);
     if(input.connected||input.connection==='connected')
       return pack('paused',pending?'Disarmed · pending orders remain':'Disarmed · waiting to start',open,input);

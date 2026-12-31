@@ -20,6 +20,7 @@ def broker():
     adapter.mt5 = FakeMT5()
     adapter.symbol = 'XAUUSDm'
     adapter.entry_gate = None
+    adapter.real_authority = lambda status, entry: status['account'] == 123
     return adapter
 
 
@@ -133,7 +134,13 @@ class TimedExitManagementTests(unittest.TestCase):
                            time=at - 24 * 900, type=0, volume=.22, sl=99, tp=102,
                            price_open=100.01, symbol='XAUUSDm')
 
-    def test_timed_exit_runs_after_disarm_and_restart(self):
+    def test_real_exit_requires_session_after_restart(self):
+        self.check_worker_exit(False)
+
+    def test_real_exit_remains_authorized_after_stopping_entries(self):
+        self.check_worker_exit(True)
+
+    def check_worker_exit(self, authorized):
         import server
         from threading import Event
         stop = Event()
@@ -148,7 +155,8 @@ class TimedExitManagementTests(unittest.TestCase):
             self.adapter.bars = lambda **kwargs: [Row(time=int(time.time()) // 3600 * 3600 - 3600, close=100)]
             report = dict(account=123, server='Exness-test', last=int(time.time()) // 900 * 900 - 900,
                           context={'H1': 1, 'H4': 1}, strategies=[])
-            with patch.multiple(server, broker=self.adapter, state=settings, strategy_book=strategy,
+            session = {'identity': server.real_identity(self.adapter.status())} if authorized else {}
+            with patch.multiple(server, broker=self.adapter, state=settings, strategy_book=strategy, real_session=session,
                                 snapshot={}, market_reports={'XAUUSDm': report},
                                 pattern_logs={}, STATE_FILE=saved, LOG_FILE=Path(folder) / 'events.jsonl'), \
                     patch.object(server, 'run_training'), patch.object(server, 'refresh_market_reports'), \
@@ -156,6 +164,9 @@ class TimedExitManagementTests(unittest.TestCase):
                     patch.object(server.PriorityCycle, 'idle', side_effect=lambda seconds: stop.set()), \
                     patch.object(server.time, 'sleep', side_effect=AssertionError('Unexpected worker failure')):
                 server.worker('XAUUSDm', stop=stop)
+            if not authorized:
+                self.assertFalse(self.mt.sent)
+                return
             self.assertEqual(self.mt.sent[0]['position'], 8)
             self.assertEqual(self.mt.sent[0]['comment'], 'Aurum pattern timeout')
             self.assertFalse(settings['armed'])

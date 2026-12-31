@@ -82,7 +82,7 @@ def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None
             from live_brain import entry_block_reason
             blocked=entry_block_reason(brain,symbol)
         except Exception:
-            blocked=None
+            blocked='Gold entry checks unavailable.' if settings['live'] and symbol=='XAUUSDm' else None
         if blocked:
             detail['reason']=blocked
             detail['blocked']=True

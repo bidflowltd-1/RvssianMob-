@@ -48,7 +48,7 @@ instant_demo_arm={}
 instant_demo_status={'armed':False,'message':'Demo entries off.','open':0,'stop_reason':None,'stopped_at':None,'last_entry_wait':None,'last_entry_wait_at':None}
 demo_arm={}
 legacy_recovery={}
-VERSION='0.32.10-demo-test'
+VERSION='0.32.10-account-preview'
 
 def instant_conflict():
     if state.get('live') and not state.get('hub_demo'):
@@ -100,9 +100,67 @@ def hub_wait(adapter,account):
     if positions or orders:return instant_demo.exposure_message(positions,orders,state.get("magic",526041))
     return None
 
+# Real execution approval is local to this running worker. Never restore it from disk.
+real_session = {}
+
+def real_identity(a):
+    return (a.get('server'),a.get('account'),a.get('account_type'),a.get('currency'))
+
+def real_authority(a,entry=False):
+    return bool(a.get('account_type')=='real' and a.get('connected') and a.get('trade_allowed')
+                and real_session.get('identity')==real_identity(a)
+                and (not entry or (state.get('armed') and state.get('live') and not state.get('hub_demo'))))
+
+def validate_main_request(body,settings,a,age):
+    enabling=body.get('live') is True
+    arming=body.get('armed') is True
+    keys=('risk_percent','daily_limit','max_lots','equity_drawdown_limit','equity_drawdown_disarm')
+    if settings.get('armed') and settings.get('live') and a.get('account_type')=='real' and any(k in body for k in keys):
+        raise ValueError('Stop Main entries before changing real-money limits.')
+    if not (enabling or arming):
+        return
+    if enabling and (arming or settings.get('armed')):
+        raise ValueError('Disarm Main, select MT5 order mode, then confirm arming separately.')
+    if not enabling and not settings.get('live'):
+        return
+    if a.get('account_type') not in ('real','demo','contest'):
+        raise ValueError('MT5 account type is unverified.')
+    if a['account_type']!='real':
+        return
+    if not 0 <= age <= 15 or not a.get('connected') or not a.get('trade_allowed'):
+        raise ValueError('Waiting for fresh MT5 account and trading permissions.')
+    expected=[a.get('server'),a.get('account'),'real',settings['live']]
+    if body.get('expected_main')!=expected or not all(expected[:2]):
+        raise ValueError('Review the current real account in Main controls.')
+    if arming:
+        for key,limit in zip(keys,(1,1,100,5)):
+            value=settings.get(key)
+            if type(value) not in (int,float) or not 0<value<=limit:
+                raise ValueError('Review saved Main risk limits before arming.')
+        if type(settings.get('equity_drawdown_disarm')) is not bool or not a.get('currency'):
+            raise ValueError('Verify currency and drawdown settings before arming.')
+        if (settings.get('armed') or set(body)!={'armed','expected_main','real_review'}
+                or body.get('real_review')!=[a.get('currency')]+[settings.get(k) for k in keys]):
+            raise ValueError('Review the current account and saved risk settings before arming.')
+
 def hub_gate(adapter,account,magic,stage,result=None):
     if not account:raise RuntimeError('Missing execution account.')
     key=instant_demo.identity(account)
+    if stage in ('limit','check') and adapter.symbol=='XAUUSDm' and NEWS_BLACKOUT_ENABLED and real_session.get('identity'):
+        status=adapter.status()
+        if status.get('account_type')=='real':
+            from live_brain import calendar
+            news=calendar(DATA/'news_calendar_cache.json')
+            now=time.time()
+            if stage=='limit':
+                news.refresh_live(now)
+            from news_calendar import CACHE_MAX_AGE
+            now=time.time()
+            if (not news.available or not news.source.startswith(('live+', 'cache:'))
+                    or not news.fetched_at or not 0<=now-float(news.fetched_at)<CACHE_MAX_AGE):
+                raise RuntimeError('Gold entry blocked. A current news calendar is required.')
+            if news.in_blackout(now):
+                raise RuntimeError('Gold entry blocked by the news calendar.')
     if stage=='limit':
         return min(result,instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else result
     if stage in ('received','unsent'):
@@ -654,7 +712,7 @@ def instant_modes(research):
                 except (sqlite3.Error,ValueError,TypeError):pass
     return dict(research,demo=demo,history_training=history,adaptive_exit_review=adaptive_review,decisions=decisions,holds=holds,
                 history_warning=archive.problem if archive else None,
-                live={'available':False,'reason':'MT5 Live is locked until demo execution is validated and live safeguards are implemented.'})
+                live={'available':False,'reason':'Instant Scalp cannot send real-money orders.'})
 
 def instant_fill_events():
     # Read a bounded local tail; no account records leave the host.
@@ -1244,9 +1302,9 @@ def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
                                        or previous.get('compression_trial',{}).get('retry'))
                 if mode != getattr(mt5,'ACCOUNT_TRADE_MODE_DEMO',0):
                     if mode == getattr(mt5,'ACCOUNT_TRADE_MODE_REAL',2):
-                        status = 'MT5 is connected to a real account. Switch to your Exness demo account to start the paper trial.'
+                        status = 'MT5 is connected to a real account. This paper trial is unavailable on this account.'
                     elif mode == getattr(mt5,'ACCOUNT_TRADE_MODE_CONTEST',1):
-                        status = 'MT5 is connected to a contest account. Switch to your Exness demo account to start the paper trial.'
+                        status = 'MT5 is connected to a contest account. This paper trial is unavailable on this account.'
                     else:
                         status = 'MT5 is connected. Aurum is waiting for MT5 to confirm the account type.'
                     report['compression_trial'] = {'status': status}
@@ -1486,6 +1544,7 @@ def worker(symbol,stop=None):
         try:
             if broker is None:broker=MT5Broker(symbol)
             broker.entry_gate=hub_gate
+            broker.real_authority=real_authority
             broker.demo_cap=lambda pair:instant_demo.demo_cap(state,pair)
             # Always give the broker's urgent lane the first check, including
             # when a 90-day account history refresh is due.
@@ -1505,6 +1564,7 @@ def worker(symbol,stop=None):
             run_training(broker.mt5,checkpoint=priority.checkpoint)
             refresh_overview_risk()
             status=broker.status()
+            checked_at=time.monotonic()
             if not status['connected']:raise RuntimeError('MT5 disconnected during training.')
             recent=broker.mt5.copy_rates_from_pos(symbol,broker.mt5.TIMEFRAME_H1,1,1)
             key=(status['account'],status['server'],int(recent[0]['time']) if recent is not None and len(recent) else None)
@@ -1532,20 +1592,23 @@ def worker(symbol,stop=None):
                               strategy_id=strategy['id'],strategy_name=strategy['name'],
                               reason=reason,allowed=allowed,setup=vars(current) if current else None,
                               threshold=confidence_floor,account=status['account'],server=status['server'])
-                snapshot.update(connection='connected',last_error=None,account=status,
+                snapshot.update(connection='connected',last_error=None,account=status,main_checked_at=checked_at,
                                 bars=len(bars),last_close=bars[-1].close if bars else None,
                                 last_bar=bars[-1].time if bars else None,model=model,
                                 reading=vars(current) if current else None,decision=decision,
                                 execution_engine=strategy['rules'].get('engine','h1'),
                                 execution_symbols=(strategy['rules'].get('symbols',list(SUPPORTED_SYMBOLS))
                                     if strategy['rules'].get('engine')=='patterns' else [symbol]))
-                if state['live'] and not status['trade_allowed']:
+                if real_session.get('identity')!=real_identity(status) or not status.get('trade_allowed'):
+                    real_session.clear()
+                if state['live'] and (not status['trade_allowed'] or
+                        (state['armed'] and status.get('account_type')=='real' and not real_authority(status,True))):
                     demo_arm.clear()
                     state['armed']=False
                     state['live']=False
                     write_state()
                     log('blocked','MT5 live trading permission was removed. Bot disarmed.')
-                account_id=f"{status['server']}:{status['account']}:{status['symbol']}"
+                account_id=f"{status['server']}:{status['account']}:{status['symbol']}:{status.get('account_type')}"
                 if state['last_account']!=account_id:
                     demo_arm.clear()
                     state['armed']=False
@@ -1606,7 +1669,7 @@ def worker(symbol,stop=None):
                         pattern_logs['drawdown']=str(exc)
                 except Exception as exc:
                     snapshot['drawdown_reason']=str(exc)
-                if status.get('trade_allowed'):
+                if status.get('trade_allowed') and (status.get('account_type')!='real' or real_authority(status)):
                     if state.get('hub_demo') and state.get('live'):
                         if state['hub_demo']!=instant_demo.identity(account):raise RuntimeError('Main Demo account changed.')
                         broker.check_demo(account)
@@ -1653,17 +1716,22 @@ def worker(symbol,stop=None):
                                     from analyzer import Candle
                                     def _bars(raw, point):
                                         rows=[]
-                                        for bar in raw or []:
+                                        for bar in (() if raw is None else raw):
                                             rows.append(Candle(int(bar['time']), float(bar['open']), float(bar['high']),
                                                                float(bar['low']), float(bar['close']),
                                                                float(bar['spread'])*point))
                                         return rows
-                                    hourly=_bars(hourly_raw, 0.001)
-                                    four=_bars(four_raw, 0.001)
+                                    point=adapter.mt5.symbol_info(market).point
+                                    hourly=_bars(hourly_raw, point)
+                                    four=_bars(four_raw, point)
                                 brain=brain_snapshot(DATA,candles,hourly,four)
                                 snapshot['brain']=brain
                             except Exception as exc:
                                 snapshot['brain']={'error':str(exc)}
+                            if (market=='XAUUSDm' and current_status.get('account_type')=='real'
+                                    and execution_settings['live'] and execution_settings['armed']
+                                    and (not brain or 'blocks_entries' not in (brain.get('news') or {}))):
+                                raise RuntimeError('Gold entry blocked. News and strategy checks are unavailable.')
                             result=run_pattern(adapter,market_reports.get(market),account,strategy['rules'],
                                                execution_settings,write_state,
                                                lambda kind,detail:log(kind,{'strategy_id':strategy['id'],**detail}),
@@ -1697,6 +1765,7 @@ def worker(symbol,stop=None):
             with lock:
                 demo_arm.clear()
                 studio.clear()
+                real_session.clear()
                 paused=pause_instant_link(exc)
                 waiting_for_terminal=broker is None and instant_demo_arm.get('resume_pending')
                 if not paused and not waiting_for_terminal and (instant_demo_arm or instant_demo_status.get('open')):
@@ -2048,7 +2117,7 @@ class Handler(BaseHTTPRequestHandler):
                 entitled=premium()
                 self.reply(200,dict(account=key,markets=meters if entitled else {},connected=bool(a.get('connected') and snapshot.get('connection')=='connected'),
                     demo_risk=demo_risk_report((a.get('account'),a.get('server')),metrics if fresh else None) if a.get('is_demo') else None,
-                    demo=bool(a.get('is_demo')),allowed=bool(a.get('trade_allowed')),currency=a.get('currency'),
+                    account_type=a.get('account_type','unknown'),demo=bool(a.get('is_demo')),allowed=bool(a.get('trade_allowed')),currency=a.get('currency'),
                     main=bool(state['armed']),broker=bool(state['live']),main_demo=bool(state.get('hub_demo')==key and state['live']),
                     main_reason=(snapshot.get('decision') or {}).get('reason'),symbols=snapshot.get('execution_symbols'),
                     scalp=demo_arm.get('variant'),scalp_reason=snapshot.get('demo_status'),access=scalp_access(),
@@ -2072,7 +2141,8 @@ class Handler(BaseHTTPRequestHandler):
                     key=instant_demo.identity((account.get('account'),account.get('server')))
                     last=state.get('scalp_last_attempt',{}).get(key)
                     if last:settings['scalp_last_attempt']={key:last}
-                self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access(),demo_variant=demo_arm.get('variant'),
+                self.reply(200,{'runtime':dict(snapshot,real_exits=real_authority(snapshot.get('account') or {}),
+                              main_fresh=0<=time.monotonic()-snapshot.get('main_checked_at',-100)<=15,uno_paper=uno_paper_status(),scalp=scalp_access(),demo_variant=demo_arm.get('variant'),
                               member_paper_main=bool(paired_controls(snapshot.get('account')).get('main')),
                               training={'status':training_status.get('status'),'message':training_status.get('message')},
                               overview_risk=overview_risk_report()),'settings':settings})
@@ -2147,6 +2217,7 @@ class Handler(BaseHTTPRequestHandler):
             # Dashboard authorization is checked above. Verify the mobile identity again on every write.
             protected = self.path in ('/api/demo-risk','/api/demo-review','/api/studio','/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
             protected |= self.path in ('/api/instant-demo','/api/hub-main') and body.get('armed') is True
+            protected |= self.path=='/api/settings' and (body.get('armed') is True or body.get('live') is True)
             protected |= self.path=='/api/scalp-demo' and body.get('variant') is not None
             # The membership connector is machine-to-machine and never a browser feature.
             proxied=any(k.lower().startswith(('tailscale-','forwarded','x-forwarded-')) for k in self.headers)
@@ -2411,10 +2482,16 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(202,training_status)
                 return
             if self.path=='/api/settings':
-                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance',
+                if set(body)-{'armed','live','expected_main','real_review','risk_percent','daily_limit','max_lots','appearance',
                               'equity_drawdown_limit','equity_drawdown_disarm'}:raise ValueError('Unknown setting.')
                 with lock:
                     changes={}
+                    current=snapshot.get('account') or {}
+                    validate_main_request(body,state,current,time.monotonic()-snapshot.get('main_checked_at',-100))
+                    if 'expected_main' in body:
+                        expected = [current.get('server'), current.get('account'), current.get('account_type'), state['live']]
+                        if body['expected_main'] != expected:
+                            raise ValueError('Account or order mode changed. Refresh and review Main again.')
                     if state.get('hub_demo') and state.get('live') and body.get('live') is True:
                         raise ValueError('Stop Main Demo in Engine Hub before switching execution mode.')
                     if (instant_demo_arm or demo_arm) and (body.get('live') is True or (body.get('armed') is True and body.get('live',state['live']) is True)):
@@ -2462,7 +2539,15 @@ class Handler(BaseHTTPRequestHandler):
                     if changes.get('armed') is False and instant_demo_arm:
                         stop_instant('All broker entry controls were explicitly disarmed.',blocked=False)
                     state.update(changes)
-                    write_state();log('settings',{k:v for k,v in changes.items() if k!='member_permit'})
+                    try:
+                        write_state()
+                    except Exception:
+                        if changes.get('armed') or changes.get('live'):
+                            state.update(armed=False,live=False,hub_demo=None)
+                        raise
+                    if changes.get('armed') and state['live'] and current.get('account_type')=='real':
+                        real_session['identity']=real_identity(current)
+                    log('settings',{k:v for k,v in changes.items() if k!='member_permit'})
                     self.reply(200,{'settings':state})
                 return
             if self.path=='/api/strategies':
@@ -2512,6 +2597,7 @@ def load_market(symbol):
     STATE_FILE=market_dir/'state.json'
     LOG_FILE=market_dir/'events.jsonl'
     state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
+    real_session.clear()
     state.update(armed=False,live=False,hub_demo=None)
     state['paper_positions']=list(state.get('paper_positions') or [])
     load_batches()

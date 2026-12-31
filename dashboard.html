@@ -448,8 +448,8 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
     <h2>Quick guide</h2>
     <h3>Check your account</h3><p>Match the server and account in Overview with MT5. Paper mode simulates Main entries. Sending orders can use real money on a real account.</p>
     <h3>Read the market</h3><p>Choose Gold or Bitcoin in Signals. M15 is a 15-minute candle. H1 and H4 show direction over one and four hours. WAIT means the setup is incomplete.</p>
-    <h3>Track the trade</h3><p>In Trades, use Source to separate Main, Scalp and manual executions. Check MT5 History for fills. Scalp orders are demo-only.</p>
-    <h3>Stop new entries</h3><p>Use Stop demo entries in Scalp and Disarm bot in Overview. Check open positions in MT5. Signing out only locks the dashboard.</p></dialog>
+    <h3>Track the trade</h3><p>In Trades, use Source to separate Main, Scalp and manual executions. Check MT5 History for fills. Scalp cannot place real-money orders.</p>
+    <h3>Stop new entries</h3><p>Use Stop all entries in Engine Hub to stop new entries across engines. Check open positions in MT5. Signing out only locks the dashboard.</p></dialog>
     <p id="notice" role="status"></p><p id="refreshStatus" class="training-note" role="status" hidden></p>
     <article id="login">
       <img src="/icon-192.png" width="68" height="68" alt="">
@@ -472,9 +472,11 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
         <article id="tradeControlCard"><div class="bot-stage-row"><div class="aurum-bot" data-bot-host="main"></div><div class="bot-stage-copy"><h2><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg> Aurum Main</h2>
           <p class="bot-live-label" data-bot-label>Idle</p><p class="bot-live-detail" data-bot-detail>Waiting for the trading host</p>
           <p id="engineSummary"></p></div></div>
-          <div class="actions"><button id="arm" class="primary">Start bot</button><button id="stop" class="danger">Disarm bot</button></div>
-          <label class="check"><input id="live" type="checkbox">Send orders to the connected MT5 account</label>
+          <div class="actions"><button id="arm" disabled class="primary">Start bot</button><button id="stop" class="danger">Disarm bot</button></div>
+          <label class="check"><input id="live" disabled type="checkbox">Send orders to the connected MT5 account</label>
           <p id="tradeStatus"></p>
+          <p id="realChecks" role="status" hidden></p>
+          <p id="realExits" hidden></p>
           <p id="lastDecision">Waiting for a confirmed structure event</p>
           <p id="overviewRisk">Waiting for remaining daily risk.</p>
           <p id="brainStatus">News calendar, gold regime and model prediction will appear here.</p>

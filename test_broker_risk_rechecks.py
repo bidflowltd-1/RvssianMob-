@@ -15,6 +15,7 @@ class OrderRiskChecks(unittest.TestCase):
         self.broker=object.__new__(MT5Broker)
         self.broker.symbol='XAUUSDm'
         self.mt=self.broker.mt5=FakeMT5()
+        self.broker.real_authority=lambda status,entry: status['account']==123
         self.account=(123,'Exness-test')
         self.plan=dict(time=3540,zone=[99.5,100.5],stop=99,target=102)
 

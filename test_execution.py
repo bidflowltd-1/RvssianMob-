@@ -27,7 +27,7 @@ class FakeMT5:
 
     def __init__(self):
         self.account=Row(login=123,server='Exness-test',currency='GBP',equity=10000,balance=10000,
-                         trade_allowed=True,trade_mode=2)
+                         trade_allowed=True,trade_expert=True,trade_mode=2)
         self.tick=Row(bid=100,ask=100.01,time=int(time.time()))
         self.positions=[]
         self.orders=[]
@@ -35,7 +35,7 @@ class FakeMT5:
         self.on_send=lambda:None
 
     def account_info(self):return self.account
-    def terminal_info(self):return Row(connected=True,trade_allowed=True)
+    def terminal_info(self):return Row(connected=True,trade_allowed=True,tradeapi_disabled=False)
     def symbol_info(self,symbol):
         return Row(digits=2,point=.01,trade_tick_size=.01,volume_step=.01,trade_stops_level=0,
                    volume_min=.01,volume_max=100,filling_mode=1,trade_exemode=2,
@@ -62,6 +62,7 @@ class ExecutionTests(unittest.TestCase):
         self.mt5=FakeMT5()
         self.adapter=object.__new__(MT5Broker)
         self.adapter.mt5=self.mt5
+        self.adapter.real_authority=lambda status,entry: status["account"]==123 and status["server"]=="Exness-test"
         self.adapter.symbol='XAUUSDm'
         at=int(time.time())//900*900-900
         self.signal=dict(direction=1,side='BUY',time=at,atr=1,zone=[99.5,100.5],
@@ -261,16 +262,23 @@ class ExecutionTests(unittest.TestCase):
         stop=Event()
         with tempfile.TemporaryDirectory() as folder:
             saved=Path(folder)/'state.json'
-            settings={**server.DEFAULT,**self.settings,'last_account':'Exness-test:123:XAUUSDm'}
+            settings={**server.DEFAULT,**self.settings,'last_account':'Exness-test:123:XAUUSDm:real'}
             strategy=Row(active=lambda:dict(id=2,name='Patterns',rules=self.rules))
             self.adapter.bars=lambda **kwargs:[Row(time=int(time.time())//3600*3600-3600,close=100)]
-            with patch.multiple(server,broker=self.adapter,state=settings,strategy_book=strategy,
+            self.mt5.TIMEFRAME_H4=240
+            self.mt5.copy_rates_from_pos=lambda *args: [dict(time=1,open=100,high=101,low=99,close=100,spread=1)]
+            with patch('live_brain.calendar') as calendar, patch.object(server,'brain_snapshot',return_value={'news':{'blocks_entries':False}}), patch.multiple(server,broker=self.adapter,state=settings,strategy_book=strategy,
+                 real_session={'identity':server.real_identity(self.adapter.status())},
                  snapshot={},market_reports={'XAUUSDm':self.report,'BTCUSDm':copy.deepcopy(self.report)},
                  pattern_logs={},STATE_FILE=saved,LOG_FILE=Path(folder)/'events.jsonl'),\
                  patch.object(server,'run_training'),patch.object(server,'refresh_market_reports'),\
                  patch.object(server,'refresh_account_trades'),patch.object(server,'inspect',return_value=([],{})),\
                  patch.object(server.PriorityCycle,'idle',side_effect=lambda seconds:stop.set()),\
                  patch.object(server.time,'sleep',side_effect=AssertionError('Unexpected worker failure')):
+                calendar.return_value.source='cache:test'
+                calendar.return_value.available=True
+                calendar.return_value.fetched_at=time.time()
+                calendar.return_value.in_blackout.return_value=False
                 server.worker('XAUUSDm',stop=stop)
             self.assertEqual({r['symbol'] for r in self.mt5.sent},{'XAUUSDm','BTCUSDm'})
             self.assertEqual(len(json.loads(saved.read_text())['pattern_attempts']),2)
