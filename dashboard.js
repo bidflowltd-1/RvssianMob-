@@ -215,6 +215,7 @@ function feedScope(page){
 }
 function updateLiveViews(){
   const page=activePage();
+  if(page==='analyzer')updateMarketButtons();
   renderPremiumAccess();
   try{
     globalThis.aurumDesk?.update(page,premiumDisplayKey(),liveData,feedFresh()&&premiumControlReady(),liveClock());
@@ -255,7 +256,6 @@ function updateLiveViews(){
     }
   }
   if(page!=='analyzer')return;
-  updateMarketButtons();
   for(const node of signalNodes){
     const {symbol,strategy,report,heading,reason,quoteLine}=node;
     if(node.retestMode){
@@ -299,26 +299,45 @@ function updateLiveViews(){
 
   }
 }
+function cancelLivePoll(){
+  clearTimeout(liveTimer);liveTimer=null;
+  const previous=liveRequest;
+  liveRequest=null;
+  previous?.abort();
+}
 async function pollLive(){
-  clearTimeout(liveTimer);
+  clearTimeout(liveTimer);liveTimer=null;
   if(!token||document.hidden||liveRequest)return;
   const requestedToken=token,scope=feedScope(activePage());
   const controller=new AbortController();
   liveRequest=controller;
   const timeout=setTimeout(()=>controller.abort(),4000);
+  const current=()=>liveRequest===controller&&token===requestedToken&&!document.hidden&&scope===feedScope(activePage());
   try{
-    const data=await api('live?view='+scope,undefined,controller.signal);
-    if(token!==requestedToken||document.hidden||scope!==feedScope(activePage()))return;
-    liveData=data;liveReceived=performance.now();observePremiumAccess(data);
+    let data;
+    try{
+      data=await api('live?view='+scope,undefined,controller.signal);
+    }catch(err){
+      if(!current())return;
+      if(err.status===401){clearSession();return}
+      data={error:'Live feed unreachable. Reconnecting…',stale:true};
+    }
+    if(!current())return;
+    liveData=data;liveReceived=performance.now();
+    observePremiumAccess(data);
     updateLiveViews();
     if(lastTrades&&!lastTrades.error&&['trading','accountTrades'].includes(activePage()))renderTrades(lastTrades);
+    if(activePage()==='analyzer')$('signalRefreshError').hidden=true;
   }catch(err){
-    if(token!==requestedToken||document.hidden||scope!==feedScope(activePage()))return;
-    if(err.status===401)clearSession();
-    else{liveData={error:'Live feed unreachable. Reconnecting…',stale:true};updateLiveViews();}
+    // A render failure must never rewrite a successful broker response.
+    console.error('Live dashboard update failed',err);
+    if(activePage()==='analyzer')$('signalRefreshError').hidden=false;
   }finally{
-    clearTimeout(timeout);liveRequest=null;
-    if(token&&!document.hidden)liveTimer=setTimeout(pollLive,scope===feedScope(activePage())?500:0);
+    clearTimeout(timeout);
+    if(liveRequest===controller){
+      liveRequest=null;
+      if(token&&!document.hidden)liveTimer=setTimeout(pollLive,scope===feedScope(activePage())?500:0);
+    }
   }
 }
 const tradePanel=document.createElement('article');
@@ -806,6 +825,8 @@ analyzerPanel.innerHTML = `
     <button type="button" data-market="XAUUSDm" aria-pressed="true"><strong>Gold</strong><span>XAUUSDm</span><small></small><b></b></button>
     <button type="button" data-market="BTCUSDm" aria-pressed="false"><strong>Bitcoin</strong><span>BTCUSDm</span><small></small><b></b></button>
   </div>
+  <p id="signalClock" class="training-note">Waiting for broker time…</p>
+  <p id="signalRefreshError" role="status" hidden>Some signal details could not refresh. Retrying automatically.</p>
   <div class="market-pages" role="group" aria-label="Choose analysis">
     <button type="button" data-page="signal" aria-pressed="true">Current signal</button>
     <button type="button" data-page="research" aria-pressed="false">Research</button>
@@ -832,6 +853,7 @@ for(const buttons of [marketButtons,pageButtons]){
   for(const button of buttons)button.onclick=()=>{
     for(const item of buttons)item.setAttribute('aria-pressed',String(item===button));
     showAnalysis();
+    updateMarketButtons();
   };
 }
 function updateMarketButtons(){
@@ -841,8 +863,22 @@ function updateMarketButtons(){
     const fresh=quoteFresh(symbol);
     button.dataset.fresh=String(Boolean(fresh));
     button.querySelector('small').textContent=marketStateLabel(symbol);
-    button.querySelector('b').textContent=quote?
+    const matches=!expectedAccount||accountKey(expectedAccount)===accountKey(liveData);
+    const price=quote&&matches?(fresh?'':'Last known · ')+
       'Bid '+priceText(symbol,quote.bid)+'  ·  Ask '+priceText(symbol,quote.ask):'Waiting for MT5 prices';
+    const label=button.querySelector('b');
+    if(label.textContent!==price)label.textContent=price;
+    if(button.getAttribute('aria-pressed')==='true'){
+      const now=liveClock(),report=marketReportCache[symbol];
+      const closed=matches&&report&&accountKey(report)===accountKey(liveData)?report.last+900:null;
+      const seconds=Number.isFinite(now)?900-Math.floor(now)%900:0;
+      const countdown=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+      const tick=matches&&quote?.time_msc?new Date(quote.time_msc).toLocaleTimeString():'—';
+      const status=liveData?.error?liveData.error:!matches?'Waiting for matching account':!fresh?
+        marketStateLabel(symbol):!closed||delayedMarketReports.has(symbol)||now>=closed+900?
+        'Waiting for the latest closed M15 candle':'Next M15 close in '+countdown;
+      setText('signalClock',symbol+' · Last MT5 tick '+tick+' · '+status);
+    }
   }
 }
 updateMarketButtons();
@@ -1991,8 +2027,7 @@ function clearSession(){
   riskDraftDirty=false;riskDraftRevision++;riskSavePending=false;
   resetMarketReports();clearTradeViews();renderedStrategy='';eventsSignature='';
   scalpReviewHistory={};scalpReviewSignature='';scalpReviewKey=null;
-  clearTimeout(liveTimer);liveTimer=null;
-  if(liveRequest)liveRequest.abort();
+  cancelLivePoll();
   liveData=null;lastTrades=null;premiumViewAccount=null;resetTrendlineCache();
   renderAutopsy({error:true});
   expectedAccount=null;
@@ -4110,9 +4145,15 @@ async function pollTraining(){
 setInterval(()=>{if(token&&!document.hidden)refresh(true)},15000);
 setInterval(()=>{if(token&&!document.hidden)pollTraining()},4000);
 document.addEventListener('visibilitychange',()=>{
-  clearTimeout(liveTimer);liveTimer=null;
-  if(document.hidden){clearTimeout(navigationTimer);if(liveRequest)liveRequest.abort();}
+  cancelLivePoll();
+  if(document.hidden)clearTimeout(navigationTimer);
   else if(token){pollLive();refresh();pollHub();pollHigher();pollFlow();}
+});
+window.addEventListener('pageshow',event=>{
+  if(event.persisted&&token&&!document.hidden){cancelLivePoll();pollLive();refresh()}
+});
+window.addEventListener('focus',()=>{
+  if(token&&!document.hidden&&activePage()==='analyzer'&&!liveRequest)pollLive();
 });
 if(token)refresh();
 
