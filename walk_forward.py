@@ -302,7 +302,8 @@ def prepare_signals(frames, symbol):
                              aligned=bool(setup.get('direction') in (-1, 1))))
         prepared.append(dict(name=name, rows=rows))
     by_index = {name: {row['index']: row for row in item['rows']} for name, item in zip(SETUPS, prepared)}
-    return dict(symbol=symbol, candles=candles, h1=h1, h4=h4, strategies=by_index, models=models)
+    return dict(symbol=symbol, candles=candles, h1=h1, h4=h4, H1=hourly, H4=four_hourly,
+                strategies=by_index, models=models)
 
 
 def window_for(stamp, windows):
@@ -1021,6 +1022,8 @@ def main(argv=None):
     parser.add_argument('--out', type=Path, default=Path('research/walk-forward'))
     parser.add_argument('--check-promotion', type=Path,
                         help='Read a frozen walk-forward JSON and print the promotion gate result')
+    parser.add_argument('--compare-upgrades', action='store_true',
+                        help='Also score news blackout, exit variants and the regime brain')
     args = parser.parse_args(argv)
     if args.check_promotion:
         from forward_validation import evaluate_promotion
@@ -1038,7 +1041,15 @@ def main(argv=None):
     prepared, meta = load_prepared(args.cache, args.candles or None, args.first, args.last, args.download)
     report = build_report(prepared, costs, account,
                           dict(train_months=args.train_months, test_months=args.test_months), meta)
-    json_path, md_path = write_outputs(report, args.out)
+    if args.compare_upgrades:
+        from upgrade_eval import compare_upgrades, render_upgrade_markdown
+        upgrades = compare_upgrades(prepared, report['windows'], costs, account)
+        report['upgrades'] = upgrades
+        json_path, md_path = write_outputs(report, args.out)
+        md_path.write_text(md_path.read_text(encoding='utf-8') + '\n' + render_upgrade_markdown(upgrades),
+                           encoding='utf-8')
+    else:
+        json_path, md_path = write_outputs(report, args.out)
     print(md_path)
     print(json_path)
     return 0
