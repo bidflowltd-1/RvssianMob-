@@ -67,7 +67,7 @@ def verdict_for(summary, promotion):
     trades = summary.get('trades') or 0
     expectancy = summary.get('expectancy_cash')
     if trades < 30:
-        return 'demo-test first', 'Too few out-of-sample trades to judge a live edge.'
+        return 'not viable', 'Too few out-of-sample trades to judge a live edge.'
     if expectancy is None or expectancy <= 0:
         return 'not viable', 'Out-of-sample expectancy after costs is not positive.'
     if promotion.get('passed'):
@@ -84,9 +84,14 @@ def run_book(cache, symbol, mode, first, last, config, latency_ms=150, cost_mult
         }
         costs['slippage_fraction'] = costs['slippage_fraction'] * cost_mult
     calendar = NewsCalendar() if news else None
+    last_year, last_month = (int(part) for part in last.split('-'))
+    if last_month == 12:
+        window_last = int(datetime(last_year + 1, 1, 1, tzinfo=timezone.utc).timestamp()) - 1
+    else:
+        window_last = int(datetime(last_year, last_month + 1, 1, tzinfo=timezone.utc).timestamp()) - 1
     windows = walk_forward_windows(
         int(datetime.strptime(first, '%Y-%m').replace(tzinfo=timezone.utc).timestamp()),
-        int(datetime.strptime(last, '%Y-%m').replace(tzinfo=timezone.utc).timestamp()),
+        window_last,
     )
     tester = TickBacktester(mode, symbol, config, costs=costs, latency_ms=latency_ms,
                             news_calendar=calendar, equity=equity)
@@ -94,11 +99,7 @@ def run_book(cache, symbol, mode, first, last, config, latency_ms=150, cost_mult
     scored = []
     # Stream ticks once. Train windows warm the online model; test windows are scored.
     first_stamp = int(datetime.strptime(first, '%Y-%m').replace(tzinfo=timezone.utc).timestamp())
-    last_year, last_month = (int(part) for part in last.split('-'))
-    if last_month == 12:
-        last_stamp = int(datetime(last_year + 1, 1, 1, tzinfo=timezone.utc).timestamp()) - 1
-    else:
-        last_stamp = int(datetime(last_year, last_month + 1, 1, tzinfo=timezone.utc).timestamp()) - 1
+    last_stamp = window_last
     active = None
     current_trades_start = 0
     for time_ms, bid, ask in iter_range_ticks(cache, symbol, first, last, download=download):
@@ -230,7 +231,8 @@ def main(argv=None):
     parser.add_argument('--sensitivity', action='store_true')
     parser.add_argument('--modes', default='scalp,instant_scalp')
     parser.add_argument('--symbols', default='XAUUSDm,BTCUSDm')
-    parser.add_argument('--equity', type=float, default=40.0)
+    parser.add_argument('--equity', type=float, default=10000.0,
+                        help='Research equity for strategy scoring. The $40 path is simulated separately.')
     parser.add_argument('--jobs', type=int, default=1)
     args = parser.parse_args(argv)
     config = default_config()

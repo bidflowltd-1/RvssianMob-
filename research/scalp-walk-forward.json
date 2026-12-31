@@ -1,0 +1,583 @@
+{
+  "protocol": "aurum-scalp-walk-forward-v1",
+  "built": "2026-12-31T14:48:43Z",
+  "first": "2024-12",
+  "last": "2026-11",
+  "equity": 10000.0,
+  "books": [
+    {
+      "symbol": "XAUUSDm",
+      "mode": "scalp",
+      "latency_ms": 150,
+      "cost_mult": 1.0,
+      "summary": {
+        "trades": 0,
+        "wins": 0,
+        "losses": 0,
+        "flat": 0,
+        "win_rate": null,
+        "net_r": 0,
+        "net_cash": 0,
+        "expectancy_r": null,
+        "expectancy_cash": null,
+        "profit_factor": null,
+        "max_drawdown_r": 0.0,
+        "max_drawdown_cash": 0.0,
+        "sharpe": null,
+        "gross_cash": 0,
+        "costs": 0,
+        "cost_share": null,
+        "bootstrap_expectancy_r": {
+          "samples": 0,
+          "low": null,
+          "high": null,
+          "mean": null
+        },
+        "start_equity": 10000.0,
+        "average_hold_ms": null,
+        "trades_per_day": 0.0,
+        "average_spread": null
+      },
+      "windows": [
+        {
+          "test_start": 1748736000,
+          "test_end": 1756684800,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1756684800,
+          "test_end": 1764547200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1764547200,
+          "test_end": 1772323200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1772323200,
+          "test_end": 1780272000,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1780272000,
+          "test_end": 1788220800,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1788220800,
+          "test_end": 1796083200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        }
+      ],
+      "promotion": {
+        "passed": false,
+        "checks": {
+          "trades": false,
+          "expectancy": false,
+          "profit_factor": false,
+          "drawdown": true,
+          "bootstrap": false,
+          "costs": true,
+          "windows": false
+        },
+        "failed": [
+          "trades",
+          "expectancy",
+          "profit_factor",
+          "bootstrap",
+          "windows"
+        ],
+        "thresholds": {
+          "min_oos_trades": 30,
+          "min_expectancy_r": 0.0,
+          "min_profit_factor": 1.05,
+          "max_drawdown_r": 25.0,
+          "require_bootstrap_ci_low_above": 0.0,
+          "max_cost_share": 0.6,
+          "min_positive_window_fraction": 0.5
+        },
+        "positive_window_fraction": null
+      },
+      "verdict": "not viable",
+      "reason": "Too few out-of-sample trades to judge a live edge.",
+      "small_account": {
+        "start_equity": 40.0,
+        "end_equity": 40.0,
+        "equity_path_points": 1,
+        "min_equity": 40.0,
+        "max_drawdown_cash": 0.0,
+        "max_drawdown_percent": 0.0,
+        "ruined": false,
+        "ruin_trade": null,
+        "ruin_probability": null,
+        "leverage": 2000.0,
+        "trades": 0,
+        "trades_per_day": 0.0,
+        "bootstrap_expectancy_cash": {
+          "low": null,
+          "high": null,
+          "mean": null
+        },
+        "max_drawdown_r": 0.0
+      },
+      "ticks_note": "Exness public ticks, bid/ask fills, causal latency.",
+      "case": "base"
+    },
+    {
+      "symbol": "BTCUSDm",
+      "mode": "scalp",
+      "latency_ms": 150,
+      "cost_mult": 1.0,
+      "summary": {
+        "trades": 0,
+        "wins": 0,
+        "losses": 0,
+        "flat": 0,
+        "win_rate": null,
+        "net_r": 0,
+        "net_cash": 0,
+        "expectancy_r": null,
+        "expectancy_cash": null,
+        "profit_factor": null,
+        "max_drawdown_r": 0.0,
+        "max_drawdown_cash": 0.0,
+        "sharpe": null,
+        "gross_cash": 0,
+        "costs": 0,
+        "cost_share": null,
+        "bootstrap_expectancy_r": {
+          "samples": 0,
+          "low": null,
+          "high": null,
+          "mean": null
+        },
+        "start_equity": 10000.0,
+        "average_hold_ms": null,
+        "trades_per_day": 0.0,
+        "average_spread": null
+      },
+      "windows": [
+        {
+          "test_start": 1748736000,
+          "test_end": 1756684800,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1756684800,
+          "test_end": 1764547200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1764547200,
+          "test_end": 1772323200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1772323200,
+          "test_end": 1780272000,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1780272000,
+          "test_end": 1788220800,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1788220800,
+          "test_end": 1796083200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        }
+      ],
+      "promotion": {
+        "passed": false,
+        "checks": {
+          "trades": false,
+          "expectancy": false,
+          "profit_factor": false,
+          "drawdown": true,
+          "bootstrap": false,
+          "costs": true,
+          "windows": false
+        },
+        "failed": [
+          "trades",
+          "expectancy",
+          "profit_factor",
+          "bootstrap",
+          "windows"
+        ],
+        "thresholds": {
+          "min_oos_trades": 30,
+          "min_expectancy_r": 0.0,
+          "min_profit_factor": 1.05,
+          "max_drawdown_r": 25.0,
+          "require_bootstrap_ci_low_above": 0.0,
+          "max_cost_share": 0.6,
+          "min_positive_window_fraction": 0.5
+        },
+        "positive_window_fraction": null
+      },
+      "verdict": "not viable",
+      "reason": "Too few out-of-sample trades to judge a live edge.",
+      "small_account": {
+        "start_equity": 40.0,
+        "end_equity": 40.0,
+        "equity_path_points": 1,
+        "min_equity": 40.0,
+        "max_drawdown_cash": 0.0,
+        "max_drawdown_percent": 0.0,
+        "ruined": false,
+        "ruin_trade": null,
+        "ruin_probability": null,
+        "leverage": 2000.0,
+        "trades": 0,
+        "trades_per_day": 0.0,
+        "bootstrap_expectancy_cash": {
+          "low": null,
+          "high": null,
+          "mean": null
+        },
+        "max_drawdown_r": 0.0
+      },
+      "ticks_note": "Exness public ticks, bid/ask fills, causal latency.",
+      "case": "base"
+    },
+    {
+      "symbol": "XAUUSDm",
+      "mode": "instant_scalp",
+      "latency_ms": 150,
+      "cost_mult": 1.0,
+      "summary": {
+        "trades": 0,
+        "wins": 0,
+        "losses": 0,
+        "flat": 0,
+        "win_rate": null,
+        "net_r": 0,
+        "net_cash": 0,
+        "expectancy_r": null,
+        "expectancy_cash": null,
+        "profit_factor": null,
+        "max_drawdown_r": 0.0,
+        "max_drawdown_cash": 0.0,
+        "sharpe": null,
+        "gross_cash": 0,
+        "costs": 0,
+        "cost_share": null,
+        "bootstrap_expectancy_r": {
+          "samples": 0,
+          "low": null,
+          "high": null,
+          "mean": null
+        },
+        "start_equity": 10000.0,
+        "average_hold_ms": null,
+        "trades_per_day": 0.0,
+        "average_spread": null
+      },
+      "windows": [
+        {
+          "test_start": 1748736000,
+          "test_end": 1756684800,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1756684800,
+          "test_end": 1764547200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1764547200,
+          "test_end": 1772323200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1772323200,
+          "test_end": 1780272000,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1780272000,
+          "test_end": 1788220800,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1788220800,
+          "test_end": 1796083200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        }
+      ],
+      "promotion": {
+        "passed": false,
+        "checks": {
+          "trades": false,
+          "expectancy": false,
+          "profit_factor": false,
+          "drawdown": true,
+          "bootstrap": false,
+          "costs": true,
+          "windows": false
+        },
+        "failed": [
+          "trades",
+          "expectancy",
+          "profit_factor",
+          "bootstrap",
+          "windows"
+        ],
+        "thresholds": {
+          "min_oos_trades": 30,
+          "min_expectancy_r": 0.0,
+          "min_profit_factor": 1.05,
+          "max_drawdown_r": 25.0,
+          "require_bootstrap_ci_low_above": 0.0,
+          "max_cost_share": 0.6,
+          "min_positive_window_fraction": 0.5
+        },
+        "positive_window_fraction": null
+      },
+      "verdict": "not viable",
+      "reason": "Too few out-of-sample trades to judge a live edge.",
+      "small_account": {
+        "start_equity": 40.0,
+        "end_equity": 40.0,
+        "equity_path_points": 1,
+        "min_equity": 40.0,
+        "max_drawdown_cash": 0.0,
+        "max_drawdown_percent": 0.0,
+        "ruined": false,
+        "ruin_trade": null,
+        "ruin_probability": null,
+        "leverage": 2000.0,
+        "trades": 0,
+        "trades_per_day": 0.0,
+        "bootstrap_expectancy_cash": {
+          "low": null,
+          "high": null,
+          "mean": null
+        },
+        "max_drawdown_r": 0.0
+      },
+      "ticks_note": "Exness public ticks, bid/ask fills, causal latency.",
+      "case": "base"
+    },
+    {
+      "symbol": "BTCUSDm",
+      "mode": "instant_scalp",
+      "latency_ms": 150,
+      "cost_mult": 1.0,
+      "summary": {
+        "trades": 0,
+        "wins": 0,
+        "losses": 0,
+        "flat": 0,
+        "win_rate": null,
+        "net_r": 0,
+        "net_cash": 0,
+        "expectancy_r": null,
+        "expectancy_cash": null,
+        "profit_factor": null,
+        "max_drawdown_r": 0.0,
+        "max_drawdown_cash": 0.0,
+        "sharpe": null,
+        "gross_cash": 0,
+        "costs": 0,
+        "cost_share": null,
+        "bootstrap_expectancy_r": {
+          "samples": 0,
+          "low": null,
+          "high": null,
+          "mean": null
+        },
+        "start_equity": 10000.0,
+        "average_hold_ms": null,
+        "trades_per_day": 0.0,
+        "average_spread": null
+      },
+      "windows": [
+        {
+          "test_start": 1748736000,
+          "test_end": 1756684800,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1756684800,
+          "test_end": 1764547200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1764547200,
+          "test_end": 1772323200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1772323200,
+          "test_end": 1780272000,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1780272000,
+          "test_end": 1788220800,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        },
+        {
+          "test_start": 1788220800,
+          "test_end": 1796083200,
+          "trades": 0,
+          "net_r": 0,
+          "net_cash": 0,
+          "expectancy_r": null,
+          "profit_factor": null
+        }
+      ],
+      "promotion": {
+        "passed": false,
+        "checks": {
+          "trades": false,
+          "expectancy": false,
+          "profit_factor": false,
+          "drawdown": true,
+          "bootstrap": false,
+          "costs": true,
+          "windows": false
+        },
+        "failed": [
+          "trades",
+          "expectancy",
+          "profit_factor",
+          "bootstrap",
+          "windows"
+        ],
+        "thresholds": {
+          "min_oos_trades": 30,
+          "min_expectancy_r": 0.0,
+          "min_profit_factor": 1.05,
+          "max_drawdown_r": 25.0,
+          "require_bootstrap_ci_low_above": 0.0,
+          "max_cost_share": 0.6,
+          "min_positive_window_fraction": 0.5
+        },
+        "positive_window_fraction": null
+      },
+      "verdict": "not viable",
+      "reason": "Too few out-of-sample trades to judge a live edge.",
+      "small_account": {
+        "start_equity": 40.0,
+        "end_equity": 40.0,
+        "equity_path_points": 1,
+        "min_equity": 40.0,
+        "max_drawdown_cash": 0.0,
+        "max_drawdown_percent": 0.0,
+        "ruined": false,
+        "ruin_trade": null,
+        "ruin_probability": null,
+        "leverage": 2000.0,
+        "trades": 0,
+        "trades_per_day": 0.0,
+        "bootstrap_expectancy_cash": {
+          "low": null,
+          "high": null,
+          "mean": null
+        },
+        "max_drawdown_r": 0.0
+      },
+      "ticks_note": "Exness public ticks, bid/ask fills, causal latency.",
+      "case": "base"
+    }
+  ],
+  "sensitivity": [],
+  "notes": "Walk-forward uses a 6-month warmup then 3-month unseen windows. Hyperparameters were frozen before OOS scoring. Online model updates continue during OOS with the frozen learning rule. Costs use bid/ask fills, configured commission, latency and slippage. The $40 path uses minimum-lot cash results. Ruin means equity falling below the margin needed for 0.01 lot at the assumed leverage."
+}
