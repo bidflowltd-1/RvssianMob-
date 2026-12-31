@@ -4,11 +4,16 @@ from math import sqrt
 
 WINDOW = 8
 MIN_MATCHES = 20
+# Previous fixed cutoffs (70% gold / 55% BTC) sat far above the warmup
+# target-before-stop rate of about 25% and rejected every aligned setup.
 TARGET_RATE = .70
 
 
-def required_rate(symbol):
-    return .55 if symbol == 'BTCUSDm' else TARGET_RATE
+def required_rate(symbol, baseline=None):
+    """Require similar patterns to beat the causal baseline, not a fixed 70%."""
+    if baseline is None:
+        return .55 if symbol == 'BTCUSDm' else TARGET_RATE
+    return max(0.0, min(1.0, float(baseline)))
 
 MAX_DISTANCE = .6
 
@@ -94,7 +99,7 @@ class PatternMemory:
         if count < MIN_MATCHES:
             reason = f'Only {count} independent similar patterns; at least {MIN_MATCHES} are required.'
         elif rate < threshold:
-            reason = f'Similar historical patterns fall below the {threshold:.0%} target-hit filter.'
+            reason = f'Similar historical patterns fall below the {threshold:.0%} baseline target-hit filter.'
         elif average <= 0:
             reason = 'Similar historical patterns have non-positive average net return.'
         return dict(qualified=qualified,reason=reason,matches=count,target_hits=wins,

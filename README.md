@@ -29,7 +29,7 @@ After an aligned H1/H4 setup confirms on M15, the monitor waits up to four more 
 
 ## First run from source
 
-Aurum supports `XAUUSDm` (gold) and `BTCUSDm` (Bitcoin). Run one Aurum instance. Pattern execution watches both by default; select gold only, Bitcoin only, or both in the strategy version form. The startup `--symbol` option selects the primary H1 benchmark and the market traded when using the previous H1 strategy.
+Aurum supports `XAUUSDm` (gold) and `BTCUSDm` (Bitcoin). Run one Aurum instance. Pattern execution defaults to gold range breakout only. Bitcoin setups, gold liquidity sweeps and retests stay available and can be enabled per symbol in the strategy version form. The startup `--symbol` option selects the primary H1 benchmark and the market traded when using the previous H1 strategy.
 
 Each market loads its own H1 candles, scores its own model, and stores its own versions, risk settings and decision log. Gold keeps the existing files in `private/`. Bitcoin stores its files in `private/BTCUSDm/`. The daily realized loss calculation uses account deals across both markets.
 
@@ -51,7 +51,7 @@ Pattern execution can evaluate the most recent closed M15 setup while its candle
 
 Version 0.12.0 connects the H4/H1/M15 pattern signals to MT5 orders. Existing installations get a new saved pattern strategy revision, with the previous revision available for rollback. Confirm the connected MT5 account, enable **Send orders to the connected MT5 account**, then arm the bot. Real accounts and demo accounts use the same broker submission path. For real-money orders, sign MT5 into your Exness real account first.
 
-Each entry requires current account-matched analysis, H1/H4 direction confirmation, all outcome-model and pattern checks, a fresh broker quote inside the setup zone, valid broker stop distances, available risk budget, and no existing position or pending order on that symbol. An existing manual position also blocks an entry. Same-direction setups compete by their already-computed probability. Disagreeing setups are skipped.
+Each entry requires current account-matched analysis, H1/H4 direction confirmation, the outcome-model and pattern checks, a fresh broker quote inside the setup zone, valid broker stop distances, available risk budget, and no existing position or pending order on that symbol. History is ready after 40 resolved setups and 40 scored forecasts. If the online model has not beaten its recent baseline, the entry uses that baseline probability instead of blocking. Similar patterns must beat the same causal baseline. An existing manual position also blocks an entry. Same-direction setups compete by their already-computed probability. Disagreeing setups are skipped.
 
 Orders use the setup's stop and target, rounded to contract increments. Position size is calculated from the broker's loss-to-stop calculation with a per-symbol adverse-entry allowance based on current spread and ATR, plus expected commission and adverse swap when those broker figures are available. Each market can have a position. The daily loss budget is shared across the account: remaining budget is reduced by realized net P/L and by the stop-loss risk still open on existing positions. A configurable floating-equity drawdown limit, default 1.5% of the start-of-day balance, blocks new entries and can optionally disarm Main.
 

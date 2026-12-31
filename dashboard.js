@@ -715,10 +715,10 @@ function mainReadinessText(r){
   const checks=r.checks||{};
   if(!checks.history)return `Training incomplete · ${r.resolved}/${r.required_resolved} resolved setups · ${r.scored}/${r.required_scored} scored forecasts. More matching broker history is needed.`;
   const failures=[];
-  if(!checks.model_quality)failures.push('forecast has not beaten its baseline');
   if(!checks.costs)failures.push('recent modeled return is not positive after costs');
-  return failures.length?'Model validation blocked · '+failures.join(' · '):
-    'Training and model checks passed · Individual entry probability and pattern checks still apply.';
+  const quality=checks.model_quality?'online model beat its baseline':'online model has not beaten its baseline, so entries use the baseline probability';
+  return failures.length?'Model validation blocked · '+failures.join(' · ')+' · '+quality:
+    'Training and cost checks passed · '+quality+' · Individual entry probability and pattern checks still apply.';
 }
 function mainHistoryText(coverage){
   if(!coverage)return '';
@@ -746,6 +746,14 @@ strategyPanel.innerHTML = `
       <label>Execution engine<select name="engine"><option value="patterns">M15 patterns with H1/H4 confirmation</option><option value="h1">Previous H1 structure strategy</option></select></label>
       <label id="patternMarketField">Markets<select name="markets"><option value="XAUUSDm,BTCUSDm">Gold and Bitcoin</option><option value="XAUUSDm">Gold only</option><option value="BTCUSDm">Bitcoin only</option></select></label>
       <label id="retestField"><input name="include_retests" type="checkbox"> Include qualified breakout retests in this version</label>
+      <fieldset id="setupField"><legend>Enabled setups</legend>
+        <label><input name="setup_gold_breakout" type="checkbox"> Gold range breakout</label>
+        <label><input name="setup_gold_sweep" type="checkbox"> Gold liquidity sweep</label>
+        <label><input name="setup_gold_retest" type="checkbox"> Gold breakout retest</label>
+        <label><input name="setup_btc_breakout" type="checkbox"> Bitcoin range breakout</label>
+        <label><input name="setup_btc_sweep" type="checkbox"> Bitcoin liquidity sweep</label>
+        <label><input name="setup_btc_retest" type="checkbox"> Bitcoin breakout retest</label>
+      </fieldset>
       <div id="legacyRuleFields">
       <label>Entry events<select name="event_mode"><option>BOS and CHoCH</option><option>BOS only</option></select></label>
       ${strategyFields.slice(0,3).map(([key,label,min,max]) => `<label>${label}<input name="${key}" type="number" min="${min}" max="${max}" step="any" required></label>`).join('')}
@@ -1529,7 +1537,7 @@ function renderMarketReports(reports) {
         add('p','Latest quarter. Each candidate is counted at its first blocking check. A candidate may fail several independent checks.',diagnosis);
         const names={entry_filter:'Entry candle filter',context:'H1 / H4 alignment',history:'Insufficient training',
           model_quality:'Model below baseline',costs:'Non-positive return after costs',
-          probability:'Probability below 45%',patterns:`Pattern matching / ${threshold} filter`,qualified:'Qualified'};
+          probability:'Probability below baseline',patterns:`Pattern matching / baseline filter`,qualified:'Qualified'};
         for(const [key,group] of Object.entries(strategy.diagnostics.groups)){
           add('strong',`${names[key]||key} · ${group.setups} setups`,diagnosis);
           add('p',group.resolved?`Hypothetical outcomes · ${group.resolved} resolved · ${pct(group.target_rate)} targets · average ${num(group.average_r)} R`:'No resolved replay outcomes available for this group.',diagnosis);
@@ -1602,7 +1610,11 @@ function renderStrategies(data) {
   activeRules=active.rules;
   const describe = version => {
     const r = version.rules;
-    if(r.engine==='patterns')return `${version.name} · v${version.id} · ${(r.symbols||['XAUUSDm','BTCUSDm']).join(' + ')} · M15 patterns / H1 & H4 · retest entries ${r.include_retests?'on':'off'} · max spread ${(r.max_spread_atr*100).toFixed(2)}% ATR`;
+    if(r.engine==='patterns'){
+      const enabled=r.enabled_setups||{XAUUSDm:['Range breakout'],BTCUSDm:[]};
+      const labels=[['XAUUSDm','gold'],['BTCUSDm','BTC']].flatMap(([symbol,tag])=>(enabled[symbol]||[]).map(name=>tag+' '+name.toLowerCase()));
+      return `${version.name} · v${version.id} · ${(r.symbols||['XAUUSDm']).join(' + ')} · ${labels.join(', ')||'no setups enabled'} · M15 patterns / H1 & H4 · retest entries ${r.include_retests?'on':'off'} · max spread ${(r.max_spread_atr*100).toFixed(2)}% ATR`;
+    }
     return `${version.name} · v${version.id} · ${r.event_mode} · ${(r.min_confidence*100).toFixed(2)}% confidence · stop ${r.stop_atr}× ATR · target ${r.target_r}× risk · max spread ${(r.max_spread_atr*100).toFixed(2)}% ATR`;
   };
   setText('activeStrategy', 'Active: ' + describe(active));
@@ -1612,7 +1624,10 @@ function renderStrategies(data) {
   form.namedItem('event_mode').value = active.rules.event_mode;
   form.namedItem('engine').value=active.rules.engine||'h1';
   form.namedItem('include_retests').checked=active.rules.include_retests===true;
-  form.namedItem('markets').value=['XAUUSDm','BTCUSDm'].filter(symbol=>(active.rules.symbols||['XAUUSDm','BTCUSDm']).includes(symbol)).join(',');
+  form.namedItem('markets').value=['XAUUSDm','BTCUSDm'].filter(symbol=>(active.rules.symbols||['XAUUSDm']).includes(symbol)).join(',')||'XAUUSDm';
+  const enabled=active.rules.enabled_setups||{XAUUSDm:['Range breakout'],BTCUSDm:[]};
+  const setupBoxes={setup_gold_breakout:['XAUUSDm','Range breakout'],setup_gold_sweep:['XAUUSDm','Liquidity sweep'],setup_gold_retest:['XAUUSDm','Breakout retest'],setup_btc_breakout:['BTCUSDm','Range breakout'],setup_btc_sweep:['BTCUSDm','Liquidity sweep'],setup_btc_retest:['BTCUSDm','Breakout retest']};
+  for(const [name,[symbol,setup]] of Object.entries(setupBoxes)) form.namedItem(name).checked=(enabled[symbol]||[]).includes(setup);
   showEngineFields();
   for (const [key,,, ,scale] of strategyFields)
     form.namedItem(key).value = Number((active.rules[key]*scale).toFixed(10));
@@ -1634,6 +1649,7 @@ function showEngineFields(){
   $('legacyRuleFields').hidden=patterns;
   $('patternMarketField').hidden=!patterns;
   $('retestField').hidden=!patterns;
+  $('setupField').hidden=!patterns;
   $('patternRuleSummary').hidden=!patterns;
 }
 $('strategyForm').elements.namedItem('engine').onchange=showEngineFields;
@@ -1657,6 +1673,17 @@ $('strategyForm').onsubmit = event => {
   const rules = {event_mode: fields.get('event_mode'),engine:fields.get('engine'),symbols:fields.get('markets').split(',')};
   if(rules.engine==='patterns' && activeRules?.motif_guards)rules.motif_guards=activeRules.motif_guards;
   if(rules.engine==='patterns')rules.include_retests=fields.has('include_retests');
+  if(rules.engine==='patterns'){
+    const enabled={XAUUSDm:[],BTCUSDm:[]};
+    if(fields.has('setup_gold_breakout'))enabled.XAUUSDm.push('Range breakout');
+    if(fields.has('setup_gold_sweep'))enabled.XAUUSDm.push('Liquidity sweep');
+    if(fields.has('setup_gold_retest'))enabled.XAUUSDm.push('Breakout retest');
+    if(fields.has('setup_btc_breakout'))enabled.BTCUSDm.push('Range breakout');
+    if(fields.has('setup_btc_sweep'))enabled.BTCUSDm.push('Liquidity sweep');
+    if(fields.has('setup_btc_retest'))enabled.BTCUSDm.push('Breakout retest');
+    rules.enabled_setups=enabled;
+    if(!rules.symbols.length)rules.symbols=['XAUUSDm'];
+  }
   for (const [key,,,,scale] of strategyFields) rules[key] = Number(fields.get(key))/scale;
   changeStrategy('strategies', {name: fields.get('name'), rules});
 };

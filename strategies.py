@@ -12,6 +12,28 @@ DEFAULT_RULES = {
     'target_r': 1.5,
     'max_spread_atr': 0.10,
 }
+PATTERN_SETUPS = ('Range breakout', 'Liquidity sweep', 'Breakout retest')
+PATTERN_SYMBOLS = ('XAUUSDm', 'BTCUSDm')
+# Default live book: gold range breakout only. Other setups stay in code and
+# can be re-enabled per symbol in a saved strategy revision.
+DEFAULT_ENABLED_SETUPS = {
+    'XAUUSDm': ['Range breakout'],
+    'BTCUSDm': [],
+}
+
+
+def enabled_setups_for(rules, symbol):
+    """Return the setups this revision may trade on one symbol."""
+    rules = rules or {}
+    configured = rules.get('enabled_setups')
+    table = configured if isinstance(configured, dict) else DEFAULT_ENABLED_SETUPS
+    names = [name for name in table.get(symbol, []) if name in PATTERN_SETUPS]
+    if not rules.get('include_retests'):
+        names = [name for name in names if name != 'Breakout retest']
+    symbols = rules.get('symbols')
+    if isinstance(symbols, list) and symbol not in symbols:
+        return []
+    return names
 
 class StrategyBook:
     def __init__(self, path: Path, name='Gold structure'):
@@ -47,8 +69,19 @@ class StrategyBook:
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
             raise ValueError('Give the strategy a name of 1 to 60 characters.')
         if (not isinstance(rules, dict) or not set(DEFAULT_RULES)<=set(rules)
-                or set(rules)-set(DEFAULT_RULES)-{'engine','symbols','include_retests','motif_guards'}):
+                or set(rules)-set(DEFAULT_RULES)-{'engine','symbols','include_retests','motif_guards','enabled_setups'}):
             raise ValueError('Supply every supported strategy rule.')
+        enabled = rules.get('enabled_setups')
+        if enabled is not None:
+            if (not isinstance(enabled, dict) or rules.get('engine') != 'patterns'
+                    or any(market not in PATTERN_SYMBOLS for market in enabled)):
+                raise ValueError('Enabled setups require a pattern strategy and known markets.')
+            for market, names in enabled.items():
+                if (not isinstance(names, list) or len(set(names)) != len(names)
+                        or any(name not in PATTERN_SETUPS for name in names)):
+                    raise ValueError('Select supported setups for each market.')
+                if 'Breakout retest' in names and not rules.get('include_retests'):
+                    raise ValueError('Breakout retests must be enabled before they can be selected.')
         guards = rules.get('motif_guards', {})
         if not isinstance(guards, dict) or (guards and rules.get('engine') != 'patterns'):
             raise ValueError('Chart filters require pattern execution.')

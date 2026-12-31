@@ -14,6 +14,14 @@ DEVIATION_LIMITS = {
     'XAUUSDm': dict(floor=10, ceiling=80),
     'BTCUSDm': dict(floor=40, ceiling=1500),
 }
+# Warmup-window medians from Exness M15 candles, Dec 2024-May 2025. Used only
+# when a rolling typical cannot be measured. Live and backtest otherwise pass
+# causal rolling medians from already closed bars.
+TYPICAL_CONDITIONS = {
+    'XAUUSDm': dict(atr=3.92, spread=0.16),
+    'BTCUSDm': dict(atr=302.53, spread=28.81),
+}
+TYPICAL_LOOKBACK = 96
 DEFAULT_EQUITY_DRAWDOWN_LIMIT = 1.5
 COMMISSION_LOOKBACK_DAYS = 7
 
@@ -33,16 +41,73 @@ def _fresh_quote(tick):
     return (tick is not None and all(_finite(getattr(tick,key,None)) for key in ('bid','ask','time'))
             and 0<tick.bid<=tick.ask and -2<=time.time()-tick.time<=10)
 
-def order_deviation(symbol, point, atr, spread):
-    """Scale MT5 deviation with spread and ATR, then clamp to per-symbol bounds."""
+def _bar_value(bar, key, index):
+    if isinstance(bar, dict):
+        return bar.get(key)
+    try:
+        return bar[index]
+    except Exception:
+        return getattr(bar, key, None)
+
+def typical_conditions_from_bars(bars):
+    """Median true range and spread from already closed candles."""
+    ranges, spreads = [], []
+    previous_close = None
+    for bar in bars or []:
+        high, low, close, spread = (_bar_value(bar, 'high', 2), _bar_value(bar, 'low', 3),
+                                    _bar_value(bar, 'close', 4), _bar_value(bar, 'spread', 5))
+        if not all(_finite(v) for v in (high, low, close)) or high < low:
+            previous_close = close if _finite(close) else previous_close
+            continue
+        true_range = high - low
+        if previous_close is not None:
+            true_range = max(true_range, abs(high - previous_close), abs(low - previous_close))
+        ranges.append(true_range)
+        if _finite(spread) and spread >= 0:
+            spreads.append(spread)
+        previous_close = close
+    if not ranges:
+        return None, None
+    ranges.sort(); spreads.sort()
+    typical_atr = ranges[len(ranges)//2]
+    typical_spread = spreads[len(spreads)//2] if spreads else None
+    if typical_atr <= 0:
+        return None, typical_spread
+    return typical_atr, typical_spread
+
+def recent_typical_conditions(mt5, symbol, lookback=TYPICAL_LOOKBACK):
+    """Read closed M15 bars when the terminal provides OHLC; otherwise fall back."""
+    try:
+        frame = getattr(mt5, 'TIMEFRAME_M15', 15)
+        bars = mt5.copy_rates_from_pos(symbol, frame, 1, lookback)
+    except Exception:
+        bars = None
+    typical_atr, typical_spread = typical_conditions_from_bars(bars)
+    fallback = TYPICAL_CONDITIONS[symbol]
+    return (typical_atr or fallback['atr'],
+            typical_spread if typical_spread and typical_spread > 0 else fallback['spread'])
+
+def order_deviation(symbol, point, atr, spread, typical_atr=None, typical_spread=None):
+    """Scale MT5 deviation by volatility and spread relative to typical conditions.
+
+    Raw spread in broker points saturates the old formula on gold and Bitcoin,
+    so the allowance now rises when ATR or spread is high versus typical
+    conditions and falls when the market is quiet. Floors and ceilings are unchanged.
+    """
     if symbol not in DEVIATION_LIMITS:
         raise RuntimeError('Unsupported trading symbol.')
     if not all(_finite(v) and v>0 for v in (point, atr)) or not _finite(spread) or spread<0:
         raise RuntimeError('Invalid quote or volatility for the slippage allowance.')
     limits = DEVIATION_LIMITS[symbol]
-    spread_points = spread / point
-    atr_points = atr / point
-    raw = max(limits['floor'], spread_points * 2.0, atr_points * 0.10)
+    fallback = TYPICAL_CONDITIONS[symbol]
+    typical_atr = typical_atr if _finite(typical_atr) and typical_atr > 0 else fallback['atr']
+    typical_spread = typical_spread if _finite(typical_spread) and typical_spread > 0 else fallback['spread']
+    atr_ratio = atr / typical_atr
+    spread_ratio = spread / typical_spread
+    stress = max(atr_ratio, spread_ratio)
+    # Half of typical -> floor; typical -> about one third of the band; twice typical -> ceiling.
+    unit = min(1.0, max(0.0, (stress - 0.5) / 1.5))
+    raw = limits['floor'] + unit * (limits['ceiling'] - limits['floor'])
     return int(min(limits['ceiling'], max(limits['floor'], round(raw))))
 
 def start_of_day_balance(status, net):
@@ -386,7 +451,8 @@ class MT5Broker:
         stop=round_price(plan['stop'] if plan else entry-direction*rules['stop_atr']*atr,not buy)
         target=round_price(plan['target'] if plan else entry+direction*rules['target_r']*abs(entry-stop),buy)
         minvol=float(symbol.volume_min)
-        deviation=order_deviation(self.symbol,symbol.point,atr,tick.ask-tick.bid)
+        typical_atr,typical_spread=recent_typical_conditions(m,self.symbol)
+        deviation=order_deviation(self.symbol,symbol.point,atr,tick.ask-tick.bid,typical_atr,typical_spread)
         worst_entry=entry+direction*deviation*symbol.point
         def check_levels(quote):
             price=quote.ask if buy else quote.bid
@@ -522,7 +588,8 @@ class MT5Broker:
                     if ranges:atr=max(atr,sum(ranges)/len(ranges))
             except Exception:
                 pass
-            deviation=order_deviation(self.symbol,point,atr,spread)
+            typical_atr,typical_spread=recent_typical_conditions(m,self.symbol)
+            deviation=order_deviation(self.symbol,point,atr,spread,typical_atr,typical_spread)
             original_side=position.type
             identifier=getattr(position,'identifier',None)
             side=m.ORDER_TYPE_SELL if position.type==m.ORDER_TYPE_BUY else m.ORDER_TYPE_BUY

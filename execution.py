@@ -3,10 +3,10 @@ import time
 from math import isfinite
 from analyzer import RETEST
 from trade_feedback import entry_feedback
-from outcome_model import MIN_TARGET_PROBABILITY
+from strategies import enabled_setups_for
 
 
-def choose_pattern(report,account,now=None,include_retests=False,feedback=None,revision=None,symbol=None,guard=None):
+def choose_pattern(report,account,now=None,include_retests=False,feedback=None,revision=None,symbol=None,guard=None,enabled_setups=None):
     now=time.time() if now is None else now
     if not report or report.get('error'):
         return None,(report or {}).get('error','Waiting for market analysis.')
@@ -22,6 +22,9 @@ def choose_pattern(report,account,now=None,include_retests=False,feedback=None,r
     priorities={}
     for strategy in report.get('strategies',[]):
         if strategy['name'] == RETEST and not include_retests:
+            continue
+        if enabled_setups is not None and strategy['name'] not in enabled_setups:
+            reasons.append(strategy['name'] + ': this setup is disabled for the active strategy.')
             continue
         signal=strategy['signal']
         if guard and signal.get('side') == guard['side']:
@@ -46,11 +49,12 @@ def choose_pattern(report,account,now=None,include_retests=False,feedback=None,r
             reasons.append(strategy['name']+': H1/H4 confirmation no longer agrees.')
             continue
         evidence=entry_feedback(feedback,account,revision,symbol,strategy['name'],int(signal['direction']==-1))
-        floor=MIN_TARGET_PROBABILITY+evidence.get('penalty',0.)
-        if assessment['probability'] < floor:
+        decision=assessment.get('decision_probability', assessment.get('probability'))
+        floor=assessment.get('probability_floor', assessment.get('baseline', 0.))+evidence.get('penalty',0.)
+        if decision < floor:
             reasons.append(f"{strategy['name']}: target probability is below the required {floor:.1%} after closed-trade feedback.")
             continue
-        priorities[strategy['name']]=assessment['probability']+evidence.get('preference',0.)
+        priorities[strategy['name']]=decision+evidence.get('preference',0.)
         candidates.append(strategy)
     if not candidates:
         return None,' '.join(reasons) or 'No qualified pattern setup.'
@@ -62,7 +66,7 @@ def choose_pattern(report,account,now=None,include_retests=False,feedback=None,r
 
 def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None,feedback=None,revision=None):
     symbol=adapter.symbol
-    chosen,reason=choose_pattern(report,account,now,rules.get('include_retests',False),feedback,revision,symbol,rules.get("motif_guards",{}).get(symbol))
+    chosen,reason=choose_pattern(report,account,now,rules.get('include_retests',False),feedback,revision,symbol,rules.get("motif_guards",{}).get(symbol),enabled_setups_for(rules,symbol))
     detail=dict(symbol=symbol,engine='patterns',bar=(report or {}).get('last'),
                 reason=reason,strategy_name=chosen['name'] if chosen else 'Pattern execution',
                 timeframe='M15',armed=settings['armed'],account=account[0],server=account[1],
@@ -71,7 +75,8 @@ def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None
         return detail
     signal=chosen['signal']
     evidence=entry_feedback(feedback,account,revision,symbol,chosen['name'],int(signal['direction']==-1))
-    detail.update(required_probability=MIN_TARGET_PROBABILITY+evidence.get('penalty',0.),
+    assessment=signal.get('assessment') or {}
+    detail.update(required_probability=assessment.get('probability_floor', assessment.get('baseline', 0.))+evidence.get('penalty',0.),
                   priority_adjustment=evidence.get('preference',0.),feedback_count=evidence.get('count',0))
     detail.update(signal=signal,context=report['context'],model_version=chosen.get('outcome_model',{}).get('version'))
     key=f'{account[1]}:{account[0]}:{symbol}'

@@ -16,13 +16,14 @@ from pathlib import Path
 
 from analyzer import (LOOKBACK, M15, RETEST, SETUPS, Candle, retest_signals, signal,
                       structure_context)
-from broker import (DEFAULT_EQUITY_DRAWDOWN_LIMIT, DEVIATION_LIMITS, order_deviation)
+from broker import (DEFAULT_EQUITY_DRAWDOWN_LIMIT, DEVIATION_LIMITS, TYPICAL_LOOKBACK,
+                    order_deviation, typical_conditions_from_bars)
 from core import validated
 from execution import choose_pattern
 from history_data import (SYMBOLS, load_candle_csv, load_market_file, month_range,
                           prepare_exness_history, save_market)
 from outcome_model import MAX_HOLD, learn_setups
-from strategies import DEFAULT_RULES
+from strategies import DEFAULT_ENABLED_SETUPS, DEFAULT_RULES, enabled_setups_for
 
 PROTOCOL = 'aurum-walk-forward-v1'
 ACCOUNT_CURRENCY = 'USD'
@@ -65,6 +66,8 @@ DEFAULT_ACCOUNT = {
     'equity_drawdown_limit': DEFAULT_EQUITY_DRAWDOWN_LIMIT,
     'include_retests': False,
     'max_spread_atr': DEFAULT_RULES['max_spread_atr'],
+    'symbols': ['XAUUSDm'],
+    'enabled_setups': {symbol: list(names) for symbol, names in DEFAULT_ENABLED_SETUPS.items()},
 }
 
 DEFAULT_WINDOWS = {
@@ -142,10 +145,16 @@ def load_cost_config(path=None, overrides=None):
     return costs
 
 
-def adverse_slippage(symbol, atr, spread, costs):
+def adverse_slippage(symbol, atr, spread, costs, typical_atr=None, typical_spread=None):
     point = costs['point'][symbol]
-    deviation = order_deviation(symbol, point, max(atr, point), max(spread, 0.0))
+    deviation = order_deviation(symbol, point, max(atr, point), max(spread, 0.0),
+                                typical_atr, typical_spread)
     return costs['slippage_fraction'] * deviation * point, deviation
+
+
+def closed_typicals(candles, index):
+    start = max(0, index + 1 - TYPICAL_LOOKBACK)
+    return typical_conditions_from_bars(candles[start:index + 1])
 
 
 def cash_pnl(symbol, side, entry, exit_price, volume, costs):
@@ -502,7 +511,8 @@ def try_enter(book, prepared, index, strategy, plan, window, costs, account):
     if entry_bar.spread > atr * account['max_spread_atr']:
         book.blocked['spread'] += 1
         return None
-    slip, deviation = adverse_slippage(symbol, atr, entry_bar.spread, costs)
+    typical_atr, typical_spread = closed_typicals(candles, index)
+    slip, deviation = adverse_slippage(symbol, atr, entry_bar.spread, costs, typical_atr, typical_spread)
     quote = entry_bar.open + (entry_bar.spread if side > 0 else 0.0)
     if not plan['zone'][0] <= quote <= plan['zone'][1]:
         book.blocked['zone'] += 1
@@ -552,7 +562,8 @@ def update_position(book, prepared, index, costs):
     bar = candles[index]
     if index < position['entry_index']:
         return None
-    slip, _ = adverse_slippage(symbol, position['atr'], bar.spread, costs)
+    typical_atr, typical_spread = closed_typicals(candles, index)
+    slip, _ = adverse_slippage(symbol, position['atr'], bar.spread, costs, typical_atr, typical_spread)
     held = index - position['entry_index'] + 1
     managed = manage_bar(position, bar, slip)
     if managed:
@@ -566,16 +577,18 @@ def update_position(book, prepared, index, costs):
     return None
 
 
-def strategy_plan(prepared, name, index, include_retests=True):
+def strategy_plan(prepared, name, index, include_retests=True, account=None):
     row = prepared['strategies'][name].get(index)
     if not row or not row['qualified']:
         return None
     if name == RETEST and not include_retests:
         return None
+    if account is not None and name not in enabled_setups_for(account, prepared['symbol']):
+        return None
     return row['plan']
 
 
-def live_plan(prepared, index, include_retests):
+def live_plan(prepared, index, include_retests, account=None):
     candles = prepared['candles']
     bar = candles[index]
     strategies = []
@@ -592,7 +605,8 @@ def live_plan(prepared, index, include_retests):
     report = dict(account=1, server='backtest', last=bar.time, context={'H1': h1, 'H4': h4},
                   strategies=strategies)
     chosen, _ = choose_pattern(report, (1, 'backtest'), now=bar.time + 900,
-                               include_retests=include_retests)
+                               include_retests=include_retests,
+                               enabled_setups=enabled_setups_for(account or DEFAULT_ACCOUNT, prepared['symbol']))
     if not chosen:
         return None, None
     return chosen['name'], chosen['signal']
@@ -614,7 +628,7 @@ def run_isolated(prepared_markets, windows, costs, account, qualified=True):
                 if symbol in book.positions:
                     continue
                 if qualified:
-                    plan = strategy_plan(prepared, name, index, include_retests=True)
+                    plan = strategy_plan(prepared, name, index, include_retests=True, account=account)
                     strategy = name
                 else:
                     row = prepared['strategies'][name].get(index)
@@ -625,7 +639,8 @@ def run_isolated(prepared_markets, windows, costs, account, qualified=True):
             if candles:
                 last = len(candles) - 1
                 if symbol in book.positions:
-                    slip, _ = adverse_slippage(symbol, book.positions[symbol]['atr'], candles[last].spread, costs)
+                    typical_atr, typical_spread = closed_typicals(candles, last)
+                    slip, _ = adverse_slippage(symbol, book.positions[symbol]['atr'], candles[last].spread, costs, typical_atr, typical_spread)
                     price, reason = close_timeout(book.positions[symbol], candles[last], slip)
                     book.close_position(symbol, price, 'end', candles[last].time + M15, last, slip)
             key = f'{name}|{symbol}'
@@ -661,17 +676,43 @@ def run_combined(prepared_markets, windows, costs, account):
             window = window_for(decision_time, windows)
             if window is None or symbol in book.positions:
                 continue
-            name, plan = live_plan(prepared, index, account['include_retests'])
+            name, plan = live_plan(prepared, index, account['include_retests'], account)
             if plan:
                 try_enter(book, prepared, index, name, plan, window, costs, account)
     for symbol, prepared in prepared_markets.items():
         if symbol in book.positions and prepared['candles']:
             last = len(prepared['candles']) - 1
-            slip, _ = adverse_slippage(symbol, book.positions[symbol]['atr'], prepared['candles'][last].spread, costs)
+            typical_atr, typical_spread = closed_typicals(prepared['candles'], last)
+            slip, _ = adverse_slippage(symbol, book.positions[symbol]['atr'], prepared['candles'][last].spread, costs, typical_atr, typical_spread)
             price, reason = close_timeout(book.positions[symbol], prepared['candles'][last], slip)
             book.close_position(symbol, price, 'end', prepared['candles'][last].time + M15, last, slip)
     return dict(trades=book.trades, summary=summarize_trades(book.trades, account['equity']),
                 blocked=dict(book.blocked), windows=window_breakdown(book.trades, windows, account['equity']))
+
+
+def percentile(values, q):
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, int(round((len(ordered) - 1) * q))))
+    return ordered[index]
+
+
+def deviation_distribution(trades):
+    by_symbol = {}
+    for symbol, limits in DEVIATION_LIMITS.items():
+        values = [trade['deviation'] for trade in trades if trade.get('symbol') == symbol and trade.get('deviation') is not None]
+        if not values:
+            by_symbol[symbol] = dict(trades=0, min=None, median=None, p90=None, max=None, at_cap=0, cap_share=None,
+                                     ceiling=limits['ceiling'])
+            continue
+        at_cap = sum(1 for value in values if value >= limits['ceiling'])
+        by_symbol[symbol] = dict(
+            trades=len(values), min=min(values), median=percentile(values, 0.5),
+            p90=percentile(values, 0.9), max=max(values), at_cap=at_cap,
+            cap_share=at_cap / len(values), ceiling=limits['ceiling'],
+        )
+    return by_symbol
 
 
 def window_breakdown(trades, windows, start_equity):
@@ -772,12 +813,15 @@ def build_report(prepared_markets, costs, account, windows_cfg, data_meta):
         aligned_strategy=aligned_strategy,
         combined={k: v for k, v in combined.items() if k != 'trades'} | {'trade_count': len(combined['trades'])},
         combined_trades=combined['trades'],
+        deviation=deviation_distribution(combined['trades'] or [trade for item in aligned.values() for trade in item['trades']]),
+        live_deviation=deviation_distribution(combined['trades']),
+        diagnostic_deviation=deviation_distribution([trade for item in aligned.values() for trade in item['trades']]),
         notes=[
             'Out-of-sample trades only. The first train window warms the causal models and is not scored.',
             'Online outcome models continue to learn during test windows, but only after each trade exit candle has closed.',
             'H1/H4 confirmation uses the last fully closed higher-timeframe bar.',
             'Combined results apply live account-wide reserved open risk, the 1% daily budget and the 1.5% equity drawdown breaker.',
-            'Live pattern execution leaves breakout retests off unless a strategy revision enables them.',
+            'Live pattern execution defaults to gold range breakout only. Breakout retests stay off unless a strategy revision enables them.',
             'Live verdicts use fully qualified entries only. Aligned-unfiltered rows ignore model and pattern gates and are diagnostic.',
         ],
     )
@@ -794,7 +838,9 @@ def render_markdown(report):
         '',
         f"Live combined book: `{report['combined']['verdict']}` — {report['combined']['verdict_reason']}",
         '',
-        'No live-qualified strategy produced an out-of-sample entry on this Exness history. The model-quality, history and cost gates blocked every aligned setup. Diagnostic aligned results below ignore those gates and are not a promotion case.',
+        ('No live-qualified strategy produced an out-of-sample entry on this Exness history. Diagnostic aligned results below ignore those gates and are not a promotion case.'
+         if report['combined']['summary']['trades'] == 0 else
+         'Live-qualified results use the active strategy set, recalibrated gates, H1/H4 alignment and the same costs. Diagnostic aligned results ignore model and pattern gates.'),
         '',
         '## Data',
         '',
@@ -841,6 +887,12 @@ def render_markdown(report):
             boot=_fmt((summary.get('bootstrap_expectancy_r') or {}).get('low')),
             **{k: _fmt(summary.get(k)) for k in ('trades', 'net_r', 'net_cash', 'expectancy_r', 'win_rate',
                                                  'profit_factor', 'max_drawdown_r', 'sharpe', 'cost_share')}))
+    lines += ['', '### Live-qualified windows, gold range breakout', '']
+    live_gold = (report.get('isolated') or {}).get('Range breakout|XAUUSDm') or {}
+    lines.append('| Window | Trades | Net R | Net USD | Expectancy R | Win rate | Max DD R | Costs |')
+    lines.append('|---|---:|---:|---:|---:|---:|---:|---:|')
+    for row in live_gold.get('windows') or []:
+        lines.append(f"| {row['window']} | {row['trades']} | {_fmt(row['net_r'])} | {_fmt(row['net_cash'])} | {_fmt(row['expectancy_r'])} | {_fmt(row['win_rate'])} | {_fmt(row['max_drawdown_r'])} | {_fmt(row['costs'])} |")
     lines += ['', '### Diagnostic windows, gold range breakout', '']
     gold = (report.get('aligned_unfiltered') or {}).get('Range breakout|XAUUSDm') or {}
     lines.append('| Window | Trades | Net R | Net USD | Expectancy R | Win rate | Max DD R | Costs |')
@@ -854,6 +906,14 @@ def render_markdown(report):
         lines.append(item['verdict_reason'])
         lines.append('')
         lines += _summary_table(name, item)
+    lines += ['', '## Slippage deviation distribution', '']
+    lines.append('Deviation is the live `broker.order_deviation` allowance in broker points. Caps remain gold 80 and Bitcoin 1,500.')
+    lines.append('')
+    lines.append('| Book | Symbol | Trades | Min | Median | P90 | Max | At cap | Cap share |')
+    lines.append('|---|---|---:|---:|---:|---:|---:|---:|---:|')
+    for book_name, key in (('Live combined', 'live_deviation'), ('Diagnostic aligned', 'diagnostic_deviation')):
+        for symbol, row in (report.get(key) or {}).items():
+            lines.append(f"| {book_name} | {symbol} | {row['trades']} | {_fmt(row['min'])} | {_fmt(row['median'])} | {_fmt(row['p90'])} | {_fmt(row['max'])} | {row['at_cap']} | {_fmt(row['cap_share'])} |")
     lines += ['', '## Out-of-sample windows, combined book', '']
     lines.append('| Window | Trades | Net R | Net USD | Expectancy R | Win rate | Max DD R | Costs |')
     lines.append('|---|---:|---:|---:|---:|---:|---:|---:|')

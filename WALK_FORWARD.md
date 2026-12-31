@@ -8,7 +8,8 @@ This research tool asks whether Aurum's M15 range-breakout, liquidity-sweep and 
 - Each decision uses only candles that have already closed. Higher-timeframe confirmation waits for the H1 or H4 bar to finish. Model labels and pattern matches enter memory only after the simulated exit candle closes.
 - The first months are a train/warmup window and are not scored. Later months are unseen test windows. The split then rolls forward.
 - Isolated books score each strategy and symbol on its own. The combined book trades gold and Bitcoin together under the live account-wide reserved-risk cap, 1% daily budget and 1.5% equity-drawdown breaker.
-- Live pattern execution leaves retests off unless a revision enables them. Isolated retest results are still reported.
+- Live pattern execution defaults to gold range breakout only. Bitcoin setups, gold liquidity sweeps and retests stay in the code and can be re-enabled per symbol. Isolated diagnostic rows still score every setup.
+- History is ready after 40 resolved setups and 40 scored forecasts. If the online model has not beaten its baseline, entries use the baseline probability. Pattern matches must beat that same causal baseline rather than a fixed 70% gold / 55% Bitcoin cutoff.
 
 ## How to run
 
@@ -49,7 +50,7 @@ These defaults are configurable with `--costs path.json` or `--slippage-fraction
 | Gold swap | long -47.66 USD/lot/night, short 0, triple Wednesday | Public Exness Standard quotes, 29 Dec 2026 |
 | Bitcoin swap | long -11.24 USD/lot/night, short 0, triple Friday | Public Exness Standard quotes, 29 Dec 2026 |
 | Spread | First bid/ask of each M15 bar | Exness public ticks, same convention as `research_retests.py` |
-| Slippage | 50% of live `broker.order_deviation` | Same ATR/spread formula and gold/BTC floors and ceilings as live orders |
+| Slippage | 50% of live `broker.order_deviation` | Deviation scales with ATR and spread relative to typical conditions; gold stays inside 10–80 points and Bitcoin inside 40–1,500 |
 | Contracts | Gold 100 oz, point 0.001; BTC 1 BTC, point 0.01; min lot 0.01 | Exness MT5 symbol specs |
 
 No `account_trades` ledger was present in this checkout, so costs were not fitted to a private fill history. Replace the defaults with measured commission and swap from your own account when you have them.

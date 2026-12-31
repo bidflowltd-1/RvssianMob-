@@ -63,7 +63,9 @@ class FeedbackTests(unittest.TestCase):
         group=result['groups'][0]
         self.assertAlmostEqual(group['penalty'], .08*8/12)
         signal=dict(time=900,direction=1,side='BUY',atr=1,why='Qualified',
-                    assessment=dict(qualified=True,probability=.49,pattern=dict(qualified=True)))
+                    assessment=dict(qualified=True,probability=.49,baseline=.45,
+                                    decision_probability=.49,probability_floor=.45,
+                                    pattern=dict(qualified=True)))
         report=dict(last=900,account=123,server='Demo',context={'H1':1,'H4':1},
                     strategies=[dict(name='Range breakout',signal=signal)])
         args=dict(now=2000,feedback=result,revision=2,symbol='BTCUSDm')

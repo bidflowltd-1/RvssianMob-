@@ -82,15 +82,22 @@ class AccountRiskTests(unittest.TestCase):
         self.assertEqual(DEFAULT_EQUITY_DRAWDOWN_LIMIT, 1.5)
 
     def test_deviation_scales_with_atr_and_spread_and_stays_inside_bounds(self):
-        self.assertEqual(order_deviation('XAUUSDm', .01, 1, .01), 10)
-        self.assertEqual(order_deviation('XAUUSDm', .01, 4, .01), 40)
-        self.assertEqual(order_deviation('XAUUSDm', .01, 20, .01), 80)
-        self.assertEqual(order_deviation('BTCUSDm', .01, 1, .01), 40)
-        self.assertEqual(order_deviation('BTCUSDm', .01, 50, .20), 500)
-        self.assertEqual(order_deviation('BTCUSDm', .01, 400, 1), 1500)
+        quiet = order_deviation('XAUUSDm', .01, 1, .01)
+        typical = order_deviation('XAUUSDm', .01, 3.92, .16)
+        wide = order_deviation('XAUUSDm', .01, 20, .40)
+        self.assertEqual(quiet, 10)
+        self.assertGreater(typical, quiet)
+        self.assertLess(typical, 80)
+        self.assertEqual(wide, 80)
+        self.assertEqual(order_deviation('BTCUSDm', .01, 80, 8), 40)
+        btc_typical = order_deviation('BTCUSDm', .01, 302.53, 28.81)
+        self.assertGreater(btc_typical, 40)
+        self.assertLess(btc_typical, 1500)
+        self.assertEqual(order_deviation('BTCUSDm', .01, 700, 60), 1500)
         result = self.submit(atr=4, dry_run=True)
-        self.assertEqual(result['request']['deviation'], 40)
-        self.assertAlmostEqual(result['request']['price'] + 40 * .01, 100.01 + .40)
+        expected = order_deviation('XAUUSDm', .01, 4, .01)
+        self.assertEqual(result['request']['deviation'], expected)
+        self.assertAlmostEqual(result['request']['price'] + expected * .01, 100.01 + expected * .01)
 
     def test_commission_and_swap_reduce_position_size(self):
         baseline = self.submit(dry_run=True)['request']['volume']

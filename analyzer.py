@@ -353,7 +353,7 @@ def analyze(candles, hourly, four_hourly, *, symbol=None, personal_test_time=Non
         personal['lifecycle_shadow']={'error':type(error).__name__+': '+str(error)}
     if personal_ledger is not None:
         personal_ledger.update(trades)
-    return dict(prospective_candidates=prospective_candidates,gold_opportunity=gold_opportunity,swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
+    return dict(prospective_candidates=prospective_candidates,gold_opportunity=gold_opportunity,swing_structure={frame:track_swings(bars)[-1] for frame,bars in [('H1',hourly),('H4',four_hourly)]},structure_version='confirmed-swings-v1',chart_study=discover(candles,split),btc_pullback=evaluate_btc_pullback(candles,candles[start].time+900) if symbol=="BTCUSDm" else None,match_threshold=required_rate(symbol, ((strategies[0].get('outcome_model') or {}).get('target_hits',0)+1)/(((strategies[0].get('outcome_model') or {}).get('resolved',0)+2) if strategies else 2)),personal=personal, first=candles[0].time, last=candles[-1].time, split=candles[split].time,
                 candles=len(candles), strategies=strategies, model=model, reaction=market_reaction(candles),
                 context={'H4': h4[-1], 'H1': h1[-1]},
                 coverage={name: {'count': len(bars), 'first': bars[0].time if bars else None}

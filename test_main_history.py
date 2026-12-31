@@ -183,7 +183,7 @@ class MainReadinessTests(unittest.TestCase):
         weak=dict(outcome_model=dict(resolved=20,recent=dict(scored=0,brier=None,baseline_brier=None,expectancy_r=None)),
                   holdout=dict(trades=0),raw_holdout=dict(trades=2))
         evidence=training_readiness(weak)
-        self.assertEqual((evidence['resolved'],evidence['required_resolved']),(20,100))
+        self.assertEqual((evidence['resolved'],evidence['required_resolved']),(20,40))
         self.assertEqual((evidence['scored'],evidence['required_scored']),(0,40))
         self.assertFalse(evidence['checks']['history'])
         self.assertFalse(evidence['model_ready'])
@@ -193,6 +193,7 @@ class MainReadinessTests(unittest.TestCase):
         self.assertTrue(evidence['checks']['history'])
         self.assertFalse(evidence['checks']['model_quality'])
         self.assertTrue(evidence['checks']['costs'])
+        self.assertTrue(evidence['model_ready'])
         self.assertEqual(evidence['rejected']['patterns'],163)
 
     def test_readiness_does_not_override_candidate_specific_gate(self):

@@ -156,7 +156,8 @@ class CostAccountingTests(unittest.TestCase):
         wide, wide_dev = adverse_slippage('XAUUSDm', 8.0, 0.4, DEFAULT_COSTS)
         self.assertEqual(quiet_dev, order_deviation('XAUUSDm', 0.001, 0.2, 0.02))
         self.assertEqual(wide_dev, order_deviation('XAUUSDm', 0.001, 8.0, 0.4))
-        self.assertGreaterEqual(wide, quiet)
+        self.assertGreater(wide_dev, quiet_dev)
+        self.assertLess(quiet_dev, 80)
         self.assertAlmostEqual(quiet, 0.5 * quiet_dev * 0.001)
 
     def test_sizing_includes_commission_and_swap(self):
