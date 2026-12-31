@@ -1,5 +1,5 @@
 """Build one Windows x64 Aurum installer from a clean tracked revision.
-Run from a 64-bit Python 3.12 venv containing MetaTrader5 and NumPy.
+Run from a 64-bit Python 3.12 venv containing MetaTrader5, NumPy and tzdata.
 """
 import argparse
 import importlib.metadata as metadata
@@ -14,6 +14,24 @@ import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
+# Windows has no IANA zoneinfo database. Ship tzdata so ZoneInfo works offline.
+RUNTIME_PACKAGES = ("MetaTrader5", "numpy", "tzdata")
+
+def copy_distribution(name, site):
+    try:
+        dist = metadata.distribution(name)
+    except metadata.PackageNotFoundError as exc:
+        raise RuntimeError("Build requires installed package: " + name) from exc
+    for f in dist.files:
+        relative = Path(str(f))
+        if relative.is_absolute() or ".." in relative.parts or "__pycache__" in relative.parts:
+            continue
+        source = Path(dist.locate_file(f))
+        if source.is_file():
+            dest = site / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dest)
+
 
 def build(repo, output, revision, sequence=0):
     if sys.platform != "win32" or struct.calcsize("P") != 8 or sys.version_info[:2] != (3,12):
@@ -38,7 +56,7 @@ def build(repo, output, revision, sequence=0):
         (root/"BUILD_SEQUENCE.txt").write_text(str(sequence)+"\n", encoding="utf-8")
         shutil.copy2(HERE/"update_guard.py",root/"update_guard.py")
         shutil.copy2(HERE/"test_update_guard.py",root/"test_update_guard.py")
-        # Only first-party tracked application files and the two runtime wheels.
+        # Only first-party tracked application files and the runtime packages.
         shutil.copy2(HERE/"host_session.py",root/"host_session.py")
         for script in root.iterdir():
             if script.suffix in (".bat",".cmd",".ps1"):
@@ -74,18 +92,9 @@ def build(repo, output, revision, sequence=0):
             shutil.copytree(base/name,runtime/name,ignore=ignore)
         site=runtime/"Lib/site-packages"
         site.mkdir()
-        # Only the two runtime wheels are copied, including their license files.
-        for name in ("MetaTrader5","numpy"):
-            dist=metadata.distribution(name)
-            for f in dist.files:
-                relative=Path(str(f))
-                if relative.is_absolute() or ".." in relative.parts or "__pycache__" in relative.parts:
-                    continue
-                source=Path(dist.locate_file(f))
-                if source.is_file():
-                    dest=site/relative
-                    dest.parent.mkdir(parents=True,exist_ok=True)
-                    shutil.copy2(source,dest)
+        # Runtime wheels, including tzdata and license files.
+        for name in RUNTIME_PACKAGES:
+            copy_distribution(name, site)
         png=(root/"icon-192.png").read_bytes()
         ico=stage/"aurum.ico"
         ico.write_bytes(struct.pack("<HHHBBBBHHII",0,1,1,192,192,0,0,1,32,len(png),22)+png)
@@ -100,7 +109,7 @@ def build(repo, output, revision, sequence=0):
         env={k:v for k,v in os.environ.items() if k not in ("PYTHONHOME","PYTHONPATH")}
         env["PYTHONNOUSERSITE"]="1"
         env={k:v for k,v in env.items() if not k.startswith("AURUM_")}
-        subprocess.run([str(runtime/"python.exe"),"-I","-c","import sys,MetaTrader5,numpy; print(sys.version); print(MetaTrader5.__version__,numpy.__version__)"],cwd=root,env=env,check=True)
+        subprocess.run([str(runtime/"python.exe"),"-I","-c","import sys,MetaTrader5,numpy; from zoneinfo import ZoneInfo; ZoneInfo('America/New_York'); print(sys.version); print(MetaTrader5.__version__,numpy.__version__)"],cwd=root,env=env,check=True)
         subprocess.run([str(runtime/"python.exe"),"-m","unittest","discover"],cwd=root,env=env,check=True)
         subprocess.run([str(runtime/"python.exe"),"-m","unittest","discover","-s","membership"],cwd=root,env=env,check=True)
         # Tests must not leak generated private data or caches into the installer.
