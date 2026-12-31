@@ -1858,7 +1858,8 @@ class Handler(BaseHTTPRequestHandler):
                     last=state.get('scalp_last_attempt',{}).get(key)
                     if last:settings['scalp_last_attempt']={key:last}
                 self.reply(200,{'runtime':dict(snapshot,uno_paper=uno_paper_status(),scalp=scalp_access(),demo_variant=demo_arm.get('variant'),
-                              member_paper_main=bool(paired_controls(snapshot.get('account')).get('main'))),'settings':settings})
+                              member_paper_main=bool(paired_controls(snapshot.get('account')).get('main')),
+                              training={'status':training_status.get('status'),'message':training_status.get('message')}),'settings':settings})
                 return
             if path=='/api/training':self.reply(200,training_status);return
 

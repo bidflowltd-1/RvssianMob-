@@ -20,13 +20,14 @@ const stamp=t=>t?new Date(t*1000).toLocaleString():'—';
 function notice(text){$('notice').textContent=text}
 function setText(id,text){const node=$(id);if(node.textContent!==String(text))node.textContent=text}
 let liveData=null,liveReceived=0,liveTimer=null,liveRequest=null;
-let botRuntime=null,botSettings=null,botStatusError='';
+let botRuntime=null,botSettings=null,botStatusError='',botTraining=null;
 function syncAurumBot(){
   if(!globalThis.AurumBot||$('workspace')?.hidden)return;
   const positions=liveData?.positions||lastTrades?.positions||[];
   const holds=instantData?.holds||{};
   const instantOpen=['XAUUSDm','BTCUSDm'].filter(symbol=>Number.isFinite(holds[symbol]?.opened)).length
     ||Number(instantData?.demo?.open)||0;
+  const training=botTraining||botRuntime?.training||{};
   AurumBot.sync({
     unreachable:botStatusError==='Unreachable',
     statusError:botStatusError,
@@ -42,7 +43,9 @@ function syncAurumBot(){
     positions,
     instantOpen,
     pendingOrders:(liveData?.orders||lastTrades?.orders||[]).length,
-    feedError:liveData?.error
+    feedError:liveData?.error,
+    trainingStatus:training.status,
+    trainingMessage:training.message
   });
 }
 let expectedAccount=null;
@@ -713,6 +716,8 @@ $('trainMore').onclick=async()=>{
   catch(err){setText('trainingStatus',err.message);$('trainMore').disabled=false;}
 };
 function renderTraining(data){
+  botTraining=data;
+  if(typeof syncAurumBot==='function')syncAurumBot();
   $('trainMore').disabled=['queued','running'].includes(data.status);
   setText('trainingStatus',data.message);
   const score=value=>value==null?'—':value.toFixed(3);
@@ -1752,6 +1757,7 @@ async function refresh(background=false){
   } catch {}
   const r=data.runtime,s=data.settings,m=r.model||{};
   botRuntime=r;botSettings=s;botStatusError='';
+  if(r.training)botTraining=r.training;
   if(!appearancePending&&!$('appearanceChoice').disabled)applyAppearance(s.appearance);
   const observed=r.account?{account:r.account.account,server:r.account.server}:null;
   if(accountKey(observed)){
@@ -4043,7 +4049,17 @@ window.addEventListener('appinstalled',()=>{installButton.hidden=true;installPro
 if('serviceWorker' in navigator && window.isSecureContext){
   navigator.serviceWorker.register('/service-worker.js').catch(()=>{});
 }
+async function pollTraining(){
+  if(!token||document.hidden||$('workspace')?.hidden)return;
+  try{
+    const data=await api('training');
+    botTraining=data;
+    if(panelNeeded('training',activePage()))renderTraining(data);
+    else if(typeof syncAurumBot==='function')syncAurumBot();
+  }catch{}
+}
 setInterval(()=>{if(token&&!document.hidden)refresh(true)},15000);
+setInterval(()=>{if(token&&!document.hidden)pollTraining()},4000);
 document.addEventListener('visibilitychange',()=>{
   clearTimeout(liveTimer);liveTimer=null;
   if(document.hidden){clearTimeout(navigationTimer);if(liveRequest)liveRequest.abort();}
