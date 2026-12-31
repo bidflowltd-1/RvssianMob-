@@ -86,6 +86,41 @@ class WebAppTests(unittest.TestCase):
             server.verify_scalper_sessions(dict(a,account=99))
             self.assertFalse(server.scalper_sessions or server.demo_arm)
 
+    def test_fixed_usd_profile_is_account_bound_and_reviewed(self):
+        import time
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
+        def save(profile,key='Live:42'):
+            body=dict(fixed_usd=profile,usd_account=key)
+            with urlopen(Request(self.url+'/api/settings',json.dumps(body).encode(),headers)) as r:
+                return json.load(r)
+        a=dict(account=42,server='Live',currency='USD',account_type='real',connected=True,trade_allowed=True)
+        snapshot=dict(connection='connected',account=a,main_checked_at=time.monotonic(),bars=100)
+        state=dict(server.DEFAULT,live=True,armed=False)
+        p=dict(lots=.01,batch=3,daily=4,adaptive_sl=True)
+        with patch.multiple(server,state=state,snapshot=snapshot,instant_demo_arm={},demo_arm={},
+                log=Mock(),write_state=Mock(),scalper_sessions={}):
+            with self.assertRaises(HTTPError):save(p,'Live:43')
+            for bad in (dict(daily=0),dict(batch=5),dict(lots=True),dict(batch=1.005),dict(adaptive_sl=1)):
+                with self.assertRaises(HTTPError):save(p|bad)
+            save(p)
+            self.assertEqual(server.fixed_usd(state,a),p)
+            self.assertIsNone(server.fixed_usd(state,dict(a,server='Other')))
+            self.assertIsNone(server.fixed_usd(state,dict(a,account_type='demo')))
+            old=['USD']+[state[k] for k in server.SCALPER_LIMITS]
+            body=dict(armed=True,expected_main=['Live',42,'real',True],real_review=old)
+            with self.assertRaises(ValueError):server.validate_main_request(body,state,a,0)
+            body['real_review']=old+[dict(p,adaptive_sl=False)]
+            with self.assertRaises(ValueError):server.validate_main_request(body,state,a,0)
+            body['real_review']=old+[p]
+            server.validate_main_request(body,state,a,0)
+            with patch.dict(server.instant_demo_arm,account=(42,'Live')):
+                with self.assertRaises(HTTPError):save(None)
+            with patch.object(server,'write_state',side_effect=OSError('Disk unavailable')):
+                with self.assertRaises(HTTPError):save(None)
+            self.assertEqual(server.fixed_usd(state,a),p)
+            save(None)
+            self.assertIsNone(server.fixed_usd(state,a))
+
     def test_size_preview_worker_read_only_and_expiry(self):
         from test_instant_demo import Adapter,ACCOUNT,NOW
         adapter=Adapter()

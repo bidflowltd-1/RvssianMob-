@@ -9,9 +9,9 @@ The Aurum v0.33.1 desktop preview is available as `AurumSetup.exe`. Ask the Auru
 3. Click **Open dashboard**. On the first visit, use **Copy dashboard token** in the launcher and paste it into the private dashboard at `http://127.0.0.1:8765`. Keep this token private.
 4. Verify the MT5 account type, server, login and symbols in Overview. A live connection can still be in paper mode or disarmed. Main can send real-money orders when broker mode is selected and Main is armed. Use each scalper’s Controls page for real trading. Engine Hub quick arming and Chart Studio approvals remain practice-only. The installer starts with the bots disarmed.
 
-### Fixed 0.01 lot and dollar loss limits
+### Fixed lots and saved USD limits
 
-Main, Scalp and Instant default to a fixed **0.01** lot. Percent-risk sizing stays available in Risk limits. Daily and batch dollar loss limits default to unlimited; set them yourself if you want a hard cash stop. Percent budgets, the open-risk cap and the equity drawdown breaker do not block a fixed 0.01-lot trade unless you re-enable those checks. Every order still has a broker stop-loss, and MT5 margin checks still apply. Instant batches are the existing Instant approvals. Main and the adaptive scalp engine treat a batch as four consecutive trades unless you change **Trades per batch**.
+Main, Scalp and Instant share one sizing system. On a real USD account, **Settings → Risk limits → Real order sizing** stores lots, batch loss and daily loss in `fixed_usd_accounts`. Amounts saved in Aurum Desktop build 184 stay in those fields and remain editable. Percentage budgets, the open-risk cap and the equity drawdown breaker do not block a fixed-lot order. Only the USD limits you saved apply. If no fixed-lot profile is saved, entries still use 0.01 lot and skip balance-based blocks so a small account can trade. Every order still has a broker stop-loss, and MT5 margin checks still apply.
 
 The adaptive scalp engine is documented in [SCALP_ENGINE.md](SCALP_ENGINE.md). Gold `scalp` live defaults on and still needs the existing REAL Scalp approval. Adaptive `instant_scalp` live defaults off unless the tick walk-forward shows a net edge after costs.
 
@@ -20,6 +20,16 @@ The adaptive scalp engine is documented in [SCALP_ENGINE.md](SCALP_ENGINE.md). G
 Main, Scalp and Instant can stay armed together on one verified real account. Approve each separately in any order. Main and Scalp wait for open Gold or Bitcoin exposure and unresolved orders to clear. Instant can still run one protected group per market. Open the engine’s Controls page, check the selected MT5 server and login, strategy, sizing and limits, then type **REAL Scalp** or **REAL Instant** when prompted. Both engines can be armed separately. Existing access and exposure checks still apply. Instant needs a hedging account. Gold entries require a current news calendar outside the blackout. Instant group risk cannot exceed the account risk percentage. Elevated demo budgets are unavailable.
 
 Stopping entries leaves exit management active for matching owned trades. Restart, disconnect, account change or loss of trading permissions ends the live session. Monitor positions in MT5 and use the exit-only control to resume management without new entries. Reapprove any new batches. Real orders can lose money, including with experimental adaptive exits.
+
+### Fixed lots and USD limits
+
+On the connected real USD account, stop entries on all three engines and open **Settings → Risk limits → Real order sizing**. Choose **Fixed lots · USD limits**, enter lots per position, the batch limit and the shared daily limit, then save. Review the account and amounts before arming. Saving never arms a bot. Settings belong to this server and login and survive restart. Real trading approval expires as usual.
+
+One Main or Scalp order is one batch. For Instant the batch includes all requested positions in one market group. The bot checks the exact lot size against broker increments, the account lot ceiling, any group ceiling, and estimated loss at the strategy stop. An unaffordable batch is skipped. A later change in broker conditions can stop remaining orders in a partially filled batch.
+
+Enable **Adaptive SL** in the fixed-lot settings to permit a tighter initial stop for over-budget batches. Existing profiles default to off. The engine checks M1 for both scalpers, M15 for Main patterns and H1 for Main hourly signals. A swing must have two closed candles on each side and remain intact through the current candle. The stop must clear the swing and any applicable entry boundary with room for spread, volatility and broker minimums. Aurum keeps the widest affordable stop on the broker tick grid and leaves the target and lots unchanged. It skips setups without a suitable level. Daily limits remain separate. The Instant preview uses the original stop until a live signal qualifies.
+
+The daily dollar limit replaces percentage sizing and percentage drawdown checks for these real orders. It resets at midnight UTC. The budget uses account results including manual trades, floating losses and reserved stop risk. Profits cannot raise it above the configured amount. The limits block new entries and do not force liquidations. Slippage, gaps and costs can cause larger losses. Paper and demo sizing stay unchanged.
 
 ### Main account checks
 

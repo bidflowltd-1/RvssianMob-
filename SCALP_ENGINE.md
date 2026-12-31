@@ -6,14 +6,9 @@ This engine adds tick-level `scalp` and `instant_scalp` modes beside the existin
 
 | Switch | Default | Meaning |
 |---|---|---|
-| `sizing_mode` | `fixed` | Main, Scalp and Instant use a fixed lot unless you choose percent-risk sizing. |
-| `fixed_lot` | `0.01` | Default lot for all three engines. |
-| `max_loss_per_day_usd` | unset | Unlimited until you set a dollar amount. |
-| `max_loss_per_batch_usd` | unset | Unlimited until you set a dollar amount. |
-| `batch_size` | `4` | Main and adaptive scalp treat a batch as this many consecutive trades. Instant already has its own batch approvals. |
-| `enforce_percent_risk` | off | Daily percent budget does not block a fixed 0.01-lot trade. |
-| `enforce_account_open_risk_cap` | off | Open-risk cap does not block scalp or fixed-lot entries. |
-| `enforce_equity_drawdown_breaker` | off | Drawdown breaker does not block scalp or fixed-lot entries. |
+| Real USD fixed-lot profile | saved `fixed_usd_accounts` | Lots, batch USD and daily USD from **Settings → Risk limits**. Build 184 values are preserved and editable. |
+| Default lot without a saved profile | `0.01` | Used when the account has no saved fixed-lot profile. |
+| Percent budget, open-risk cap, drawdown breaker | not applied to fixed lots | These balance checks do not block a fixed-lot order. |
 | `scalp_live_enabled.scalp.XAUUSDm` | on | Gold adaptive scalp may send live orders after the existing Scalp real-money approval. |
 | `scalp_live_enabled.scalp.BTCUSDm` | off | Bitcoin adaptive scalp stays off until you enable it. |
 | `scalp_live_enabled.instant_scalp.*` | off | Instant adaptive mode stays off unless walk-forward shows a net out-of-sample edge after costs. |
@@ -24,11 +19,10 @@ Every order still carries a broker-side stop-loss. MT5 margin and `order_check` 
 
 ## How to turn switches on
 
-1. Open the dashboard Risk limits panel.
-2. Leave **Fixed lot** selected and `0.01` unless you want percent-risk sizing.
-3. Optionally type a daily or batch dollar loss limit. Leave the field empty for unlimited.
-4. Tick a re-enable box only if you want the older percent budget, open-risk cap or drawdown breaker to block entries again.
-5. Save limits.
+1. Open **Settings → Risk limits**.
+2. On a real USD account, choose **Fixed lots · USD limits**.
+3. Edit lots, batch loss and daily loss. Saved build 184 amounts are already filled in.
+4. Save limits. Saving does not arm a bot.
 
 Adaptive scalp live flags live in `private/adaptive-scalp.json` after the first start. Gold `scalp` defaults on. Real adaptive scalp orders still need the existing **REAL Scalp** approval on the Scalp Controls page.
 

@@ -180,6 +180,7 @@ class FixedLotPolicyTests(unittest.TestCase):
         # $3.22 expected loss on 0.01 lot versus $2.17 remaining daily budget.
         adapter.mt5.order_calc_profit = lambda side, symbol, volume, entry, stop: -3.22 * (volume / 0.01)
         adapter.mt5.history_deals_get = lambda *args: []
+        adapter.usd_policy = lambda status: None
         result = adapter.execute(
             1, 3.22, 0.25, 1.0, 1.0, 526041, dry_run=False, expected_account=(123, 'Exness-test'),
             sizing_mode='fixed', fixed_lot=0.01, enforce_percent_risk=False,
@@ -188,6 +189,27 @@ class FixedLotPolicyTests(unittest.TestCase):
         self.assertEqual(result['mode'], 'live')
         self.assertEqual(adapter.mt5.sent[0]['volume'], 0.01)
         self.assertGreater(adapter.mt5.sent[0]['sl'], 0)
+
+    def test_saved_usd_batch_limit_still_blocks_when_chosen(self):
+        from test_execution import FakeMT5
+        from broker import MT5Broker
+        adapter = object.__new__(MT5Broker)
+        adapter.mt5 = FakeMT5()
+        adapter.symbol = 'XAUUSDm'
+        adapter.entry_gate = None
+        adapter.real_authority = lambda status, entry: True
+        adapter.mt5.account.equity = 48
+        adapter.mt5.account.balance = 48
+        adapter.mt5.account.currency = 'USD'
+        adapter.mt5.account.trade_mode = 2
+        adapter.mt5.tick.time = int(__import__('time').time())
+        adapter.mt5.order_calc_profit = lambda side, symbol, volume, entry, stop: -3.22 * (volume / 0.01)
+        adapter.usd_policy = lambda status: dict(lots=0.01, batch=3.0, daily=4.0)
+        with self.assertRaisesRegex(RuntimeError, 'stop risk|USD'):
+            adapter.execute(
+                1, 3.22, 0.25, 1.0, 1.0, 526041, dry_run=False, expected_account=(123, 'Exness-test'),
+            )
+        self.assertFalse(adapter.mt5.sent)
 
     def test_percent_mode_still_blocks_the_same_small_account(self):
         from test_execution import FakeMT5

@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import urlparse,parse_qs
 from uuid import uuid4
 from core import inspect,trade_candidate
-from broker import MT5Broker,SUPPORTED_SYMBOLS,TerminalOffline,DrawdownLimit,check_equity_drawdown,DEFAULT_EQUITY_DRAWDOWN_LIMIT,reserved_open_risk,paper_reserved_risk
+from broker import MT5Broker,SUPPORTED_SYMBOLS,TerminalOffline,DrawdownLimit,check_drawdown,fixed_usd,validate_fixed_usd,expected_trade_costs,usd_remaining,DEFAULT_EQUITY_DRAWDOWN_LIMIT,reserved_open_risk,paper_reserved_risk
 from strategies import StrategyBook
 from strategy_comparison import build_comparison
 from analyzer import Candle, analyze
@@ -141,6 +141,11 @@ scalper_sessions = {}
 SCALPER_LIMITS=('risk_percent','daily_limit','max_lots','equity_drawdown_limit','equity_drawdown_disarm')
 
 
+def reviewed_limits(settings,a):
+    policy=fixed_usd(settings,a)
+    return [a.get('currency'),*(settings.get(k) for k in SCALPER_LIMITS)]+([policy] if policy else [])
+
+
 def review_scalper(engine,body,a):
     if a.get('account_type')!='real':
         if not a.get('is_demo') or body.get('real_review') is not None:
@@ -156,7 +161,7 @@ def review_scalper(engine,body,a):
     limits=[state.get(k) for k in SCALPER_LIMITS]
     if (any(type(x) not in (int,float) or not 0<x<=cap for x,cap in zip(limits,(1,1,100,5)))
             or type(limits[-1]) is not bool or body.get('confirm')!='REAL '+engine
-            or body.get('real_review')!=[a['currency'],*limits]):
+            or body.get('real_review')!=reviewed_limits(state,a)):
         raise ValueError('Review current real-money limits and confirm '+engine+'.')
     return real_identity(a)
 
@@ -226,7 +231,7 @@ def validate_main_request(body,settings,a,age):
         if type(settings.get('equity_drawdown_disarm')) is not bool or not a.get('currency'):
             raise ValueError('Verify currency and drawdown settings before arming.')
         if (settings.get('armed') or set(body)!={'armed','expected_main','real_review'}
-                or body.get('real_review')!=[a.get('currency')]+[settings.get(k) for k in keys]):
+                or body.get('real_review')!=reviewed_limits(settings,a)):
             raise ValueError('Review the current account and saved risk settings before arming.')
 
 def check_entry_news(adapter,stage):
@@ -356,6 +361,7 @@ def update_size_cache(account):
                 raise RuntimeError('A matching MT5 hedging account is required.')
             return a
         a=preview_account()
+        policy=fixed_usd(state,snapshot.get("account") or {})
         markets=instant_observer.read().get('markets',{})
         realized=None
         positions,_=instant_demo.portfolio(broker)
@@ -381,6 +387,7 @@ def update_size_cache(account):
                     estimates.append(instant_demo.size_inputs(ad,a,state,info,m.ORDER_TYPE_BUY if buy else m.ORDER_TYPE_SELL,worst,stop,realized))
                     if (snapshot.get('account') or {}).get('account_type')=='real':
                         estimates[-1]['maximum']=min(estimates[-1]['maximum'],state['max_lots'])
+                    if policy:estimates[-1]['loss_per_lot']+=expected_trade_costs(m,symbol,info,buy,1.)
                 inputs=max(estimates,key=lambda x:x['loss_per_lot'])
                 groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
                 reserved,own=sum(manual_risk.values()),manual_risk[symbol]
@@ -393,6 +400,7 @@ def update_size_cache(account):
                 if split:
                     inputs.update(split,bot_reserved=reserved-sum(manual_risk.values()))
                     own-=manual_risk[symbol]
+                if policy:reserved=max(reserved,reserved_open_risk(m))
                 inputs.update(market_totals=totals,reserved_risk=reserved,own_reserved=own)
                 items[symbol]=dict(inputs=inputs,stamp=sample['stamp'])
             except Exception:continue
@@ -428,7 +436,7 @@ def size_preview(account,options):
         inputs=item.get('inputs') if -1<=now-item.get('stamp',0)<=4 else None
         market=dict(options,count=market_count(options,symbol))
         for name in ('btc_count','gold_pause','btc_pause'):market.pop(name,None)
-        result[symbol]=instant_demo.size_result(inputs,symbol=symbol,**market,account_daily_limit=state.get('daily_limit',100),
+        result[symbol]=instant_demo.size_result(inputs,symbol=symbol,policy=fixed_usd(state,snapshot.get("account") or {}),**market,account_daily_limit=state.get('daily_limit',100),
                                                 enforce_percent_risk=bool(state.get('enforce_percent_risk')),
                                                 fixed_lot=state.get('fixed_lot',0.01))
     return result
@@ -673,13 +681,20 @@ def instant_daily_guard(account,options):
     if not 0<=now-stamp<=20 or stamp//86400!=now//86400:
         return None
     percent=options.get('demo_budget') or min(options['daily_risk_percent'],float(state.get('daily_limit',100)))
-    allowance=(row['balance']-row['net'])*percent/100
+    a=snapshot.get('account') or {}
+    policy=fixed_usd(state,a)
+    allowance=policy['daily'] if policy else (row['balance']-row['net'])*percent/100
     if not isfinite(allowance) or allowance<=0:
         return None
     remaining=max(0.,allowance+row['net'])
     currency=trades.get('currency','')
     reason=(f"Daily loss limit reached. Account net {row['net']:.2f} {currency} against a "
             f"{allowance:.2f} {currency} limit ({percent:g}%). Manual trades count. Resets at 00:00 UTC.")
+    if policy:
+        remaining=max(0.,usd_remaining(policy,a,row['net']))
+        reason='' if remaining else 'Daily USD loss limit reached. Includes floating losses.'
+        return dict(blocked=not remaining,reason=reason,currency='USD',allowance=allowance,remaining=remaining,
+                    percent=None,**{k:row[k] for k in ('captured_at','net','manual','instant','other')})
     cap=instant_demo.demo_cap(state,account)
     if cap:
         if not row.get('owners'):
@@ -702,7 +717,7 @@ def instant_daily_guard(account,options):
 def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
-    report=dict(instant_demo_status,real_account=a.get('account_type')=='real',
+    report=dict(instant_demo_status,fixed_usd=fixed_usd(state,a),real_account=a.get('account_type')=='real',
                 real_exits=scalper_sessions.get('Instant')==real_identity(a),live_group_limit=state.get('risk_percent'),
                 host_started_at=host_started_at,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
                 budget=None,recent=[],open=None,performance=None,timing=None,exposure=None,hub_receipt=False,conflict=instant_conflict(),max_lot=instant_demo_arm.get("max_lot"))
@@ -769,7 +784,7 @@ def instant_status():
         report['timing']=report['market_timing']['XAUUSDm']
         report['budget']=dict(positions_minute=minute,minute_limit=instant_demo.MAX_MINUTE,
                               positions_today=day,day_limit=day_limit)
-        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','target_r','triangle_close','studio_reason','timed_exits','zone_entry','planned_stop','planned_target')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
+        report['recent']=[dict({k:g.get(k) for k in ('time','count','sent','status','entry_wait','max_lot','sized','group_lots','sizing','runner','profile','hold_seconds','target_r','triangle_close','studio_reason','timed_exits','zone_entry','planned_stop','planned_target','stop_adjustment')},symbol=instant_demo.group_symbol(g)) for g in reversed(groups[-10:])]
     return report
 
 def instant_modes(research):
@@ -1209,7 +1224,9 @@ def overview_risk_report():
         if snapshot.get('overview_reserved') is None:
             raise RuntimeError('Open stop risk is delayed.')
         reserved=float(snapshot['overview_reserved'])
-        remaining=start*float(state['daily_limit'])/100+daily_net-reserved
+        policy=fixed_usd(state,account)
+        remaining=(usd_remaining(policy,account,daily_net,reserved) if policy else
+                   start*float(state['daily_limit'])/100+daily_net-reserved)
         if not all(map(isfinite,(start,daily_net,reserved,remaining))) or start<=0:
             raise RuntimeError('Daily loss budget is unavailable.')
     except Exception as exc:
@@ -1684,6 +1701,7 @@ def worker(symbol,stop=None):
     while stop is None or not stop.is_set():
         try:
             if broker is None:broker=MT5Broker(symbol)
+            broker.usd_policy=lambda a:fixed_usd(state,a)
             broker.entry_gate=hub_gate
             broker.real_authority=real_authority
             broker.demo_cap=lambda pair:instant_demo.demo_cap(state,pair)
@@ -1794,9 +1812,9 @@ def worker(symbol,stop=None):
                         log('blocked',{'reason':str(exc),'engine':'paper'})
                         pattern_logs['paper-exit']=str(exc)
                 try:
-                    check_equity_drawdown(status,broker.day_net(),
+                    check_drawdown(status,broker.day_net(),
                         state.get('equity_drawdown_limit',DEFAULT_EQUITY_DRAWDOWN_LIMIT),
-                        state.get('equity_drawdown_disarm',False))
+                        state.get('equity_drawdown_disarm',False),fixed_usd(state,status))
                     snapshot.pop('drawdown_reason',None)
                 except DrawdownLimit as exc:
                     snapshot['drawdown_reason']=str(exc)
@@ -2260,7 +2278,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200,dict(account=key,markets=meters if entitled else {},connected=bool(a.get('connected') and snapshot.get('connection')=='connected'),
                     demo_risk=demo_risk_report((a.get('account'),a.get('server')),metrics if fresh else None) if a.get('is_demo') else None,
                     account_type=a.get('account_type','unknown'),demo=bool(a.get('is_demo')),allowed=bool(a.get('trade_allowed')),currency=a.get('currency'),
-                    main=bool(state['armed']),broker=bool(state['live']),main_demo=bool(state.get('hub_demo')==key and state['live']),
+                    fixed_usd=fixed_usd(state,a),main=bool(state['armed']),broker=bool(state['live']),main_demo=bool(state.get('hub_demo')==key and state['live']),
                     main_reason=(snapshot.get('decision') or {}).get('reason'),symbols=snapshot.get('execution_symbols'),
                     scalp=demo_arm.get('variant'),scalp_reason=snapshot.get('demo_status'),access=scalp_access(),
                     instant=instant_status() if entitled else dict(armed=bool(instant_demo_arm),locked=True,
@@ -2283,6 +2301,7 @@ class Handler(BaseHTTPRequestHandler):
                     settings={k:state[k] for k in fields if k in state}
                     account=snapshot.get('account') or {}
                     key=instant_demo.identity((account.get('account'),account.get('server')))
+                    settings['fixed_usd']=fixed_usd(state,account)
                     last=state.get('scalp_last_attempt',{}).get(key)
                     if last:settings['scalp_last_attempt']={key:last}
                 self.reply(200,{'runtime':dict(snapshot,real_exits=real_authority(snapshot.get('account') or {}),
@@ -2363,7 +2382,7 @@ class Handler(BaseHTTPRequestHandler):
             # Dashboard authorization is checked above. Verify the mobile identity again on every write.
             protected = self.path in ('/api/scalp-manage','/api/instant-manage','/api/demo-risk','/api/demo-review','/api/studio','/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
             protected |= self.path in ('/api/instant-demo','/api/hub-main') and body.get('armed') is True
-            protected |= self.path=='/api/settings' and (body.get('armed') is True or body.get('live') is True)
+            protected |= self.path=='/api/settings' and ('fixed_usd' in body or body.get('armed') is True or body.get('live') is True)
             protected |= self.path=='/api/scalp-demo' and body.get('variant') is not None
             # The membership connector is machine-to-machine and never a browser feature.
             proxied=any(k.lower().startswith(('tailscale-','forwarded','x-forwarded-')) for k in self.headers)
@@ -2523,7 +2542,8 @@ class Handler(BaseHTTPRequestHandler):
                         account=(a.get('account'),a.get('server'))
                         options=instant_settings(body,account)
                         real=review_scalper('Instant',body,a)
-                        if real and (options['demo_budget'] is not None or options['group_risk_percent']>state['risk_percent']):
+                        if real and (options['demo_budget'] is not None or
+                                (not fixed_usd(state,a) and options['group_risk_percent']>state['risk_percent'])):
                             raise ValueError('Use standard daily limits and group risk at or below account risk.')
                         if (not real and body.get('confirm')!='DEMO') or type(count) is not int or not 1<=count<=instant_demo.MAX_GROUP:
                             raise ValueError('Confirm demo mode and select a valid group size.')
@@ -2658,10 +2678,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(202,training_status)
                 return
             if self.path=='/api/settings':
-                if set(body)-{'armed','live','expected_main','real_review','risk_percent','daily_limit','max_lots','appearance',
-                              'equity_drawdown_limit','equity_drawdown_disarm','sizing_mode','fixed_lot','batch_size',
-                              'max_loss_per_day_usd','max_loss_per_batch_usd','enforce_percent_risk',
-                              'enforce_account_open_risk_cap','enforce_equity_drawdown_breaker'}:raise ValueError('Unknown setting.')
+                if set(body)-{'fixed_usd','usd_account','armed','live','expected_main','real_review','risk_percent','daily_limit','max_lots','appearance',
+                              'equity_drawdown_limit','equity_drawdown_disarm'}:raise ValueError('Unknown setting.')
                 with lock:
                     changes={}
                     current=snapshot.get('account') or {}
@@ -2690,32 +2708,28 @@ class Handler(BaseHTTPRequestHandler):
                             limit=1 if key in ('risk_percent','daily_limit') else 5 if key=='equity_drawdown_limit' else 100
                             if not 0<value<=limit:raise ValueError(key+' must be greater than zero and at most '+str(limit)+'.')
                             changes[key]=value
+                    if 'fixed_usd' in body:
+                        key=instant_demo.identity((current.get('account'),current.get('server')))
+                        if (set(body)-set(SCALPER_LIMITS)-{'fixed_usd','usd_account'} or
+                                state.get('armed') or demo_arm or instant_demo_arm):
+                            raise ValueError('Stop all entries before changing fixed lot mode.')
+                        if (current.get('account_type')!='real' or current.get('currency')!='USD'
+                                or not current.get('connected') or snapshot.get('connection')!='connected'
+                                or not current.get('account') or not current.get('server') or body.get('usd_account')!=key
+                                or not 0<=time.monotonic()-snapshot.get('main_checked_at',-100)<=15):
+                            raise ValueError('Refresh the matching real USD account before saving limits.')
+                        profiles=dict(state.get('fixed_usd_accounts',{}))
+                        if body['fixed_usd'] is None:profiles.pop(key,None)
+                        else:profiles[key]=validate_fixed_usd(body['fixed_usd'],changes.get('max_lots',state['max_lots']))
+                        changes['fixed_usd_accounts']=profiles
+                        size_cache.pop(key,None)
+                    if 'max_lots' in changes and any(p['lots']>changes['max_lots'] for p in
+                            changes.get('fixed_usd_accounts',state.get('fixed_usd_accounts',{})).values()):
+                        raise ValueError('Maximum lots is below a saved fixed size. Reduce the fixed size first.')
                     if 'equity_drawdown_disarm' in body:
                         if not isinstance(body['equity_drawdown_disarm'],bool):
                             raise ValueError('Expected true or false.')
                         changes['equity_drawdown_disarm']=body['equity_drawdown_disarm']
-                    if 'sizing_mode' in body:
-                        if body['sizing_mode'] not in ('fixed','percent'):
-                            raise ValueError('Choose fixed-lot or percent-risk sizing.')
-                        changes['sizing_mode']=body['sizing_mode']
-                    if 'fixed_lot' in body:
-                        value=float(body['fixed_lot'])
-                        if not 0<value<=100:raise ValueError('Fixed lot must be greater than zero and at most 100.')
-                        changes['fixed_lot']=value
-                    if 'batch_size' in body:
-                        value=int(body['batch_size'])
-                        if not 1<=value<=100:raise ValueError('Batch size must be from 1 to 100 trades.')
-                        changes['batch_size']=value
-                    from lot_policy import parse_optional_usd
-                    for key,label in (('max_loss_per_day_usd','Daily dollar loss limit'),
-                                      ('max_loss_per_batch_usd','Batch dollar loss limit')):
-                        if key in body:
-                            changes[key]=parse_optional_usd(body[key],label)
-                    for key in ('enforce_percent_risk','enforce_account_open_risk_cap','enforce_equity_drawdown_breaker'):
-                        if key in body:
-                            if not isinstance(body[key],bool):
-                                raise ValueError('Expected true or false.')
-                            changes[key]=body[key]
                     for key in ('armed','live'):
                         if key in body:
                             if not isinstance(body[key],bool):raise ValueError('Expected true or false.')
@@ -2744,10 +2758,14 @@ class Handler(BaseHTTPRequestHandler):
                         demo_arm.clear()
                     if changes.get('armed') is False and instant_demo_arm:
                         stop_instant('All broker entry controls were explicitly disarmed.',blocked=False)
+                    previous={k:state[k] for k in changes if k in state}
                     state.update(changes)
                     try:
                         write_state()
                     except Exception:
+                        if 'fixed_usd_accounts' in changes:
+                            for k in changes:state.pop(k,None)
+                            state.update(previous)
                         if changes.get('armed') or changes.get('live'):
                             state.update(armed=False,live=False,hub_demo=None)
                         raise
