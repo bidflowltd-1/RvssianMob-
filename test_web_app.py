@@ -483,6 +483,12 @@ class WebAppTests(unittest.TestCase):
             urlopen(self.url+'/api/flow')
         self.assertEqual(err.exception.code,401)
         err.exception.close()
+        with self.assertRaises(HTTPError) as err:
+            urlopen(Request(self.url+'/api/flow',b'{"enabled":true}',
+                            {'Content-Type':'application/json'}))
+        self.assertEqual(err.exception.code,401)
+        self.assertEqual(json.load(err.exception),{'error':'Enter the admin token.'})
+        err.exception.close()
         observer=Mock()
         observer.read.return_value=dict(enabled=False,status='Off')
         observer.control.return_value=dict(enabled=True)
