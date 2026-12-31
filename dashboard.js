@@ -1783,6 +1783,17 @@ async function refresh(background=false){
   setText('engineSummary',patterns?'15-minute setups with 1-hour and 4-hour confirmation · '+(r.execution_symbols||[]).join(' + '):'H1 structure strategy');
   if(patterns)setText('bar',r.execution_bar?'Last M15 · '+stamp(r.execution_bar):'Waiting for current M15 analysis');
   setText('lastDecision',r.decision?.reason || 'Waiting for a confirmed structure event');
+  const brain=r.brain||{};
+  const news=brain.news||{};
+  const regime=brain.regime||{};
+  const model=brain.model||{};
+  const prediction=Number.isFinite(model.prediction_net_r)?model.prediction_net_r.toFixed(3)+' R':'not trained';
+  setText('brainStatus',[
+    news.message||'News calendar waiting.',
+    news.enabled?(news.active?'Blackout is blocking new gold entries.':'News blackout is armed.'):'News blackout is off.',
+    'Regime '+(regime.label||'unknown')+(regime.session?' · '+regime.session:''),
+    'Model '+(model.mode||'shadow')+' · predicted net '+prediction+(model.shadow?' · shadow only':'')
+  ].join(' · '));
   const access=r.scalp;
   scalpEnabled=Boolean(access?.enabled);
   const db=$('demoScalp');

@@ -1,7 +1,7 @@
 # Aurum walk-forward backtest
 
 Protocol: `aurum-walk-forward-v1`  
-Built: 2026-12-31T00:38:03Z
+Built: 2026-12-31T07:10:01Z
 
 ## Verdict
 
@@ -29,22 +29,22 @@ Live-qualified results use the active strategy set, recalibrated gates, H1/H4 al
 
 **Combined** verdict: `disable` — Out-of-sample expectancy after costs is not positive.
 
-- Trades: 43
-- Net R: -9.3569
-- Net USD: -172.4000
-- Expectancy: -0.2176 R / -4.0093 USD
-- Win rate: 0.2558
-- Profit factor: 0.6869
-- Max drawdown: 9.3621 R / 183.4931 USD
-- Rough Sharpe: -3.8884
-- Costs: 12.0712 USD; share of gross profit: —
-- Bootstrap 95% expectancy R: -0.5761 to 0.1612
+- Trades: 64
+- Net R: -0.5743
+- Net USD: 4.1720
+- Expectancy: -0.0090 R / 0.0652 USD
+- Win rate: 0.3438
+- Profit factor: 1.0056
+- Max drawdown: 6.9696 R / 129.4962 USD
+- Rough Sharpe: 0.0627
+- Costs: 20.5943 USD; share of gross profit: 0.6370
+- Bootstrap 95% expectancy R: -0.3199 to 0.3003
 
 ## Per strategy and symbol
 
 | Strategy | Symbol | Trades | Net R | Net USD | Expectancy R | Win rate | Profit factor | Max DD R | Sharpe | Cost share | Verdict |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| Range breakout | XAUUSDm | 43 | -9.3569 | -172.4000 | -0.2176 | 0.2558 | 0.6869 | 9.3621 | -3.8884 | — | disable |
+| Range breakout | XAUUSDm | 64 | -0.5743 | 4.1720 | -0.0090 | 0.3438 | 1.0056 | 6.9696 | 0.0627 | 0.6370 | disable |
 | Liquidity sweep | XAUUSDm | 0 | 0 | 0 | — | — | — | 0.0000 | — | — | watch |
 | Breakout retest | XAUUSDm | 0 | 0 | 0 | — | — | — | 0.0000 | — | — | watch |
 | Range breakout | BTCUSDm | 0 | 0 | 0 | — | — | — | 0.0000 | — | — | watch |
@@ -55,8 +55,8 @@ Live-qualified results use the active strategy set, recalibrated gates, H1/H4 al
 
 | Strategy | Symbol | Aligned | Qualified | OOS aligned | OOS qualified | First blocks |
 |---|---|---:|---:|---:|---:|---|
-| Range breakout | XAUUSDm | 347 | 52 | 261 | 52 | {'history': 81, 'patterns': 149, 'costs': 65, 'qualified': 52} |
-| Liquidity sweep | XAUUSDm | 173 | 9 | 135 | 9 | {'history': 81, 'patterns': 10, 'qualified': 9, 'costs': 73} |
+| Range breakout | XAUUSDm | 347 | 113 | 261 | 108 | {'history': 81, 'qualified': 113, 'costs': 65, 'patterns': 88} |
+| Liquidity sweep | XAUUSDm | 173 | 17 | 135 | 17 | {'history': 81, 'qualified': 17, 'costs': 73, 'patterns': 2} |
 | Breakout retest | XAUUSDm | 27 | 0 | 21 | 0 | {'history': 27} |
 | Range breakout | BTCUSDm | 284 | 0 | 204 | 0 | {'history': 89, 'costs': 195} |
 | Liquidity sweep | BTCUSDm | 254 | 0 | 186 | 0 | {'history': 89, 'costs': 165} |
@@ -79,12 +79,12 @@ These rows keep H1/H4 alignment and the same costs, but skip the live model and 
 
 | Window | Trades | Net R | Net USD | Expectancy R | Win rate | Max DD R | Costs |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2025-06..2025-08 | 1 | -0.8631 | -20.2899 | -0.8631 | 0.0000 | 0.8631 | 0.7945 |
-| 2025-09..2025-11 | 5 | -1.8435 | -22.1566 | -0.3687 | 0.2000 | 1.9332 | 1.7446 |
-| 2025-12..2026-02 | 6 | -3.0035 | -57.4232 | -0.5006 | 0.1667 | 4.8216 | 1.7506 |
-| 2026-03..2026-05 | 6 | -0.0082 | 1.8038 | -0.0014 | 0.3333 | 1.9308 | 1.9715 |
-| 2026-06..2026-08 | 13 | -1.3448 | -49.4038 | -0.1034 | 0.3077 | 4.9238 | 3.3555 |
-| 2026-09..2026-11 | 12 | -2.2939 | -24.9303 | -0.1912 | 0.2500 | 4.2575 | 2.4545 |
+| 2025-06..2025-08 | 11 | -0.5497 | -19.2174 | -0.0500 | 0.3636 | 3.1923 | 6.2124 |
+| 2025-09..2025-11 | 7 | 1.3271 | 39.2893 | 0.1896 | 0.4286 | 1.9332 | 2.9128 |
+| 2025-12..2026-02 | 10 | 1.7478 | 38.1416 | 0.1748 | 0.4000 | 2.9131 | 2.3991 |
+| 2026-03..2026-05 | 9 | -0.3100 | -3.8683 | -0.0344 | 0.3333 | 2.1011 | 2.7990 |
+| 2026-06..2026-08 | 14 | -2.3458 | -48.3333 | -0.1676 | 0.2857 | 4.9238 | 3.6800 |
+| 2026-09..2026-11 | 13 | -0.4437 | -1.8398 | -0.0341 | 0.3077 | 4.0042 | 2.5910 |
 
 ### Diagnostic windows, gold range breakout
 
@@ -105,16 +105,16 @@ Out-of-sample expectancy after costs is not positive.
 
 **Range breakout** verdict: `disable` — Out-of-sample expectancy after costs is not positive.
 
-- Trades: 43
-- Net R: -9.3569
-- Net USD: -172.4000
-- Expectancy: -0.2176 R / -4.0093 USD
-- Win rate: 0.2558
-- Profit factor: 0.6869
-- Max drawdown: 9.3621 R / 183.4931 USD
-- Rough Sharpe: -3.8884
-- Costs: 12.0712 USD; share of gross profit: —
-- Bootstrap 95% expectancy R: -0.5761 to 0.1612
+- Trades: 64
+- Net R: -0.5743
+- Net USD: 4.1720
+- Expectancy: -0.0090 R / 0.0652 USD
+- Win rate: 0.3438
+- Profit factor: 1.0056
+- Max drawdown: 6.9696 R / 129.4962 USD
+- Rough Sharpe: 0.0627
+- Costs: 20.5943 USD; share of gross profit: 0.6370
+- Bootstrap 95% expectancy R: -0.3199 to 0.3003
 ### Liquidity sweep: watch
 
 Live qualification gates produced no out-of-sample entries.
@@ -154,7 +154,7 @@ Deviation is the live `broker.order_deviation` allowance in broker points. Caps 
 
 | Book | Symbol | Trades | Min | Median | P90 | Max | At cap | Cap share |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| Live combined | XAUUSDm | 43 | 33 | 35 | 57 | 61 | 0 | 0.0000 |
+| Live combined | XAUUSDm | 64 | 33 | 38 | 58 | 70 | 0 | 0.0000 |
 | Live combined | BTCUSDm | 0 | — | — | — | — | 0 | — |
 | Diagnostic aligned | XAUUSDm | 265 | 31 | 34 | 52 | 80 | 1 | 0.0038 |
 | Diagnostic aligned | BTCUSDm | 274 | 527 | 660 | 1117 | 1500 | 5 | 0.0182 |
@@ -163,12 +163,12 @@ Deviation is the live `broker.order_deviation` allowance in broker points. Caps 
 
 | Window | Trades | Net R | Net USD | Expectancy R | Win rate | Max DD R | Costs |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2025-06..2025-08 | 1 | -0.8631 | -20.2899 | -0.8631 | 0.0000 | 0.8631 | 0.7945 |
-| 2025-09..2025-11 | 5 | -1.8435 | -22.1566 | -0.3687 | 0.2000 | 1.9332 | 1.7446 |
-| 2025-12..2026-02 | 6 | -3.0035 | -57.4232 | -0.5006 | 0.1667 | 4.8216 | 1.7506 |
-| 2026-03..2026-05 | 6 | -0.0082 | 1.8038 | -0.0014 | 0.3333 | 1.9308 | 1.9715 |
-| 2026-06..2026-08 | 13 | -1.3448 | -49.4038 | -0.1034 | 0.3077 | 4.9238 | 3.3555 |
-| 2026-09..2026-11 | 12 | -2.2939 | -24.9303 | -0.1912 | 0.2500 | 4.2575 | 2.4545 |
+| 2025-06..2025-08 | 11 | -0.5497 | -19.2174 | -0.0500 | 0.3636 | 3.1923 | 6.2124 |
+| 2025-09..2025-11 | 7 | 1.3271 | 39.2893 | 0.1896 | 0.4286 | 1.9332 | 2.9128 |
+| 2025-12..2026-02 | 10 | 1.7478 | 38.1416 | 0.1748 | 0.4000 | 2.9131 | 2.3991 |
+| 2026-03..2026-05 | 9 | -0.3100 | -3.8683 | -0.0344 | 0.3333 | 2.1011 | 2.7990 |
+| 2026-06..2026-08 | 14 | -2.3458 | -48.3333 | -0.1676 | 0.2857 | 4.9238 | 3.6800 |
+| 2026-09..2026-11 | 13 | -0.4437 | -1.8398 | -0.0341 | 0.3077 | 4.0042 | 2.5910 |
 
 ## Notes
 
@@ -178,3 +178,62 @@ Deviation is the live `broker.order_deviation` allowance in broker points. Caps 
 - Combined results apply live account-wide reserved open risk, the 1% daily budget and the 1.5% equity drawdown breaker.
 - Live pattern execution defaults to gold range breakout only. Breakout retests stay off unless a strategy revision enables them.
 - Live verdicts use fully qualified entries only. Aligned-unfiltered rows ignore model and pattern gates and are diagnostic.
+
+## Upgrade comparison, gold range breakout
+
+All rows use the same Exness windows and costs. Unfiltered rows ignore the live model and pattern gates.
+
+Current `main` includes PR #89, which stopped treating a thin similar-pattern sample as a hard veto. That is why the live-gated book is 64 trades / -0.57R here, not the older 43-trade / -9.36R report from before that change. Unfiltered gold breakout is unchanged at 132 trades / +18.91R.
+
+News blackout is on by default. Smarter exits stay opt-in. The regime brain stays in shadow mode. No book clears the promotion gate: the best candidate, unfiltered plus news, still has a bootstrap lower bound of -0.06R.
+
+| Book | Trades | Net R | Net USD | PF | Max DD R | Expectancy R | Bootstrap 95% | Cost share | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---|
+| (a) Unfiltered baseline | 132 | 18.9146 | 396.0106 | 1.2750 | 11.9900 | 0.1433 | -0.0781 to 0.3730 | 0.1037 | watch |
+| (b) Current live gates | 64 | -0.5743 | 4.1720 | 1.0056 | 6.9696 | -0.0090 | -0.3199 to 0.3003 | 0.6370 | disable |
+| (c) Unfiltered + news blackout | 130 | 20.8755 | 436.5115 | 1.3119 | 10.0291 | 0.1606 | -0.0600 to 0.3920 | 0.0941 | watch |
+| (c2) Live gates + news blackout | 64 | -0.5743 | 4.1720 | 1.0056 | 6.9696 | -0.0090 | -0.3199 to 0.3003 | 0.6370 | disable |
+| (d) Unfiltered + train-selected exits | 131 | 16.0412 | 339.0814 | 1.2713 | 13.6882 | 0.1225 | -0.0860 to 0.3243 | — | watch |
+| (e) Unfiltered + regime gate | 80 | 8.8593 | 172.5791 | 1.1955 | 7.0728 | 0.1107 | -0.1682 to 0.3942 | 0.1535 | watch |
+| (f) News + exits + regime gate | 79 | 6.9719 | 129.1179 | 1.1631 | 7.9520 | 0.0883 | -0.1885 to 0.3536 | — | watch |
+
+### Train-window exit selection
+
+| Variant | Trades | Net R | Expectancy R | PF | Max DD R |
+|---|---:|---:|---:|---:|---:|
+| baseline | 49 | -1.2991 | -0.0265 | 0.9422 | 10.2749 |
+| be_1r | 51 | -9.9707 | -0.1955 | 0.5283 | 14.8952 |
+| partial_1r | 49 | -0.7422 | -0.0151 | 0.9423 | 8.3285 |
+| trail_1_5atr | 70 | -15.0569 | -0.2151 | 0.4020 | 17.4703 |
+| be_1r_trail | 56 | -7.4222 | -0.1325 | 0.6922 | 12.0848 |
+| partial_be_trail | 56 | -5.0038 | -0.0894 | 0.7895 | 10.2166 |
+
+Train-selected variant: `partial_1r`
+
+### Out-of-sample exit variants
+
+| Variant | Trades | Net R | Net USD | PF | Max DD R | Expectancy R | Bootstrap low |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| baseline | 132 | 18.9146 | 396.0106 | 1.2750 | 11.9900 | 0.1433 | -0.0781 |
+| be_1r | 142 | 4.6084 | 36.6396 | 1.0287 | 17.0981 | 0.0325 | -0.1592 |
+| partial_1r | 131 | 16.0412 | 339.0814 | 1.2713 | 13.6882 | 0.1225 | -0.0860 |
+| trail_1_5atr | 169 | -7.8849 | -194.3616 | 0.8466 | 17.0076 | -0.0467 | -0.1797 |
+| be_1r_trail | 150 | 0.6530 | -47.0411 | 0.9659 | 14.1308 | 0.0044 | -0.1740 |
+| partial_be_trail | 150 | 0.2301 | -60.6057 | 0.9560 | 13.0773 | 0.0015 | -0.1631 |
+
+### Defaults chosen from OOS results
+
+- News blackout default: `True` — OOS net R improved without a material drawdown increase.
+- Exit variant default: `baseline` — Train-selected exits did not improve OOS results enough to enable by default.
+- Regime brain default: `shadow` — Regime brain stays in shadow mode because it did not beat the unfiltered baseline OOS.
+
+### Per-window net R
+
+| Window | (a) Unfiltered baseline | (b) Current live gates | (c) Unfiltered + news blackout | (c2) Live gates + news blackout | (d) Unfiltered + train-selected exits | (e) Unfiltered + regime gate | (f) News + exits + regime gate |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2025-06..2025-08 | 1.8280 | -0.5497 | 1.8280 | -0.5497 | 1.4570 | 0.2674 | 0.0534 |
+| 2025-09..2025-11 | 11.9704 | 1.3271 | 11.9704 | 1.3271 | 10.5228 | 6.3449 | 5.4086 |
+| 2025-12..2026-02 | 1.7191 | 1.7478 | 1.7191 | 1.7478 | 2.7292 | 3.7062 | 5.1698 |
+| 2026-03..2026-05 | -3.4965 | -0.3100 | -1.5356 | -0.3100 | -4.1874 | -3.4138 | -2.6672 |
+| 2026-06..2026-08 | -3.6523 | -2.3458 | -3.6523 | -2.3458 | -4.3427 | -0.5438 | -1.6904 |
+| 2026-09..2026-11 | 10.5459 | -0.4437 | 10.5459 | -0.4437 | 9.8623 | 2.4985 | 0.6977 |

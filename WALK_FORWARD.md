@@ -69,6 +69,18 @@ Default thresholds: at least 30 out-of-sample trades, positive expectancy, profi
 
 This gate is opt-in. Default dashboard activation is unchanged. `forward_validation.py` still records the existing prospective scorecard; the new helper only reads a frozen report.
 
+## Upgrade comparison
+
+```
+python walk_forward.py --cache private/history --from 2024-12 --to 2026-11 --compare-upgrades --out research/walk-forward
+```
+
+`--compare-upgrades` scores the unfiltered gold breakout baseline, the current live gates, news blackout, a pre-declared six-variant exit grid, and the regime brain. Exit selection uses the first training window only. Every variant is still reported out of sample. News blackout uses scheduled release times from `data/usd_gold_events.csv` (see `data/CALENDAR_PROVENANCE.md`). The dollar index and real-yield features use lagged FRED `DTWEXBGS` and `DFII10` observations.
+
+Live defaults turn a piece on only when it improves out-of-sample net R and does not raise max drawdown by more than 2R. Otherwise news and exits stay opt-in and the regime model stays in shadow mode.
+
+If the live calendar cannot be fetched, Aurum blocks new gold entries during weekday 08:00–09:15 and 13:30–15:00 America/New_York and shows that fail-safe on the dashboard.
+
 ## Reading the verdicts
 
 - **keep**: enough out-of-sample trades, positive expectancy after costs, and a bootstrap interval that stays above zero.
