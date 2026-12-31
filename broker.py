@@ -140,6 +140,41 @@ def check_equity_drawdown(status, net, limit, disarm=False):
             disarm=disarm)
     return drawdown
 
+def validate_fixed_usd(policy,max_lots):
+    if not isinstance(policy,dict) or set(policy)!={'lots','batch','daily'}:
+        raise ValueError('Enter fixed lots and both USD limits.')
+    if any(not _finite(v) or v<=0 for v in policy.values()):
+        raise ValueError('Fixed lots and USD limits must be positive numbers.')
+    if not _finite(max_lots) or policy['lots']>min(max_lots,1.) or round(policy['lots'],8)!=policy['lots']:
+        raise ValueError('Fixed lots exceed the account or 1 lot position ceiling.')
+    if any(round(policy[k],2)!=policy[k] for k in ('batch','daily')) or policy['batch']>policy['daily']:
+        raise ValueError('Use USD cents and a daily limit at least as large as one batch.')
+    return policy
+
+
+def fixed_usd(settings,status):
+    if status.get('account_type')!='real':return None
+    key=f"{status.get('server')}:{status.get('account')}"
+    profiles=settings.get('fixed_usd_accounts',{})
+    if key not in profiles:return None
+    if status.get('currency')!='USD':raise ValueError('Fixed dollar sizing requires a USD account.')
+    return validate_fixed_usd(profiles[key],settings['max_lots'])
+
+
+def usd_remaining(policy,status,net,reserved=0.):
+    start=start_of_day_balance(status,net)
+    if status.get('currency')!='USD' or not _finite(reserved) or reserved<0:
+        raise RuntimeError('Cannot verify USD exposure.')
+    # Profits never increase the approved amount. Include current floating losses.
+    return policy['daily']+min(0.,net,status['equity']-start)-reserved
+
+
+def check_drawdown(status,net,limit,disarm,policy=None):
+    if not policy:return check_equity_drawdown(status,net,limit,disarm)
+    if usd_remaining(policy,status,net)<=0:
+        raise DrawdownLimit('Daily USD equity loss limit reached.',disarm=disarm)
+
+
 def _risk_budget(status,net,risk_percent,daily_limit,reserved=0.):
     # Never let min(finite, NaN) silently select the larger allowance.
     if (not _finite(net) or not _finite(reserved) or reserved < 0
@@ -439,6 +474,7 @@ class MT5Broker:
         adapter.entry_gate=getattr(self,'entry_gate',None)
         adapter.real_authority=getattr(self,'real_authority',None)
         adapter.live_engine=getattr(self,"live_engine",None)
+        adapter.usd_policy=getattr(self,'usd_policy',None)
         adapter.symbol=symbol
         return adapter
     def bars(self,count=H1_HISTORY,checkpoint=None):
@@ -534,13 +570,16 @@ class MT5Broker:
                 cap=self.demo_cap(expected_account)
             if cap is None:
                 daily_limit=self.entry_gate(self,expected_account,magic,'limit',daily_limit)
+        policy=self.usd_policy(status) if not dry_run and getattr(self,'usd_policy',None) else None
         def available_cash(current):
             if cap is None:
                 net=self.day_net()
             else:
                 net,own,_=demo_day(m,expected_account,magic)
-            check_equity_drawdown(current,net,equity_drawdown_limit,equity_drawdown_disarm)
+            check_drawdown(current,net,equity_drawdown_limit,equity_drawdown_disarm,policy)
             reserved=reserved_open_risk(m,extra_reserved_risk)
+            if policy:
+                return min(policy['batch'],usd_remaining(policy,current,net,reserved))
             if cap is not None:
                 return demo_cash(current,net,own,risk_percent,daily_limit,cap,reserved,extra_reserved_risk)
             return _risk_budget(current,net,risk_percent,daily_limit,reserved)
@@ -580,16 +619,23 @@ class MT5Broker:
             if not _finite(pnl) or pnl>=0:
                 raise RuntimeError('Broker cannot calculate loss to the stop.')
             return -pnl+expected_trade_costs(m,self.symbol,symbol,buy,lots)
-        per_min=stop_cost(minvol)
-        raw=min(float(max_lots),float(symbol.volume_max),cash*minvol/per_min)
-        if raw<minvol:raise RuntimeError('Minimum lot exceeds remaining risk budget.')
-        volume=round(minvol+floor((raw-minvol)/symbol.volume_step+1e-9)*symbol.volume_step,8)
+        if policy:
+            volume=policy['lots']
+            steps=(volume-minvol)/symbol.volume_step
+            if not isclose(steps,round(steps),abs_tol=1e-8,rel_tol=0):
+                raise RuntimeError('Fixed lots do not match the broker volume step.')
+        else:
+            per_min=stop_cost(minvol)
+            raw=min(float(max_lots),float(symbol.volume_max),cash*minvol/per_min)
+            if raw<minvol:raise RuntimeError('Minimum lot exceeds remaining risk budget.')
+            volume=round(minvol+floor((raw-minvol)/symbol.volume_step+1e-9)*symbol.volume_step,8)
         if not minvol<=volume<=min(max_lots,symbol.volume_max):
             raise RuntimeError('Rounded volume exceeds the allowed lot limits.')
         def check_cost(budget):
             # MT5 may round a minimum-lot estimate in the account currency.
             loss=stop_cost(volume)
             if loss>budget and not isclose(loss,budget,rel_tol=1e-12):
+                if policy:raise RuntimeError(f'Fixed lot stop risk ${loss:.2f} exceeds available ${max(0,budget):.2f}.')
                 raise RuntimeError('Loss at the stop exceeds the available risk budget.')
         check_cost(cash)
         request=dict(action=m.TRADE_ACTION_DEAL,symbol=self.symbol,volume=volume,type=side,

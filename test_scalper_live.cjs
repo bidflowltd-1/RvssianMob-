@@ -15,5 +15,8 @@ assert.equal(approve('Scalp','Test:42'),null);
 assert.equal(approve('Instant','Test:42').confirm,'REAL Instant');
 response='REAL Scalp';
 assert.deepEqual(Array.from(approve('Scalp','Test:42').real_review),['USD',.25,1,.1,3,true]);
+env.botSettings.fixed_usd={lots:.01,batch:3,daily:4};
+assert.deepEqual(approve('Scalp','Test:42').real_review.at(-1),env.botSettings.fixed_usd);
+assert.match(env.usdSummary(env.botSettings.fixed_usd),/0.01 lots.*[$]3 per batch.*[$]4 shared/);
 account.account_type='demo';
 assert.equal(approve('Scalp','Test:42'),null);

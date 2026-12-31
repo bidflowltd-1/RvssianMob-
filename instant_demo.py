@@ -4,7 +4,7 @@ Called only by the existing serial MT5 owner; no independent MT5 connection.
 from math import ceil, floor, isfinite, isclose
 import time
 import instant_zones as zones
-from broker import check_scalper, check_equity_drawdown, select_filling, pending_blockers, demo_day
+from broker import fixed_usd, usd_remaining, check_drawdown, reserved_open_risk, expected_trade_costs, check_scalper, select_filling, pending_blockers, demo_day
 from instant_scalp import HORIZON, MID_HOLD, RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD, EXTRA_COST_R
 
 MAGIC = 526043
@@ -666,7 +666,10 @@ def daily_totals(adapter):
 
 def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='auto',auto_group=False,
                 group_risk_percent=DEFAULT_GROUP_RISK_PERCENT,daily_risk_percent=DEFAULT_DAILY_RISK_PERCENT,
-                account_daily_limit=None,gold_share=None,auto_reduce=False,symbol=None,demo_budget=None):
+                account_daily_limit=None,gold_share=None,auto_reduce=False,symbol=None,demo_budget=None,policy=None):
+    if policy:
+        sizing,max_lot,auto_reduce='fixed',policy['lots'],False
+        if demo_budget is not None:raise ValueError('Demo budgets cannot replace USD limits.')
     demo_policy(demo_budget)
     allocation_options(gold_share,auto_reduce)
     options=sizing_options(count,max_lot,group_lots,sizing,auto_group)
@@ -693,7 +696,12 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
                           reserved_risk=inputs.get('reserved_risk',0))
             remaining=result['daily_allowance']+inputs['realized']
             remaining-=inputs.get("reserved_risk",0)
-            if 'account_cap' in inputs:
+            if policy:
+                risk=policy['batch']
+                remaining=usd_remaining(policy,inputs,inputs['realized'],inputs.get('reserved_risk',0))
+                result.update(daily_allowance=policy['daily'],fixed_usd=policy)
+                effective=None
+            elif 'account_cap' in inputs:
                 account_left=opening*inputs['account_cap']/100+inputs['realized']-inputs['reserved_risk']
                 bot_left=opening*effective/100+inputs['bot_net']-inputs['bot_reserved']
                 if not all(map(isfinite,(account_left,bot_left))):
@@ -709,7 +717,7 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
                 net=totals.get(symbol,0.)
                 if not isfinite(net):raise RuntimeError('Invalid market result.')
                 share=gold_share if symbol=='XAUUSDm' else 100-gold_share
-                allocation=(inputs['balance']-inputs['realized'])*effective*share/10000
+                allocation=result['daily_allowance']*share/100
                 available=max(0.,allocation+min(net,0.)-inputs.get('own_reserved',0.))
                 result.update(allocation=allocation,market_remaining=available)
                 limits['Market loss budget']=available/(inputs['loss_per_lot']*count)
@@ -722,7 +730,7 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
         loss=inputs['loss_per_lot']*count
         if not all(isfinite(v) for v in (risk,remaining,loss)) or risk<=0 or loss<=0:
             raise RuntimeError("Risk inputs unavailable.")
-        limits.update({'Broker maximum':inputs['maximum'],'Equity risk limit':risk/loss,
+        limits.update({'Broker maximum':inputs['maximum'],('USD batch limit' if policy else 'Equity risk limit'):risk/loss,
                        'Daily loss budget':max(0,remaining)/loss})
         result.update(group_risk_budget=risk,daily_remaining=max(0,remaining),
                       daily_exhausted=remaining<=0,
@@ -740,6 +748,14 @@ def size_result(inputs,count,max_lot=None,group_lots=DEFAULT_GROUP_LOTS,sizing='
                      and minimum<=(max_lot if max_lot is not None else DEFAULT_POSITION_LIMIT)),0)
     result.update(required_minimum=unit*count,affordable=affordable,requested_count=count,
                   approved_count=count if raw+1e-10>=minimum else 0,minimum=minimum)
+    if policy:
+        steps=(requested-minimum)/step
+        if requested<minimum or not isclose(steps,round(steps),abs_tol=1e-8,rel_tol=0):
+            reason='Fixed lot does not match broker minimum or step'
+        elif raw+1e-10>=requested:
+            return dict(result,volume=requested,total=round(count*requested,8),
+                        estimated_stop_loss=loss*requested,reason='Fixed USD sizing')
+        return dict(result,volume=0,total=0,estimated_stop_loss=0,approved_count=0,reason=reason+' · fixed batch skipped')
     if raw+1e-10<minimum:
         if auto_reduce and 0<affordable<count and daily<unit*count:
             return dict(result,volume=minimum,total=round(minimum*affordable,8),
@@ -821,7 +837,10 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     if adapter.symbol not in CONTRACTS:raise RuntimeError("Unsupported Instant symbol.")
     a=guard(adapter,account,True)
     real=getattr(adapter,'live_engine',None)=='Instant'
-    if real and (demo_budget is not None or group_risk_percent>state['risk_percent']):
+    policy=fixed_usd(state,adapter.status()) if real else None
+    if policy:
+        sizing,max_lot,auto_reduce='fixed',policy['lots'],False
+    if real and (demo_budget is not None or (not policy and group_risk_percent>state['risk_percent'])):
         raise RuntimeError('Live group risk cannot exceed account risk. Demo budgets are unavailable.')
     if type(count) is not int or not 1<=count<=MAX_GROUP:
         raise RuntimeError("Invalid Instant group size.")
@@ -937,16 +956,19 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         if not extension and not quick:hold=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
     realized,totals,split=risk_totals(adapter,state,account)
     if real:
-        check_equity_drawdown(adapter.status(),realized,state['equity_drawdown_limit'],state['equity_drawdown_disarm'])
+        check_drawdown(adapter.status(),realized,state['equity_drawdown_limit'],state['equity_drawdown_disarm'],policy)
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,realized)
     if real:inputs['maximum']=min(inputs['maximum'],state['max_lots'])
     inputs['market_totals']=totals
     if split:
         inputs.update(split,bot_reserved=reserved)
     reserved+=sum(manual_risk.values())
+    if policy:
+        reserved=max(reserved,reserved_open_risk(m))
+        inputs['loss_per_lot']+=expected_trade_costs(m,adapter.symbol,info,buy,1.)
     inputs["reserved_risk"]=reserved
     inputs["own_reserved"]=0. if split else manual_risk[adapter.symbol]
-    sized=size_result(inputs,**options,symbol=adapter.symbol,demo_budget=demo_budget,gold_share=gold_share,auto_reduce=auto_reduce,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
+    sized=size_result(inputs,**options,symbol=adapter.symbol,policy=policy,demo_budget=demo_budget,gold_share=gold_share,auto_reduce=auto_reduce,group_risk_percent=group_risk_percent,daily_risk_percent=daily_risk_percent)
     if split and sized.get("daily_exhausted"):
         scope=sized['budget_scope']
         raw=(a.balance-realized)*split['account_cap']/100+realized if scope=='Account safety' else sized['daily_allowance']+split['bot_net']
@@ -954,7 +976,7 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         raise RuntimeError(scope+' daily loss limit reached.')
     if reserved and sized.get("daily_exhausted") and sized["daily_allowance"]+realized>0:
         return "Daily loss budget reserved by open positions."
-    if sized.get('daily_exhausted'):raise RuntimeError("Daily demo loss budget exhausted.")
+    if sized.get('daily_exhausted'):raise RuntimeError('Daily USD loss budget exhausted.' if policy else 'Daily demo loss budget exhausted.')
     volume=sized['volume']
     if not volume:return sized['reason']+'. Entry skipped.'
     if drawn and abs(volume-plan['lots'])>1e-9:
@@ -965,7 +987,8 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     pnl=m.order_calc_profit(side,adapter.symbol,volume,worst,stop)
     if type(pnl) not in (int,float) or not isfinite(pnl) or pnl>=0:
         raise RuntimeError('Broker loss estimate unavailable for the approved lots.')
-    loss=max(sized['estimated_stop_loss'],-pnl*count)
+    fees=expected_trade_costs(m,adapter.symbol,info,buy,volume) if policy else 0.
+    loss=max(sized['estimated_stop_loss'],(-pnl+fees)*count)
     budget_limit=min(sized['group_risk_budget'],sized['daily_remaining'],sized.get('market_remaining',float('inf')))
     if loss>budget_limit and not isclose(loss,budget_limit,rel_tol=1e-12):
         raise EntryWait('Loss at the stop for the approved lots exceeds the group or daily risk budget.')
@@ -1045,6 +1068,13 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
                             or direction*(p.price_open-r['worst'])>r['tick_size']/2):
                         raise EntryWait("Earlier child position or protection changed. Remaining entries skipped.")
             def before_send():
+                if policy:
+                    # Already filled children are in the live inventory. Price
+                    # only the remaining children against the unreserved budget.
+                    current=adapter.status()
+                    available=usd_remaining(policy,current,adapter.day_net(),reserved_open_risk(m))
+                    if (loss/count)*(count-i)>available+1e-9:
+                        raise EntryWait('Remaining fixed positions exceed the current daily USD budget.')
                 if entry_allowed is not None and not entry_allowed():
                     raise EntryWait('Premium ended before submission. New entries stopped.')
                 group["pending_send"]=dict(child=i+1,side=side,volume=volume,sl=stop,tp=target,

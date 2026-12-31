@@ -62,6 +62,68 @@ class LiveScalpers(unittest.TestCase):
         self.assertEqual(len(m.sent),1)
         self.assertTrue(server.demo_arm and server.instant_demo_arm and self.state['armed'])
 
+    def test_fixed_usd_main_and_scalp(self):
+        from broker import fixed_usd
+        t=scalp.DemoChecks()
+        self.addCleanup(t.doCleanups)
+        t.setUp()
+        m=t.m
+        vars(m.account).update(trade_mode=2,balance=40,equity=40,currency='USD')
+        policy=dict(lots=.01,batch=3,daily=4)
+        self.state.update(fixed_usd_accounts={'Exness-test:123':policy},live=True,armed=True)
+        t.state=self.state
+        main=t.b
+        main.usd_policy=lambda status:fixed_usd(self.state,status)
+        main.real_authority=server.real_authority
+        server.real_session.update(identity=server.real_identity(main.status()))
+        def send():
+            return main.execute(1,1,.25,1,1,self.state['magic'],dry_run=False,expected_account=t.account)
+        send()
+        self.assertEqual(m.sent[0]['volume'],.01)
+        t.b=self.authorize(main,'Scalp')
+        t.attempt()
+        self.assertEqual(m.sent[1]['volume'],.01)
+        policy.update(lots=.015)
+        with self.assertRaisesRegex(RuntimeError,'step'):send()
+        policy.update(lots=.01,batch=.50)
+        with self.assertRaisesRegex(RuntimeError,'stop risk'):send()
+        policy.update(batch=3)
+        main.day_net=lambda:-3.75
+        with self.assertRaisesRegex(RuntimeError,'stop risk'):send()
+        self.assertEqual(len(m.sent),2)
+
+    @patch('time.time',return_value=instant.NOW)
+    def test_fixed_instant_batch_budget(self,clock):
+        ad=self.instant_adapter()
+        m=ad.mt5
+        vars(m.a).update(balance=40,equity=40)
+        m.DEAL_TYPE_BUY=0
+        m.DEAL_TYPE_SELL=1
+        m.history_deals_get=lambda *args,**kw:[] if args else m.deals
+        policy=dict(lots=.01,batch=3,daily=4)
+        self.state.update(fixed_usd_accounts={instant.identity(instant.ACCOUNT):policy})
+        self.group(ad)
+        self.assertEqual([r['volume'] for r in m.sent],[.01,.01])
+
+    def test_exact_volume_or_skip(self):
+        inputs=dict(minimum=.01,step=.01,maximum=1.,equity=40,balance=40,currency='USD',
+                    account_daily_limit=1,realized=0,loss_per_lot=111)
+        policy=dict(lots=.01,batch=3,daily=4)
+        def preview():
+            return instant_demo.size_result(inputs,2,policy=policy,auto_reduce=True)
+        self.assertAlmostEqual(preview()['estimated_stop_loss'],2.22)
+        self.assertEqual(preview()['approved_count'],2)
+        for lots in (.02,.015,.001):
+            policy['lots']=lots
+            self.assertEqual(preview()['volume'],0)
+        policy['lots']=.01
+        inputs['reserved_risk']=2
+        self.assertEqual(preview()['approved_count'],0)
+        inputs.update(reserved_risk=0,equity=38)
+        self.assertEqual(preview()['volume'],0)
+        inputs.update(equity=40,realized=-2)
+        self.assertEqual(preview()['volume'],0)
+
     def test_scalp_submission_and_scope(self):
         t=scalp.DemoChecks()
         self.addCleanup(t.doCleanups)

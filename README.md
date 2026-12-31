@@ -15,6 +15,14 @@ Main, Scalp and Instant can stay armed together on one verified real account. Ap
 
 Stopping entries leaves exit management active for matching owned trades. Restart, disconnect, account change or loss of trading permissions ends the live session. Monitor positions in MT5 and use the exit-only control to resume management without new entries. Reapprove any new batches. Real orders can lose money, including with experimental adaptive exits.
 
+### Fixed lots and USD limits
+
+On the connected real USD account, stop entries on all three engines and open **Settings → Risk limits → Real order sizing**. Choose **Fixed lots · USD limits**, enter lots per position, the batch limit and the shared daily limit, then save. Review the account and amounts before arming. Saving never arms a bot. Settings belong to this server and login and survive restart. Real trading approval expires as usual.
+
+One Main or Scalp order is one batch. For Instant the batch includes all requested positions in one market group. The bot checks the exact lot size against broker increments, the account lot ceiling, any group ceiling, and estimated loss at the strategy stop. An unaffordable batch is skipped. A later change in broker conditions can stop remaining orders in a partially filled batch.
+
+The daily dollar limit replaces percentage sizing and percentage drawdown checks for these real orders. It resets at midnight UTC. The budget uses account results including manual trades, floating losses and reserved stop risk. Profits cannot raise it above the configured amount. The limits block new entries and do not force liquidations. Slippage, gaps and costs can cause larger losses. Paper and demo sizing stay unchanged.
+
 ### Main account checks
 
 Connecting a real account does not grant trade authority. Verify the server, login, currency and contract symbols. Main checks history availability, account permissions, Expert Trading and the MT5 Python API. Real Main gold entries also require a live or cached calendar within its six-hour freshness window and outside the news blackout. A fresh account snapshot is required within 15 seconds of selecting broker mode and again when confirming Main. Paper mode, practice-only engines and the presence of live quotes do not grant real-order approval.

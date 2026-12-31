@@ -1797,6 +1797,9 @@ function mt5Label(type){
 function connectedType(r){
   return r?.connection==='connected'&&r.account?.connected?r.account.account_type:'unknown';
 }
+function usdSummary(p){
+  return 'Fixed '+p.lots+' lots per position · $'+p.batch+' per batch · $'+p.daily+' shared daily loss limit including floating losses. Actual losses can exceed estimates.';
+}
 function reviewRealScalper(engine,account,manage=false){
   const a=botRuntime?.account,s=botSettings;
   if(connectedType(botRuntime)!=='real'||!a.trade_allowed||!botRuntime.main_fresh||
@@ -1807,10 +1810,10 @@ function reviewRealScalper(engine,account,manage=false){
   const phrase='REAL '+engine;
   const details=manage?'Manage existing '+engine+' positions only. No new entries.':
     'Automatic Gold and Bitcoin orders can lose real money. '+(engine==='Scalp'?'Strategy '+scalpVariant.value+'. ':'')+
-    'Risk ceiling '+s.risk_percent+'% per entry or group. Daily limit '+s.daily_limit+'%. Maximum '+s.max_lots+' lots per position. Drawdown limit '+s.equity_drawdown_limit+'%.';
+    (s.fixed_usd?usdSummary(s.fixed_usd):'Risk ceiling '+s.risk_percent+'% per entry or group. Daily limit '+s.daily_limit+'%. Maximum '+s.max_lots+' lots per position. Drawdown limit '+s.equity_drawdown_limit+'%.');
   if(prompt('MT5 REAL MONEY · '+account+' · '+a.currency+'\n'+details+
     '\nIncludes automatic exits on matching positions, even after stopping entries. Approval ends on restart, disconnect or account change.\nType '+phrase+' to confirm.')!==phrase)return null;
-  return {confirm:phrase,real_review:[a.currency,s.risk_percent,s.daily_limit,s.max_lots,s.equity_drawdown_limit,s.equity_drawdown_disarm]};
+  return {confirm:phrase,real_review:[a.currency,s.risk_percent,s.daily_limit,s.max_lots,s.equity_drawdown_limit,s.equity_drawdown_disarm,...(s.fixed_usd?[s.fixed_usd]:[])]};
 }
 function renderMainControls(r,s){
   const type=connectedType(r),label=mt5Label(type);
@@ -2015,6 +2018,17 @@ async function refresh(background=false){
   if(uno?.entry!=null)paperStatus+=' · Entry '+priceText('BTCUSDm',uno.entry);
   setText('unoPaper',paperStatus);
   if(!riskDraftDirty&&!riskSavePending){
+    if($('usdControls')){
+      const eligible=connectedType(r)==='real'&&r.account.currency==='USD';
+      $('usdControls').hidden=!eligible;
+      $('usdControls').dataset.account=eligible?r.account.server+':'+r.account.account:'';
+      $('usdMode').value=s.fixed_usd?'fixed':'percent';
+      $('usdLots').value=s.fixed_usd?.lots??0.01;
+      $('usdBatch').value=s.fixed_usd?.batch??3;
+      $('usdDaily').value=s.fixed_usd?.daily??'';
+      setText('usdScope','Main · Scalp · Instant on '+$('usdControls').dataset.account);
+      showUsdFields();
+    }
     if(document.activeElement!==$('risk'))$('risk').value=s.risk_percent;
     if(document.activeElement!==$('daily'))$('daily').value=s.daily_limit;
     if($('drawdown')&&document.activeElement!==$('drawdown'))$('drawdown').value=s.equity_drawdown_limit;
@@ -2218,9 +2232,9 @@ $('arm').onclick=async()=>{
     const s=botSettings;
     let review='Arm Main on '+mt5Label(connectedType(botRuntime))+' · '+a.server+' · '+a.account+'? Eligible signals can send orders automatically.';
     if(a.account_type==='real'){
-      request.real_review=[a.currency,s.risk_percent,s.daily_limit,s.max_lots,s.equity_drawdown_limit,s.equity_drawdown_disarm];
-      review+='\n\n'+a.currency+' · Risk per entry '+s.risk_percent+'% · Daily limit '+s.daily_limit+'% · Maximum lots '+s.max_lots+
-        '\nEquity drawdown limit '+s.equity_drawdown_limit+'% · Automatic disarm '+(s.equity_drawdown_disarm?'on':'off')+
+      request.real_review=[a.currency,s.risk_percent,s.daily_limit,s.max_lots,s.equity_drawdown_limit,s.equity_drawdown_disarm,...(s.fixed_usd?[s.fixed_usd]:[])];
+      review+='\n\n'+(s.fixed_usd?usdSummary(s.fixed_usd):a.currency+' · Risk per entry '+s.risk_percent+'% · Daily limit '+s.daily_limit+'% · Maximum lots '+s.max_lots+
+        '\nEquity drawdown limit '+s.equity_drawdown_limit+'%')+' · Automatic disarm '+(s.equity_drawdown_disarm?'on':'off')+
         '\n\nAllow automatic exits for matching Main pattern positions, including existing ones. Stopping entries leaves this management active until restart, account change, lost permissions or disconnect.';
     }
     if(!confirm(review))return;
@@ -2228,14 +2242,31 @@ $('arm').onclick=async()=>{
   try{await api('settings',request);notice('Bot armed.');await refresh()}catch(err){notice(err.message)}};
 $('stop').onclick=async()=>{try{await api('hub-main',{armed:false});notice('Main entries stopped. Check MT5 for open positions. Scalp and Instant controls unchanged.');await refresh()}catch(err){notice(err.message)}};
 $('live').onchange=async e=>{const live=e.target.checked,a=botRuntime?.account;try{await api('settings',live?{live,expected_main:[a.server,a.account,a.account_type,botSettings.live]}:{live});notice(live?'MT5 order mode selected. Check Main status.':'Paper mode enabled.');await refresh()}catch(err){notice(err.message);await refresh()}};
-for(const id of ['risk','daily','lots','drawdown'])$(id)?.addEventListener('input',()=>{riskDraftDirty=true;riskDraftRevision++;});
+function showUsdFields(){
+  const enabled=!$('usdControls').hidden&&$('usdMode').value==='fixed';
+  $('usdFields').hidden=!enabled;
+  $('percentFields').hidden=enabled;
+}
+$('usdMode')?.addEventListener('change',()=>{riskDraftDirty=true;riskDraftRevision++;showUsdFields();});
+for(const id of ['risk','daily','lots','drawdown','usdLots','usdBatch','usdDaily'])$(id)?.addEventListener('input',()=>{riskDraftDirty=true;riskDraftRevision++;});
 $('drawdownDisarm')?.addEventListener('change',()=>{riskDraftDirty=true;riskDraftRevision++;});
 $('save').onclick=async()=>{
   if(riskSavePending)return;
   const revision=riskDraftRevision,auth=token;
   riskSavePending=true;$('save').disabled=true;
   try{
-    await api('settings',{risk_percent:+$('risk').value,daily_limit:+$('daily').value,max_lots:+$('lots').value,
+    const extra={};
+    if(!$('usdControls').hidden){
+      const fixed=$('usdMode').value==='fixed';
+      const p=fixed?{lots:+$('usdLots').value,batch:+$('usdBatch').value,daily:+$('usdDaily').value}:null;
+      if(fixed&&(!(p.lots>0)||!(p.batch>0)||!(p.daily>=p.batch)))throw Error('Enter positive lots and a daily USD limit at least as large as one batch.');
+      if(fixed||botSettings?.fixed_usd){
+        extra.usd_account=$('usdControls').dataset.account;
+        extra.fixed_usd=p;
+        if(!confirm('Save limits for '+extra.usd_account+' across Main, Scalp and Instant? '+(p?usdSummary(p)+' These USD limits replace percentage sizing and percentage drawdown checks for real orders.':'Restore percentage limits.')))return;
+      }
+    }
+    await api('settings',{...extra,risk_percent:+$('risk').value,daily_limit:+$('daily').value,max_lots:+$('lots').value,
       equity_drawdown_limit:+$('drawdown').value,equity_drawdown_disarm:$('drawdownDisarm').checked});
     if(auth!==token)return;
     if(revision===riskDraftRevision)riskDraftDirty=false;
@@ -2531,7 +2562,7 @@ function sizingError(o){
   if((o.sizing==='fixed'||o.max_lot!==null)&&!(o.max_lot>0&&o.max_lot<=positionMax))return 'Enter a position size above 0 and at most '+positionMax.toFixed(2)+' lots.';
   if(!Number.isInteger(o.day_limit)||o.day_limit<1||o.day_limit>dayMax)return 'Enter a whole daily attempt limit from 1 to '+dayMax+'.';
   if((o.demo_budget||o.gold_pause!==5||o.btc_pause!==5)&&!d.demo_presets)return 'Update the host to use demo presets and cooldowns.';
-  if(d.real_account&&o.group_risk_percent>d.live_group_limit)return 'Real group risk cannot exceed '+d.live_group_limit+'% per group.';
+  if(d.real_account&&!d.fixed_usd&&o.group_risk_percent>d.live_group_limit)return 'Real group risk cannot exceed '+d.live_group_limit+'% per group.';
   const riskMax=d.max_risk_percent??1;
   if(!(o.group_risk_percent>0&&o.group_risk_percent<=riskMax))return 'Group equity risk must be above zero and at most '+riskMax+'%.';
   if(!(o.daily_risk_percent>0&&o.daily_risk_percent<=riskMax))return 'Daily realized loss guard must be above zero and at most '+riskMax+'%.';
@@ -2577,7 +2608,7 @@ function drawSizeResult(id,r,o,historical=null){
     (r.budget_scope?' · Instant remaining '+sizingMoney(r.bot_remaining,r.currency)+' · Account remaining '+sizingMoney(r.account_remaining,r.currency):''));
 }
 function sizingIdentity(o){
-  return JSON.stringify([o,instantData?.demo?.account_daily_limit]);
+  return JSON.stringify([o,instantData?.demo?.account_daily_limit,instantData?.demo?.fixed_usd]);
 }
 function invalidateSizing(clearHistory=false){
   clearTimeout(sizingTimer);sizingTimer=null;sizingRequest=null;sizingRevision++;
@@ -2622,11 +2653,15 @@ function previewLots(changed=false){
   setText('instantLotMath',error?'':math('Gold',marketSizing(o,'XAUUSDm'))+'\n'+math('Bitcoin',marketSizing(o,'BTCUSDm')));
   const accountDaily=instantData?.demo?.account_daily_limit;
   const effective=o.demo_budget??(Number.isFinite(accountDaily)?Math.min(accountDaily,o.daily_risk_percent):o.daily_risk_percent);
-  $('instantDailyRisk').disabled=!!o.demo_budget||instantPending||Boolean(instantData?.demo?.armed);
+  $('instantDailyRisk').disabled=!!instantData?.demo?.fixed_usd||!!o.demo_budget||instantPending||Boolean(instantData?.demo?.armed);
   setText('instantDailyPresetInfo',o.demo_budget?'Elevated risk · '+o.demo_budget+'% replaces the standard account limit for Instant Scalp only. All account results count. Larger losses are possible.':'The lower of your standard daily guard and account limit applies. The day starts at 00:00 UTC.');
   setText('instantRiskPolicy',error?'':'Group: '+o.group_risk_percent+'% of equity. Effective daily guard: '+effective+'%'+
     (effective<o.daily_risk_percent?' (limited by the account setting).':'.')+
     ' Estimates include allowed price deviation; actual stop losses can exceed estimates due to gaps, slippage and costs.');
+  if(instantData?.demo?.fixed_usd){
+    setText('instantDailyPresetInfo','Edit fixed lots and USD limits in Settings → Risk limits.');
+    setText('instantRiskPolicy',usdSummary(instantData.demo.fixed_usd));
+  }
   setText('sizeNote',error||'Estimated volume uses fresh broker stop distances and account risk; actual volume is recalculated at entry.');
   const match=$('instantMatchGroup');
   match.hidden=o.sizing!=='fixed'||o.max_lot===null||o.auto_group;
@@ -2733,6 +2768,13 @@ function drawInstantMode(){
   $('instantDailyPreset').disabled=$('instantGoldPause').disabled=$('instantBitcoinPause').disabled=$('instantShare').disabled=$('instantReduce').disabled=$('instantAutoGroup').disabled=$('instantGroupRisk').disabled=sizingDisabled;
   if(real)$('instantDailyPreset').disabled=true;
   $('instantDailyRisk').disabled=sizingDisabled||!!$('instantDailyPreset').value;
+  for(const id of ['instantReduce','instantDailyRisk','instantGroupRisk','instantDailyPreset']){
+    const label=$(id).closest?.('label');
+    if(label)label.hidden=Boolean(demo.fixed_usd);
+  }
+  if(demo.fixed_usd){
+    for(const id of ['instantSizing','instantLot','instantReduce','instantDailyRisk','instantGroupRisk'])$(id).disabled=true;
+  }
   $('instantGroupLots').disabled=sizingDisabled||sizingForm().auto_group;
   $('instantMatchGroup').disabled=instantPending||locked||Boolean(demo.armed)||!sizingForm().max_lot||Math.max(sizingForm().count,sizingForm().btc_count)*sizingForm().max_lot>(demo.max_group_lots??1)+1e-9;
   $('instantSave').disabled=instantPending||locked||Boolean(demo.armed)||!local||!ready;
@@ -2813,7 +2855,7 @@ function drawInstantMode(){
   const daily=ready?demo.daily_guard:null;
   setText('instantDailyLedger',daily?.unverified?daily.reason:daily?.account_cap?
     `Instant today · Net ${daily.instant.toFixed(2)} · ${daily.remaining.toFixed(2)} of ${daily.allowance.toFixed(2)} ${daily.currency} left · Account safety ${daily.account_cap}% · ${daily.account_remaining.toFixed(2)} left including manual trades · Before open risk · UTC`:daily?
-    `Account today (${daily.currency}, UTC) · Manual ${daily.manual.toFixed(2)} · Instant ${daily.instant.toFixed(2)} · Other ${daily.other.toFixed(2)} · Net ${daily.net.toFixed(2)} · ${daily.remaining.toFixed(2)} remaining before open risk · Saved limit ${daily.allowance.toFixed(2)} (${daily.percent}%)`:'');
+    `Account today (${daily.currency}, UTC) · Manual ${daily.manual.toFixed(2)} · Instant ${daily.instant.toFixed(2)} · Other ${daily.other.toFixed(2)} · Net ${daily.net.toFixed(2)} · ${daily.remaining.toFixed(2)} remaining before open risk · Saved limit ${daily.allowance.toFixed(2)} ${daily.percent==null?'USD':'('+daily.percent+'%)'}`:'');
   const armBlock=instantPending?'Request in progress.':locked?'Verify MT5 account.':
     demo.receipt_blocked?(demo.receipt_reason||'Waiting for broker receipt verification.'):
     demo.legacy_pending?'Verifying earlier MT5 history.':demo.conflict||(
@@ -3148,7 +3190,7 @@ function drawInstant(data){
   const demo=data.demo||{};
   const settingsKeys=['demo_budget','gold_pause','btc_pause','gold_share','auto_reduce','triangle','loss_brake','count','btc_count','max_lot','group_lots','sizing','auto_group','group_risk_percent','daily_risk_percent','day_limit','profile'];
   const changedAccount=!prior||prior.demo?.account!==demo.account;
-  const resetSizing=changedAccount||(!instantDraftDirty&&settingsKeys.some(key=>prior.demo?.[key]!==demo[key]));
+  const resetSizing=changedAccount||JSON.stringify(prior?.demo?.fixed_usd)!==JSON.stringify(demo.fixed_usd)||(!instantDraftDirty&&settingsKeys.some(key=>prior.demo?.[key]!==demo[key]));
   if(changedAccount){
     invalidateSizing(true);instantInventoryHistory=null;
     for(const prefix of ['instantGold','instantBtc']){
@@ -3164,8 +3206,8 @@ function drawInstant(data){
   if(resetSizing||demo.armed){
     $('instantCount').value=String(demo.count||3);
     $('instantBtcCount').value=String(demo.btc_count??demo.count??3);
-    $('instantLot').value=demo.max_lot==null?'':String(demo.max_lot);
-    $('instantSizing').value=demo.sizing||'auto';
+    $('instantLot').value=String(demo.fixed_usd?.lots??demo.max_lot??'');
+    $('instantSizing').value=demo.fixed_usd?'fixed':demo.sizing||'auto';
     $('instantLossBrake').value=demo.loss_brake?'on':'off';
     $('instantTriangle').value=demo.triangle?'on':'off';
     $('instantProfile').value=demo.profile||'standard';
@@ -3177,7 +3219,7 @@ function drawInstant(data){
       share.add(new Option('Gold '+demo.gold_share+'% · Bitcoin '+(100-demo.gold_share)+'%',String(demo.gold_share)));
     }
     share.value=String(demo.gold_share??'');
-    $('instantReduce').checked=Boolean(demo.auto_reduce);
+    $('instantReduce').checked=!demo.fixed_usd&&Boolean(demo.auto_reduce);
     $('instantDailyPreset').value=String(demo.demo_budget??'');
     $('instantGoldPause').value=String(demo.gold_pause??5);
     $('instantBitcoinPause').value=String(demo.btc_pause??5);
@@ -3475,7 +3517,7 @@ instantPanel.querySelector('#instantDemo').onclick=async()=>{
   if(arm&&(!expectedAccount||options.account!==expectedAccount.server+':'+expectedAccount.account)){notice('Refresh the connected account.');return;}
   const adaptive=$('instantAdaptive').value==='on',zones=$('instantAdaptive').value==='zones';
   const batches={XAUUSDm:Number($('batchXAUUSDm').value),BTCUSDm:Number($('batchBTCUSDm').value)};
-  if(arm&&!confirm((real?'Arm MT5 REAL MONEY for Gold and Bitcoin? ':'Arm MT5 DEMO for Gold and Bitcoin? ')+(options.profile==='superficial'?'Superficial Mode, 2m + 3m confirmation. ':'Standard. ')+(zones?'Experimental. The three-day replay lost money. Adaptive zones adds confirmed pullback entries, variable stops and quick 1–1.25R or 1.5–5R targets with protected holds up to 3 hours. ':adaptive?'Experimental adaptive TP 1.5R / 2R, protected holds up to 300s. ':'Original exits. ')+'Positions per group: Gold '+options.count+', Bitcoin '+options.btc_count+'. '+(options.loss_brake?'30-minute pause after 3 losing batches. ':'')+(options.triangle?'M2 triangle fallback enabled. ':'')+options.sizing+' sizing, '+(options.max_lot??'automatic')+' per position, '+'group cap in lots: Gold '+marketSizing(options,'XAUUSDm').group_lots+', Bitcoin '+marketSizing(options,'BTCUSDm').group_lots+', '+options.group_risk_percent+'% group equity risk, '+(options.demo_budget?options.demo_budget+'% elevated daily budget replacing the standard guard for Instant Scalp only. ':options.daily_risk_percent+'% daily guard subject to account limit. ')+'Cooldowns Gold '+options.gold_pause+'s, Bitcoin '+options.btc_pause+'s. '+(options.gold_share==null?'Shared budget. ':'Gold '+options.gold_share+'%, Bitcoin '+(100-options.gold_share)+'%. ')+(options.auto_reduce?'Smaller groups at minimum lots allowed. ':'Full groups only. ')+options.day_limit+' daily position attempts. Gold batches: '+batches.XAUUSDm+'. Bitcoin batches: '+batches.BTCUSDm+'. Both markets may open positions at the same time. '+(real?'Live approvals expire on restart.':'Unused approvals resume after restart or update on this demo account. Stop entries to cancel.')))return;
+  if(arm&&!confirm((real?'Arm MT5 REAL MONEY for Gold and Bitcoin? ':'Arm MT5 DEMO for Gold and Bitcoin? ')+(options.profile==='superficial'?'Superficial Mode, 2m + 3m confirmation. ':'Standard. ')+(zones?'Experimental. The three-day replay lost money. Adaptive zones adds confirmed pullback entries, variable stops and quick 1–1.25R or 1.5–5R targets with protected holds up to 3 hours. ':adaptive?'Experimental adaptive TP 1.5R / 2R, protected holds up to 300s. ':'Original exits. ')+'Positions per group: Gold '+options.count+', Bitcoin '+options.btc_count+'. '+(options.loss_brake?'30-minute pause after 3 losing batches. ':'')+(options.triangle?'M2 triangle fallback enabled. ':'')+options.sizing+' sizing, '+(options.max_lot??'automatic')+' per position, '+'group cap in lots: Gold '+marketSizing(options,'XAUUSDm').group_lots+', Bitcoin '+marketSizing(options,'BTCUSDm').group_lots+', '+(instantData.demo.fixed_usd?usdSummary(instantData.demo.fixed_usd)+' ':options.group_risk_percent+'% group equity risk, '+(options.demo_budget?options.demo_budget+'% elevated daily budget replacing the standard guard for Instant Scalp only. ':options.daily_risk_percent+'% daily guard subject to account limit. '))+'Cooldowns Gold '+options.gold_pause+'s, Bitcoin '+options.btc_pause+'s. '+(options.gold_share==null?'Shared budget. ':'Gold '+options.gold_share+'%, Bitcoin '+(100-options.gold_share)+'%. ')+(options.auto_reduce?'Smaller groups at minimum lots allowed. ':'Full groups only. ')+options.day_limit+' daily position attempts. Gold batches: '+batches.XAUUSDm+'. Bitcoin batches: '+batches.BTCUSDm+'. Both markets may open positions at the same time. '+(real?'Live approvals expire on restart.':'Unused approvals resume after restart or update on this demo account. Stop entries to cancel.')))return;
   const approval=arm&&real?reviewRealScalper('Instant',options.account):{confirm:'DEMO'};
   if(!approval)return;
   instantGeneration++;instantPending=true;drawInstantMode();
@@ -3586,7 +3628,7 @@ function drawHub(h,research){
   const exposed=h.positions?.length||h.orders?.some(o=>o.blocks_aurum!==false);
   setText('hubAccount',!h.connected?'MT5 disconnected':mt5Label(h.account_type)+' · '+h.account+' · '+[h.main,!!h.scalp,d.armed].filter(Boolean).length+' active');
   setText('hubGate',!local?'Arming requires the host’s private HTTPS link and matching Tailscale sign-in.':h.training?.blocks_entries?'Training in progress. Open Scalp and Instant positions stay managed. New entries wait until training finishes.':!h.updated?'Waiting for current broker inventory':busy?'Entry hold · '+(h.pending||'Instant')+' awaiting broker reconciliation':exposed?'Gold / Bitcoin · '+h.positions.length+' positions · '+h.orders.length+' pending · Instant checks each market':h.orders?.length?'Manual pending orders are independent · one Instant batch per market':'Gold and Bitcoin clear · one Instant batch per market');
-  setText('hubLimits',h.demo_risk?.cap?'Separate demo budgets · Account safety '+h.demo_risk.cap+'% · Main and Scalp risk per entry '+h.risk+'% · Instant attempts '+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—'):'Main & Scalp · '+h.risk+'% risk per entry. Account · '+h.daily+'% standard daily limit. Instant · '+(d.demo_budget?d.demo_budget+'% elevated daily budget · ':'')+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—')+' daily attempts.');
+  setText('hubLimits',h.fixed_usd?usdSummary(h.fixed_usd):h.demo_risk?.cap?'Separate demo budgets · Account safety '+h.demo_risk.cap+'% · Main and Scalp risk per entry '+h.risk+'% · Instant attempts '+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—'):'Main & Scalp · '+h.risk+'% risk per entry. Account · '+h.daily+'% standard daily limit. Instant · '+(d.demo_budget?d.demo_budget+'% elevated daily budget · ':'')+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—')+' daily attempts.');
   const reasons=[h.main_reason||'Waiting for strategy data.',h.scalp?h.scalp_reason||'Waiting for the next M1 signal.':h.access?.enabled?'Ready for the selected M1 strategy.':'Enable Scalp in Controls first.',d.conflict||d.message||'Waiting for broker data.'];
   const labels=[(h.symbols||[]).join(' · ')||'Active strategy','XAUUSDm · BTCUSDm · '+(h.scalp||scalpVariant.value),(d.profile==='superficial'?'Superficial Mode · ':'')+'Gold × '+d.count+' · Bitcoin × '+(d.btc_count??d.count)+' per group'];
   for(let i=0;i<3;i++){
