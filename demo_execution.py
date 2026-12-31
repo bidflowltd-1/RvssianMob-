@@ -1,6 +1,6 @@
-"""Optional, session-only demo execution of existing admitted M1 signals."""
+"""Optional, session-only execution of existing admitted M1 signals."""
 import time
-from broker import ScalpQuoteWait
+from broker import ScalpQuoteWait, check_scalper
 from scalp import STRATEGIES, COMPRESSION, DAILY_LIMIT, allowed_variants
 
 MAGIC=526042
@@ -44,7 +44,7 @@ def route(broker,account,feed,variant,armed_at,state,save,log):
 
 
 def run(adapter,account,feed,variant,armed_at,state,save,log):
-    adapter.check_demo(account)
+    real=check_scalper(adapter,account,True,'Scalp')
     if (feed.get('account'),feed.get('server'))!=account or feed.get('stale') or not -2<=time.time()-feed.get('sampled_at',0)<=3:
         return 'Waiting for a fresh feed from the selected account.'
     report=feed.get('scalp') or {}
@@ -74,11 +74,13 @@ def run(adapter,account,feed,variant,armed_at,state,save,log):
         log('scalp_demo_intent',dict(strategy=key,symbol=adapter.symbol,bar=plan['time'],request=request))
     result=adapter.execute(plan['direction'],abs(plan['entry']-plan['stop']),
         state['risk_percent'],state['daily_limit'],state['max_lots'],MAGIC,
-        dry_run=False,plan=plan,expected_account=account,before_submit=reserve,scalp_demo=True)
+        dry_run=False,plan=plan,expected_account=account,before_submit=reserve,scalp_demo=True,
+        **(dict(equity_drawdown_limit=state['equity_drawdown_limit'],
+                equity_drawdown_disarm=state['equity_drawdown_disarm']) if real else {}))
     attempt=state.get('scalp_last_attempt',{}).get(identifier)
     if attempt:
         attempt.update(status='MT5 deal recorded.' if result.get('deal') else 'Order submitted. Fill unconfirmed.',
                        order=result.get('order'),deal=result.get('deal'))
         save()
     log('scalp_demo_result',dict(strategy=key,**result))
-    return 'Demo order submitted.'
+    return 'Real-money order submitted.' if real else 'Demo order submitted.'

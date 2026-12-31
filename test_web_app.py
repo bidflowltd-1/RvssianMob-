@@ -26,6 +26,51 @@ class WebAppTests(unittest.TestCase):
         cls.thread.join()
         server.TOKEN=cls.token
 
+    @patch.object(server,'premium',return_value=True)
+    def test_live_scalpers_require_independent_fresh_review(self,paid):
+        import time
+        headers={'X-Admin-Token':server.TOKEN,'Content-Type':'application/json','Origin':self.url}
+        def post(route,**body):
+            with urlopen(Request(self.url+'/api/'+route,json.dumps(body).encode(),headers)) as resp:
+                return json.load(resp)
+        a=dict(account=42,server='Live',currency='USD',account_type='real',is_demo=False,
+               connected=True,trade_allowed=True)
+        snapshot=dict(connection='connected',account=a,main_checked_at=time.monotonic())
+        state=dict(server.DEFAULT,live=False,armed=False)
+        key='Live:42'
+        review=['USD']+[state[k] for k in server.SCALPER_LIMITS]
+        observer=Mock()
+        observer.read.return_value={}
+        with patch.multiple(server,state=state,snapshot=snapshot,broker=Mock(),instant_observer=observer,
+                scalp_access=Mock(return_value=dict(enabled=True,account=key)),instant_demo_arm={},
+                instant_demo_status={},demo_arm={},scalper_sessions={},log=Mock(),write_state=Mock(),
+                signal_journal=Mock(),training_status={'status':'completed'},restart_required=False):
+            plan=dict(account=key,variant='daily')
+            with self.assertRaises(HTTPError):post('scalp-demo',**plan)
+            plan.update(confirm='REAL Scalp',real_review=review)
+            state['live']=True
+            with self.assertRaises(HTTPError):post('scalp-demo',**plan)
+            state['live']=False
+            post('scalp-demo',**plan)
+            self.assertEqual(set(server.scalper_sessions),{'Scalp'})
+            batch=dict(account=key,count=2,batches=dict(XAUUSDm=5,BTCUSDm=10),armed=True,real_review=review)
+            for confirm in ('DEMO','REAL Scalp'):
+                with self.assertRaises(HTTPError):post('instant-demo',confirm=confirm,**batch)
+            batch.update(confirm='REAL Instant')
+            with self.assertRaises(HTTPError):post('instant-demo',demo_budget=3,confirm_budget='DEMO-3',**batch)
+            snapshot['main_checked_at']-=30
+            with self.assertRaises(HTTPError):post('instant-demo',**batch)
+            snapshot['main_checked_at']=time.monotonic()
+            self.assertTrue(post('instant-demo',**batch)['armed'])
+            self.assertNotIn('instant_demo_resume',state)
+            post('instant-demo',armed=False)
+            self.assertTrue(server.demo_arm)
+            self.assertFalse(server.instant_demo_arm)
+            post('instant-manage',account=key,confirm='REAL Instant',real_review=review)
+            self.assertFalse(server.instant_demo_arm)
+            server.verify_scalper_sessions(dict(a,account=99))
+            self.assertFalse(server.scalper_sessions or server.demo_arm)
+
     def test_size_preview_worker_read_only_and_expiry(self):
         from test_instant_demo import Adapter,ACCOUNT,NOW
         adapter=Adapter()

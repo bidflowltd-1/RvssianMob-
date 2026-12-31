@@ -392,6 +392,20 @@ def demo_cash(status,net,own,risk_percent,bot_limit,account_limit,reserved,extra
     return min(cash,available)
 
 
+def check_scalper(adapter, account, entry=False, engine=None):
+    """Only an explicitly scoped engine adapter can authorize real execution."""
+    if getattr(adapter,'live_engine',None) not in ('Scalp','Instant'):
+        adapter.check_demo(account)
+        return False
+    if engine and adapter.live_engine!=engine:
+        raise RuntimeError('Wrong engine for this approval.')
+    status=adapter.status()
+    if ((status['account'],status['server'])!=account or status.get('account_type')!='real'
+            or not adapter.real_authority(status,entry)):
+        raise RuntimeError('Missing or stale real-money approval for '+adapter.live_engine+'.')
+    return True
+
+
 class MT5Broker:
     def __init__(self,symbol='XAUUSDm'):
         if symbol not in SUPPORTED_SYMBOLS:
@@ -424,6 +438,7 @@ class MT5Broker:
         adapter.demo_cap=getattr(self,'demo_cap',None)
         adapter.entry_gate=getattr(self,'entry_gate',None)
         adapter.real_authority=getattr(self,'real_authority',None)
+        adapter.live_engine=getattr(self,"live_engine",None)
         adapter.symbol=symbol
         return adapter
     def bars(self,count=H1_HISTORY,checkpoint=None):
@@ -510,7 +525,7 @@ class MT5Broker:
         if scalp_demo:
             if not plan or self.symbol not in SUPPORTED_SYMBOLS or plan.get('symbol','XAUUSDm')!=self.symbol:
                 raise RuntimeError('Scalp requires a matching market setup.')
-            self.check_demo(expected_account)
+            check_scalper(self,expected_account,True,'Scalp')
             validate_scalp_tick(tick,plan,direction)
         elif tick.ask-tick.bid>atr*rules['max_spread_atr']:raise RuntimeError('Current spread exceeds the active strategy limit.')
         cap=None
@@ -579,7 +594,7 @@ class MT5Broker:
         check_cost(cash)
         request=dict(action=m.TRADE_ACTION_DEAL,symbol=self.symbol,volume=volume,type=side,
                      price=entry,sl=stop,tp=target,deviation=deviation,magic=magic,
-                     comment='Aurum scalp demo' if scalp_demo else 'Aurum pattern' if plan else 'Aurum structure')
+                     comment=('Aurum scalp live' if status.get('account_type')=='real' else 'Aurum scalp demo') if scalp_demo else 'Aurum pattern' if plan else 'Aurum structure')
         request['type_filling']=select_filling(m,symbol,allow_return=True)
         if dry_run:
             if before_submit:before_submit(request)
@@ -593,7 +608,7 @@ class MT5Broker:
                     or not final_status['connected'] or not final_status['trade_allowed']):
                 raise RuntimeError('MT5 account or order permissions changed during order checking.')
             self.verify_real_authority(final_status,entry=True)
-            if scalp_demo:self.check_demo(expected_account)
+            if scalp_demo:check_scalper(self,expected_account,True,'Scalp')
             if reprice:
                 check_cost(min(cash,available_cash(final_status)))
             if self.occupied(expected_account if not dry_run else None):raise RuntimeError('A position or pending order appeared during order checking.')
@@ -652,8 +667,8 @@ class MT5Broker:
         orders=m.orders_get(symbol=self.symbol)
         if positions is None or orders is None:
             raise RuntimeError('Cannot verify open positions and pending exits.')
-        if scalp_demo:self.check_demo(expected_account)
-        tag='Aurum scalp demo' if scalp_demo else 'Aurum pattern'
+        if scalp_demo:check_scalper(self,expected_account,engine='Scalp')
+        tag=('Aurum scalp live' if status.get('account_type')=='real' else 'Aurum scalp demo') if scalp_demo else 'Aurum pattern'
         owned=[p for p in positions if p.magic==magic and p.comment.startswith(tag)]
         if not owned:return []
         from scalp import HOLD
@@ -715,7 +730,7 @@ class MT5Broker:
             if ((current['account'],current['server'])!=expected_account or not current['trade_allowed']
                     or not current['connected'] or current.get('account_type')!=status.get('account_type') or current['is_demo']!=status['is_demo']):
                 raise RuntimeError('Account changed before timed exit submission.')
-            if scalp_demo:self.check_demo(expected_account)
+            if scalp_demo:check_scalper(self,expected_account,engine='Scalp')
             result=m.order_send(request)
             if result is None or result.retcode not in (m.TRADE_RETCODE_DONE,m.TRADE_RETCODE_DONE_PARTIAL,m.TRADE_RETCODE_PLACED):
                 raise RuntimeError(f'Timed exit rejected: {result}')

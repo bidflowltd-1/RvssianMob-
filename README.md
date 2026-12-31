@@ -7,7 +7,13 @@ The Aurum v0.33.1 desktop preview is available as `AurumSetup.exe`. Ask the Auru
 1. On a 64-bit Windows PC, install your broker's official **MetaTrader 5** terminal and sign in to your intended account. The tested broker setup uses Exness and the `XAUUSDm` and `BTCUSDm` symbols.
 2. Run **AurumSetup.exe**, then open **Aurum** from the Windows Start menu. If Aurum does not find MT5, click **Select MT5 terminal** and choose `terminal64.exe`.
 3. Click **Open dashboard**. On the first visit, use **Copy dashboard token** in the launcher and paste it into the private dashboard at `http://127.0.0.1:8765`. Keep this token private.
-4. Verify the MT5 account type, server, login and symbols in Overview. A live connection can still be in paper mode or disarmed. Main can send real-money orders when broker mode is selected and Main is armed. Engine Hub arming, Scalp, Instant Scalp and Chart Studio order approvals remain restricted to practice accounts. The installer starts with the bots disarmed.
+4. Verify the MT5 account type, server, login and symbols in Overview. A live connection can still be in paper mode or disarmed. Main can send real-money orders when broker mode is selected and Main is armed. Use each scalper’s Controls page for real trading. Engine Hub quick arming and Chart Studio approvals remain practice-only. The installer starts with the bots disarmed.
+
+### Real Scalp and Instant Scalp
+
+Stop Main entries and turn off Main broker mode. Open the engine’s Controls page, check the selected MT5 server and login, strategy, sizing and limits, then type **REAL Scalp** or **REAL Instant** when prompted. Both engines can be armed separately. Existing access and exposure checks still apply. Instant needs a hedging account. Gold entries require a current news calendar outside the blackout. Instant group risk cannot exceed the account risk percentage. Elevated demo budgets are unavailable.
+
+Stopping entries leaves exit management active for matching owned trades. Restart, disconnect, account change or loss of trading permissions ends the live session. Monitor positions in MT5 and use the exit-only control to resume management without new entries. Reapprove any new batches. Real orders can lose money, including with experimental adaptive exits.
 
 ### Main account checks
 

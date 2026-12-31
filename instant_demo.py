@@ -1,10 +1,10 @@
-"""Dedicated Instant Scalp DEMO broker executor. Never permits a real account.
+"""Instant Scalp broker executor. Real accounts require a scoped adapter.
 Called only by the existing serial MT5 owner; no independent MT5 connection.
 """
 from math import ceil, floor, isfinite, isclose
 import time
 import instant_zones as zones
-from broker import select_filling, pending_blockers, demo_day
+from broker import check_scalper, check_equity_drawdown, select_filling, pending_blockers, demo_day
 from instant_scalp import HORIZON, MID_HOLD, RUNNER_HOLD, RUNNER_TARGET, RUNNER_THRESHOLD, EXTRA_COST_R
 
 MAGIC = 526043
@@ -41,13 +41,14 @@ class QuoteUnavailable(RuntimeError):
 def identity(account):
     return f"{account[1]}:{account[0]}"
 
-def guard(adapter, account):
-    adapter.check_demo(account)
+def guard(adapter, account, entry=False):
+    real=check_scalper(adapter,account,entry,'Instant')
+    mode=adapter.mt5.ACCOUNT_TRADE_MODE_REAL if real else adapter.mt5.ACCOUNT_TRADE_MODE_DEMO
     a = adapter.mt5.account_info()
     if (not a or (a.login, a.server) != account
-            or a.trade_mode != adapter.mt5.ACCOUNT_TRADE_MODE_DEMO
+            or a.trade_mode != mode
             or a.margin_mode != adapter.mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING):
-        raise RuntimeError("Instant Scalp requires the same MT5 hedging demo account.")
+        raise RuntimeError("Instant Scalp requires the same MT5 hedging account.")
     return a
 
 def inventory(adapter):
@@ -188,7 +189,7 @@ def checked_send(adapter, account, request, reserve, verify, entry=False, before
     verify()
     # Persist a per-child intent before the only ambiguous native call.
     if before_send:before_send()
-    guard(adapter,account)
+    guard(adapter,account,entry)
     result=m.order_send(request)
     if (not entry and request.get("position") and result is not None
             and result.retcode==getattr(m,"TRADE_RETCODE_POSITION_CLOSED",10036)
@@ -650,7 +651,7 @@ def demo_cap(state,account):
 
 
 def risk_totals(adapter,state,account):
-    cap=demo_cap(state,account)
+    cap=None if getattr(adapter,"live_engine",None)=="Instant" else demo_cap(state,account)
     if cap is None:
         net,markets=daily_totals(adapter)
         return net,markets,{}
@@ -818,7 +819,10 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
     demo_policy(demo_budget,gold_pause,btc_pause)
     now=time.time() if now is None else now
     if adapter.symbol not in CONTRACTS:raise RuntimeError("Unsupported Instant symbol.")
-    a=guard(adapter,account)
+    a=guard(adapter,account,True)
+    real=getattr(adapter,'live_engine',None)=='Instant'
+    if real and (demo_budget is not None or group_risk_percent>state['risk_percent']):
+        raise RuntimeError('Live group risk cannot exceed account risk. Demo budgets are unavailable.')
     if type(count) is not int or not 1<=count<=MAX_GROUP:
         raise RuntimeError("Invalid Instant group size.")
     try:
@@ -932,7 +936,10 @@ def run(adapter,account,candidate,armed,count,state,save,log,now=None,max_lot=No
         target=price_round(worst+direction*target_r*abs(worst-stop),info,buy)
         if not extension and not quick:hold=zones.LIMIT if zone_plan else ADAPTIVE_LIMIT
     realized,totals,split=risk_totals(adapter,state,account)
+    if real:
+        check_equity_drawdown(adapter.status(),realized,state['equity_drawdown_limit'],state['equity_drawdown_disarm'])
     inputs=size_inputs(adapter,a,state,info,side,worst,stop,realized)
+    if real:inputs['maximum']=min(inputs['maximum'],state['max_lots'])
     inputs['market_totals']=totals
     if split:
         inputs.update(split,bot_reserved=reserved)

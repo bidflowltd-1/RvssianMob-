@@ -1,5 +1,7 @@
 """Local MT5 worker and mobile admin dashboard. Run on the same Windows PC as MT5."""
 from __future__ import annotations
+from copy import copy
+from broker import check_scalper
 import argparse
 import gzip
 from functools import lru_cache
@@ -45,14 +47,14 @@ from instant_scalp import choose_candidate, PROFILES, Observer as InstantObserve
 signal_journal=SignalJournal()
 host_started_at=time.time()
 instant_demo_arm={}
-instant_demo_status={'armed':False,'message':'Demo entries off.','open':0,'stop_reason':None,'stopped_at':None,'last_entry_wait':None,'last_entry_wait_at':None}
+instant_demo_status={'armed':False,'message':'Entries off.','open':0,'stop_reason':None,'stopped_at':None,'last_entry_wait':None,'last_entry_wait_at':None}
 demo_arm={}
 legacy_recovery={}
 VERSION='0.32.10-account-preview'
 
 def instant_conflict():
     if state.get('live') and not state.get('hub_demo'):
-        return 'Aurum Main broker orders are enabled. Use Main Demo in Engine Hub.'
+        return 'Aurum Main broker orders are enabled. Turn off Main broker mode before arming Instant.'
     if demo_arm and not demo_arm.get('account'):
         return 'Regular Aurum Scalp MT5 demo account is unverified.'
     return None
@@ -60,7 +62,7 @@ def instant_conflict():
 def hub_wait(adapter,account):
     """Only the serial broker worker reads MT5. No delayed signal is queued."""
     key=instant_demo.identity(account)
-    adapter.check_demo(account)
+    check_scalper(adapter,account)
     groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
     if any(g.get('outstanding') or g.get('status')!='complete' for g in groups):
         return 'Waiting for Instant positions or order confirmation.'
@@ -68,7 +70,7 @@ def hub_wait(adapter,account):
     protected=(pending.get('order'),) if pending else ()
     def inventory():
         positions,orders=instant_demo.entry_portfolio(adapter,account,protected)
-        if positions and instant_demo.demo_cap(state,account):
+        if positions and not getattr(adapter,'live_engine',None) and instant_demo.demo_cap(state,account):
             positions=instant_demo.verified_demo_positions(adapter,positions,account)
         return positions,orders
     positions,orders=inventory()
@@ -89,7 +91,7 @@ def hub_wait(adapter,account):
                         or any(d.symbol!=pending['symbol'] or not 0<d.volume<float('inf') for d in linked)
                         or abs(sum(d.volume for d in ins)-sum(d.volume for d in outs))>1e-8):
                     return 'Waiting for full broker closure confirmation.'
-            adapter.check_demo(account)
+            check_scalper(adapter,account)
             positions,orders=inventory()
             if not positions and not orders:
                 del state['hub_receipts'][key]
@@ -102,6 +104,57 @@ def hub_wait(adapter,account):
 
 # Real execution approval is local to this running worker. Never restore it from disk.
 real_session = {}
+scalper_sessions = {}
+SCALPER_LIMITS=('risk_percent','daily_limit','max_lots','equity_drawdown_limit','equity_drawdown_disarm')
+
+
+def review_scalper(engine,body,a):
+    if a.get('account_type')!='real':
+        if not a.get('is_demo') or body.get('real_review') is not None:
+            raise ValueError('Check the connected MT5 account type.')
+        return None
+    key=instant_demo.identity((a.get('account'),a.get('server')))
+    if (not all(real_identity(a)) or a.get('is_demo') or body.get('account')!=key
+            or snapshot.get('connection')!='connected' or not a.get('connected') or not a.get('trade_allowed')
+            or not 0<=time.monotonic()-snapshot.get('main_checked_at',-100)<=15):
+        raise ValueError('Refresh the trade-enabled real account before confirming.')
+    if state.get('live') or state.get('hub_demo'):
+        raise ValueError('Stop Main entries and turn off Main broker order mode first.')
+    limits=[state.get(k) for k in SCALPER_LIMITS]
+    if (any(type(x) not in (int,float) or not 0<x<=cap for x,cap in zip(limits,(1,1,100,5)))
+            or type(limits[-1]) is not bool or body.get('confirm')!='REAL '+engine
+            or body.get('real_review')!=[a['currency'],*limits]):
+        raise ValueError('Review current real-money limits and confirm '+engine+'.')
+    return real_identity(a)
+
+
+def scoped_broker(engine,account):
+    # Keep the shared broker, Main and Chart Studio outside this grant.
+    identity=scalper_sessions.get(engine)
+    if not identity or (identity[1],identity[0])!=account:return broker
+    arm=demo_arm if engine=='Scalp' else instant_demo_arm
+    def allowed(status,entry=False):
+        return bool(status.get('connected') and status.get('trade_allowed')
+                    and scalper_sessions.get(engine)==identity==real_identity(status)
+                    and (not entry or (arm.get('real')==identity and arm.get('account')==account
+                                       and not state.get('live') and not state.get('hub_demo'))))
+    adapter=copy(broker)
+    adapter.live_engine=engine
+    adapter.real_authority=allowed
+    adapter.demo_cap=None
+    return adapter
+
+
+def verify_scalper_sessions(status):
+    for engine,identity in list(scalper_sessions.items()):
+        if status.get('trade_allowed') and status.get('connected') and identity==real_identity(status):continue
+        del scalper_sessions[engine]
+        if engine=='Instant' and instant_demo_arm.get('real'):
+            stop_instant('Real account or permissions changed. Review Instant again.')
+        if engine=='Scalp' and demo_arm.get('real'):
+            demo_arm.clear()
+            snapshot['demo_status']='Real account or permissions changed. Review Scalp again.'
+
 
 def real_identity(a):
     return (a.get('server'),a.get('account'),a.get('account_type'),a.get('currency'))
@@ -143,10 +196,8 @@ def validate_main_request(body,settings,a,age):
                 or body.get('real_review')!=[a.get('currency')]+[settings.get(k) for k in keys]):
             raise ValueError('Review the current account and saved risk settings before arming.')
 
-def hub_gate(adapter,account,magic,stage,result=None):
-    if not account:raise RuntimeError('Missing execution account.')
-    key=instant_demo.identity(account)
-    if stage in ('limit','check') and adapter.symbol=='XAUUSDm' and NEWS_BLACKOUT_ENABLED and real_session.get('identity'):
+def check_entry_news(adapter,stage):
+    if stage in ('limit','check') and adapter.symbol=='XAUUSDm' and NEWS_BLACKOUT_ENABLED and (real_session.get('identity') or scalper_sessions):
         status=adapter.status()
         if status.get('account_type')=='real':
             from live_brain import calendar
@@ -161,6 +212,15 @@ def hub_gate(adapter,account,magic,stage,result=None):
                 raise RuntimeError('Gold entry blocked. A current news calendar is required.')
             if news.in_blackout(now):
                 raise RuntimeError('Gold entry blocked by the news calendar.')
+
+def hub_gate(adapter,account,magic,stage,result=None):
+    if not account:raise RuntimeError('Missing execution account.')
+    key=instant_demo.identity(account)
+    try:check_entry_news(adapter,stage)
+    except RuntimeError as exc:
+        if magic!=demo.MAGIC:raise
+        from broker import ScalpQuoteWait
+        raise ScalpQuoteWait(str(exc)) from exc
     if stage=='limit':
         return min(result,instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else result
     if stage in ('received','unsent'):
@@ -195,7 +255,7 @@ def hub_gate(adapter,account,magic,stage,result=None):
     reason=hub_wait(adapter,account)
     if reason:raise RuntimeError(reason)
     if stage=='reserve':
-        adapter.check_demo(account)
+        check_scalper(adapter,account)
         pending=dict(magic=magic,symbol=adapter.symbol,time=time.time())
         state.setdefault('hub_receipts',{})[key]=pending
         write_state()
@@ -239,7 +299,16 @@ def update_size_cache(account):
     if size_interest.get(key,0)<now or now-size_cache.get(key,{}).get('at',0)<2:return
     items={}
     try:
-        a=instant_demo.guard(broker,account)
+        def preview_account():
+            if (snapshot.get('account') or {}).get('account_type')!='real':
+                return instant_demo.guard(broker,account)
+            # Read only. Never issue an execution grant for a size preview.
+            a=broker.mt5.account_info()
+            if (not a or (a.login,a.server)!=account or a.trade_mode!=broker.mt5.ACCOUNT_TRADE_MODE_REAL
+                    or a.margin_mode!=broker.mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING):
+                raise RuntimeError('A matching MT5 hedging account is required.')
+            return a
+        a=preview_account()
         markets=instant_observer.read().get('markets',{})
         realized=None
         positions,_=instant_demo.portfolio(broker)
@@ -263,6 +332,8 @@ def update_size_cache(account):
                     stop=instant_demo.price_round(entry-direction*distance,info,not buy)
                     worst=entry+direction*(10*float(info.point)+.10*distance)
                     estimates.append(instant_demo.size_inputs(ad,a,state,info,m.ORDER_TYPE_BUY if buy else m.ORDER_TYPE_SELL,worst,stop,realized))
+                    if (snapshot.get('account') or {}).get('account_type')=='real':
+                        estimates[-1]['maximum']=min(estimates[-1]['maximum'],state['max_lots'])
                 inputs=max(estimates,key=lambda x:x['loss_per_lot'])
                 groups=state.get('instant_demo_ledger',{}).get(key,{}).get('groups',[])
                 reserved,own=sum(manual_risk.values()),manual_risk[symbol]
@@ -278,7 +349,7 @@ def update_size_cache(account):
                 inputs.update(market_totals=totals,reserved_risk=reserved,own_reserved=own)
                 items[symbol]=dict(inputs=inputs,stamp=sample['stamp'])
             except Exception:continue
-        instant_demo.guard(broker,account)
+        preview_account()
     except Exception:items={}
     size_cache.clear()
     size_cache[key]=dict(at=now,items=items)
@@ -469,7 +540,7 @@ def approve_instant_batch(account,approval,batches=1):
         raise ValueError('No matching completed batch is awaiting approval.')
     a=snapshot.get('account') or {}
     if ((a.get('account'),a.get('server'))!=account or snapshot.get('connection')!='connected'
-            or not a.get('connected') or not a.get('is_demo') or not a.get('trade_allowed')
+            or not a.get('connected') or not (a.get('is_demo') or instant_demo_arm.get('real')==real_identity(a)) or not a.get('trade_allowed')
             or not premium(account) or instant_conflict() or restart_required or update_lock.locked()
             or training_status['status'] in ('queued','running')):
         raise ValueError('Matching trade-enabled Premium demo account and idle host required.')
@@ -582,7 +653,9 @@ def instant_daily_guard(account,options):
 def instant_status():
     a=snapshot.get('account') or {}
     account=(a.get('account'),a.get('server'))
-    report=dict(instant_demo_status,host_started_at=host_started_at,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
+    report=dict(instant_demo_status,real_account=a.get('account_type')=='real',
+                real_exits=scalper_sessions.get('Instant')==real_identity(a),live_group_limit=state.get('risk_percent'),
+                host_started_at=host_started_at,armed=bool(instant_demo_arm),count=instant_demo_arm.get('count',3),
                 budget=None,recent=[],open=None,performance=None,timing=None,exposure=None,hub_receipt=False,conflict=instant_conflict(),max_lot=instant_demo_arm.get("max_lot"))
     if all(account):
         prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
@@ -712,7 +785,7 @@ def instant_modes(research):
                 except (sqlite3.Error,ValueError,TypeError):pass
     return dict(research,demo=demo,history_training=history,adaptive_exit_review=adaptive_review,decisions=decisions,holds=holds,
                 history_warning=archive.problem if archive else None,
-                live={'available':False,'reason':'Instant Scalp cannot send real-money orders.'})
+                live={'available':demo.get('real_account',False)})
 
 def instant_fill_events():
     # Read a bounded local tail; no account records leave the host.
@@ -732,12 +805,15 @@ def instant_fill_events():
 
 def process_instant(account):
     # Called exclusively by the MT5 worker under lock. Disarm on account changes.
+    active=scoped_broker('Instant',account)
     candidate=None
     if instant_demo_arm and instant_demo_arm['account']!=account:
-        stop_instant('Account changed; Instant demo disarmed.')
+        stop_instant('Account changed; Instant disarmed.')
         instant_demo_status['open']=0
     if instant_demo_arm and not instant_demo_arm.get('resume_pending') and not premium(account):
         stop_instant('Premium unavailable. New entries off. Managing existing positions.')
+    if active is broker and (snapshot.get('account') or {}).get('account_type')=='real' and not instant_demo_arm:
+        return
     if not instant_demo_arm and instant_demo.identity(account) not in state.get('instant_demo_ledger',{}):
         return
     try:
@@ -760,14 +836,14 @@ def process_instant(account):
                     message=str(exc)[:180]
                     if info.get('message')!=message:log('instant_demo_legacy_recovery_wait',message)
                     legacy_recovery[key]=dict(status='waiting',message=message,retry_at=now+15)
-        active={instant_demo.group_symbol(g) for g in groups if g.get('outstanding') or g.get('status')!='complete'}
+        active_symbols={instant_demo.group_symbol(g) for g in groups if g.get('outstanding') or g.get('status')!='complete'}
         legacy=instant_fill_events() if any('receipts' not in g and g.get('status')!='complete' for g in groups) else None
         managed=0
         stale=[]
         deferred=[]
-        for symbol in sorted(active):
+        for symbol in sorted(active_symbols):
             try:
-                managed+=instant_demo.manage(broker.for_symbol(symbol),account,state,write_state,log,legacy_events=legacy)
+                managed+=instant_demo.manage(active.for_symbol(symbol),account,state,write_state,log,legacy_events=legacy)
             except instant_demo.QuoteUnavailable:
                 stale.append(symbol)
             except instant_demo.TrailDeferred as exc:
@@ -787,7 +863,7 @@ def process_instant(account):
         if not instant_demo_arm:
             # A past timeout remains in the audit log, but no longer describes an active blocker.
             if had_receipt_wait and not any(g.get('status')!='complete' for g in groups):
-                instant_demo_status['message']='Previous Instant order receipt verified. Demo entries remain off; arm Demo to resume.'
+                instant_demo_status['message']='Previous Instant order receipt verified. Entries remain off. Review controls to resume.'
             return
         closing=[instant_demo.group_symbol(g) for g in groups if g.get('status')=='verifying_close']
         if closing:
@@ -803,7 +879,7 @@ def process_instant(account):
             if not instant_observer or not premium(account):
                 instant_demo_status['message']='Saved batches paused. Waiting for Instant and matching Premium access.'
                 return
-            instant_demo.guard(broker,account)
+            instant_demo.guard(active,account)
             resumed=time.time()
             instant_demo_arm.update(at=resumed)
             for lane in instant_demo_arm['permissions'].values():lane['at']=resumed
@@ -813,7 +889,7 @@ def process_instant(account):
         conflict=instant_conflict()
         if conflict:raise RuntimeError(conflict)
         if restart_required:
-            raise RuntimeError('Restart active; Instant demo disarmed.')
+            raise RuntimeError('Restart active; Instant disarmed.')
         if training_blocks_entries():
             instant_demo_status['message']=TRAINING_WAIT.replace('open positions','open Instant positions')
             signal_journal.receipt(key,instant_demo_status['message'])
@@ -825,16 +901,16 @@ def process_instant(account):
             for lane in instant_demo_arm['permissions'].values():
                 lane['at']=max(lane['at'],time.time())
             return
-        instant_demo.guard(broker,account)
+        instant_demo.guard(active,account)
         signal_journal.receipt(key)
         if state.get('hub_receipts',{}).get(key):
-            wait=hub_wait(broker,account)
+            wait=hub_wait(active,account)
             if wait:
                 instant_demo_status['message']=wait
                 return
         profile=instant_demo_arm.get('profile','standard')
         if set(instant_demo_arm.get('permissions',{}))!=set(instant_demo.CONTRACTS):
-            raise RuntimeError('Missing market allowances. Confirm demo batches before trading.')
+            raise RuntimeError('Missing market allowances. Confirm batches before trading.')
         last_symbol=instant_demo.group_symbol(groups[-1]) if groups else None
         messages=[]
         # One serial worker. Re-read the second market after the first broker call.
@@ -858,7 +934,7 @@ def process_instant(account):
             research=(instant_observer.read_execution() if isinstance(instant_observer,InstantObserver)
                       else instant_observer.read() if instant_observer else {})
             if research.get('enabled') or research.get('batch'):
-                raise RuntimeError('Paper batch active; Instant demo disarmed.')
+                raise RuntimeError('Paper batch active; Instant disarmed.')
             scoped={name:{symbol:research[name][symbol]} if symbol in research.get(name,{}) else {}
                     for name in ('candidates','markets')}
             selected_at=time.time()
@@ -898,7 +974,11 @@ def process_instant(account):
                         checkpoint_batches()
                 write_state()
             try:
-                message=instant_demo.run(broker.for_symbol(symbol),account,candidate,
+                market=active.for_symbol(symbol)
+                if instant_demo_arm.get('real'):
+                    try:check_entry_news(market,'limit')
+                    except RuntimeError as exc:raise instant_demo.EntryWait(str(exc)) from exc
+                message=instant_demo.run(market,account,candidate,
                     armed,market_count(instant_demo_arm,symbol),state,save_attempt,log,profile=profile,
                     independent=True,adaptive=instant_demo_arm.get('adaptive',False),zone_plan=zones,entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
                     group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'),
@@ -942,8 +1022,10 @@ def process_instant(account):
             else:signal_journal.finish(key,candidate,instant_demo_status.get('message','Order check ended.'))
 
 def process_demo(account):
+    active=scoped_broker('Scalp',account)
     a=broker.mt5.account_info()
-    if not a or a.trade_mode!=broker.mt5.ACCOUNT_TRADE_MODE_DEMO or (a.login,a.server)!=account:
+    mode=broker.mt5.ACCOUNT_TRADE_MODE_REAL if active is not broker else broker.mt5.ACCOUNT_TRADE_MODE_DEMO
+    if not a or a.trade_mode!=mode or (a.login,a.server)!=account or bool(demo_arm.get('real')) and active is broker:
         demo_arm.clear()
         return
     if demo_arm and (demo_arm['account']!=account or not scalp_access().get('enabled')):
@@ -956,17 +1038,17 @@ def process_demo(account):
         positions=broker.mt5.positions_get(symbol=symbol)
         if positions is None:raise RuntimeError(f'Cannot verify {symbol} exposure.')
         if any(p.magic==demo.MAGIC for p in positions):
-            for result in broker.for_symbol(symbol).close_expired_patterns(demo.MAGIC,account,scalp_demo=True):
+            for result in active.for_symbol(symbol).close_expired_patterns(demo.MAGIC,account,scalp_demo=True):
                 log('scalp_demo_exit',result)
     if demo_arm:
         if training_blocks_entries():
             snapshot['demo_status']=TRAINING_WAIT.replace('open positions','open Scalp positions')
             return
-        wait=hub_wait(broker,account)
+        wait=hub_wait(active,account)
         if wait:
             snapshot['demo_status']=wait
             return
-        snapshot['demo_status']=demo.route(broker,account,live_feed.read(),demo_arm['variant'],
+        snapshot['demo_status']=demo.route(active,account,live_feed.read(),demo_arm['variant'],
                                          demo_arm['at'],state,write_state,log)
     elif training_blocks_entries():
         snapshot['demo_status']=TRAINING_WAIT
@@ -1503,6 +1585,9 @@ def service_instant_cycle():
     if not status['connected']:raise RuntimeError('Cannot verify MT5 connection.')
     with lock:
         pair=(status['account'],status['server'])
+        verify_scalper_sessions(status)
+        if instant_demo_arm and not instant_demo_arm.get('real') and status.get('account_type')=='real':
+            stop_instant('Demo approvals cannot transfer to real accounts.')
         if instant_demo_arm.get('link_paused') or instant_demo_arm.get('resume_pending'):
             if pair!=instant_demo_arm['account'] or not status.get('is_demo') or not status.get('trade_allowed'):
                 stop_instant('Reconnect requires the same trade-enabled MT5 demo account.')
@@ -1515,8 +1600,9 @@ def service_instant_cycle():
                 for lane in instant_demo_arm['permissions'].values():
                     lane['at']=max(lane['at'],instant_demo_arm['at'])
                 if restored_link:log('instant_link_restored','Rechecking permissions, exposure and receipts before new signals.')
-        if state.get('hub_receipts',{}).get(instant_demo.identity(pair)) and status.get('is_demo') and status['trade_allowed']:
-            hub_wait(broker,pair)
+        if state.get('hub_receipts',{}).get(instant_demo.identity(pair)) and status['trade_allowed']:
+            receipt_broker=scoped_broker('Scalp',pair)
+            if status.get('is_demo') or receipt_broker is not broker:hub_wait(receipt_broker,pair)
         process_instant(pair)
         if studio.items:
             try:
@@ -1766,6 +1852,7 @@ def worker(symbol,stop=None):
                 demo_arm.clear()
                 studio.clear()
                 real_session.clear()
+                verify_scalper_sessions({})
                 paused=pause_instant_link(exc)
                 waiting_for_terminal=broker is None and instant_demo_arm.get('resume_pending')
                 if not paused and not waiting_for_terminal and (instant_demo_arm or instant_demo_status.get('open')):
@@ -2142,6 +2229,7 @@ class Handler(BaseHTTPRequestHandler):
                     last=state.get('scalp_last_attempt',{}).get(key)
                     if last:settings['scalp_last_attempt']={key:last}
                 self.reply(200,{'runtime':dict(snapshot,real_exits=real_authority(snapshot.get('account') or {}),
+                              scalp_real_exits=scalper_sessions.get('Scalp')==real_identity(snapshot.get('account') or {}),
                               main_fresh=0<=time.monotonic()-snapshot.get('main_checked_at',-100)<=15,uno_paper=uno_paper_status(),scalp=scalp_access(),demo_variant=demo_arm.get('variant'),
                               member_paper_main=bool(paired_controls(snapshot.get('account')).get('main')),
                               training={'status':training_status.get('status'),'message':training_status.get('message')},
@@ -2215,7 +2303,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200,{'remembered':action=='start'})
                 return
             # Dashboard authorization is checked above. Verify the mobile identity again on every write.
-            protected = self.path in ('/api/demo-risk','/api/demo-review','/api/studio','/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
+            protected = self.path in ('/api/scalp-manage','/api/instant-manage','/api/demo-risk','/api/demo-review','/api/studio','/api/instant-pause-market','/api/flow','/api/instant-settings','/api/instant-history','/api/instant-next-batch')
             protected |= self.path in ('/api/instant-demo','/api/hub-main') and body.get('armed') is True
             protected |= self.path=='/api/settings' and (body.get('armed') is True or body.get('live') is True)
             protected |= self.path=='/api/scalp-demo' and body.get('variant') is not None
@@ -2268,13 +2356,25 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ('/api/instant-size','/api/instant-scalp','/api/instant-settings','/api/instant-history') and not premium():
                 self.reply(403,{'error':'Instant Scalp requires active Premium.'})
                 return
+            if self.path in ('/api/instant-manage','/api/scalp-manage'):
+                with lock:
+                    a=snapshot.get('account') or {}
+                    engine='Instant' if self.path=='/api/instant-manage' else 'Scalp'
+                    identity=review_scalper(engine,body,a)
+                    eligible=(not instant_demo_arm and premium() if engine=='Instant'
+                              else not demo_arm and scalp_access().get('enabled'))
+                    if not identity or not eligible:
+                        raise ValueError('Verify access and stop '+engine+' entries first.')
+                    scalper_sessions[engine]=identity
+                    self.reply(200,{'managed':True})
+                return
             if self.path=='/api/instant-size':
                 with lock:
                     a=snapshot.get('account') or {}
                     account=(a.get('account'),a.get('server'))
-                    if (not all(account) or not a.get('is_demo') or not a.get('connected') or snapshot.get('connection')!='connected'
+                    if (not all(account) or not (a.get('is_demo') or a.get('account_type')=='real') or not a.get('connected') or snapshot.get('connection')!='connected'
                             or body.get('account')!=instant_demo.identity(account)):
-                        raise ValueError('Connect the matching MT5 demo account for sizing.')
+                        raise ValueError('Connect the matching MT5 account for sizing.')
                     prefs=state.get('instant_demo_preferences',{}).get(instant_demo.identity(account),{})
                     options=instant_sizing(body,prefs)
                     options.update(instant_risk_settings(body,prefs))
@@ -2284,7 +2384,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not instant_observer:raise ValueError('Research worker unavailable.')
                 with lock:
                     if restart_required:raise ValueError('Aurum is restarting for an update.')
-                    if body.get('enabled') is not False:raise ValueError('Instant Scalp supports MT5 Demo and locked MT5 Live only. Internal research runs automatically.')
+                    if body.get('enabled') is not False:raise ValueError('Use the Instant execution controls. Internal research runs automatically.')
                     self.reply(200,instant_modes(instant_observer.control(False,body.get('count'))))
                 return
             if self.path in ('/api/instant-demo','/api/hub-main','/api/instant-settings','/api/instant-history','/api/instant-next-batch'):
@@ -2292,8 +2392,9 @@ class Handler(BaseHTTPRequestHandler):
                     if self.path=='/api/instant-next-batch':
                         a=snapshot.get('account') or {}
                         account=(a.get('account'),a.get('server'))
+                        real=review_scalper('Instant',body,a)
                         if (not all(account) or body.get('account')!=instant_demo.identity(account)
-                                or body.get('confirm')!='DEMO' or not isinstance(body.get('approval'),str)):
+                                or real!=instant_demo_arm.get('real') or (not real and body.get('confirm')!='DEMO') or not isinstance(body.get('approval'),str)):
                             raise ValueError('Confirm the matching demo account and completed batch.')
                         approve_instant_batch(account,body['approval'],body.get('batches',1))
                         self.reply(200,instant_status())
@@ -2301,8 +2402,8 @@ class Handler(BaseHTTPRequestHandler):
                     if self.path in ('/api/instant-settings','/api/instant-history'):
                         a=snapshot.get('account') or {}
                         account=(a.get('account'),a.get('server'))
-                        if not all(account) or not a.get('is_demo') or not a.get('connected') or snapshot.get('connection')!='connected' or body.get('account')!=instant_demo.identity(account):
-                            raise ValueError('Connect the matching MT5 demo account first.')
+                        if not all(account) or not (a.get('is_demo') or (self.path=='/api/instant-settings' and a.get('account_type')=='real')) or not a.get('connected') or snapshot.get('connection')!='connected' or body.get('account')!=instant_demo.identity(account):
+                            raise ValueError('Connect the matching MT5 account first.')
                         if not premium(account):
                             self.reply(403,{'error':'Instant Scalp requires active Premium.'});return
                         if self.path=='/api/instant-history':
@@ -2321,9 +2422,11 @@ class Handler(BaseHTTPRequestHandler):
                             training_status.update(status='queued',message=message)
                             self.reply(202,dict(status='queued',message=message,busy=True,kind=kind))
                             return
-                        if instant_demo_arm:raise ValueError('Disarm Instant Demo before saving settings.')
+                        if instant_demo_arm:raise ValueError('Disarm Instant before saving settings.')
                         if restart_required or update_lock.locked():raise ValueError('Wait for the update to complete.')
                         options=instant_settings(body,account)
+                        if a.get('account_type')=='real' and options['demo_budget'] is not None:
+                            raise ValueError('Elevated demo budgets are unavailable on real accounts.')
                         save_instant_settings(account,options)
                         log('instant_demo_settings',dict(account=instant_demo.identity(account),**options))
                         self.reply(200,instant_status())
@@ -2351,21 +2454,24 @@ class Handler(BaseHTTPRequestHandler):
                         self.reply(200,{'armed':state['armed']})
                         return
                     if not body['armed']:
-                        stop_instant('Demo entries off; existing owned demo positions remain protected.',blocked=False)
+                        stop_instant('Instant entries off. Existing owned positions retain broker protection.',blocked=False)
                     else:
                         if not premium():
                             self.reply(403,{'error':'Instant Scalp requires active Premium.'})
                             return
-                        if instant_demo_arm:raise ValueError('Disarm Instant Demo before changing settings or rearming.')
+                        if instant_demo_arm:raise ValueError('Disarm Instant before changing settings or rearming.')
                         count=body.get('count')
                         a=snapshot.get('account') or {}
                         account=(a.get('account'),a.get('server'))
                         options=instant_settings(body,account)
-                        if body.get('confirm')!='DEMO' or type(count) is not int or not 1<=count<=instant_demo.MAX_GROUP:
+                        real=review_scalper('Instant',body,a)
+                        if real and (options['demo_budget'] is not None or options['group_risk_percent']>state['risk_percent']):
+                            raise ValueError('Use standard daily limits and group risk at or below account risk.')
+                        if (not real and body.get('confirm')!='DEMO') or type(count) is not int or not 1<=count<=instant_demo.MAX_GROUP:
                             raise ValueError('Confirm demo mode and select a valid group size.')
-                        if (snapshot.get('connection')!='connected' or not a.get('connected') or not a.get('is_demo')
+                        if (snapshot.get('connection')!='connected' or not a.get('connected') or not (real or a.get('is_demo'))
                                 or body.get('account')!=instant_demo.identity(account) or not instant_observer or not broker):
-                            raise ValueError('Connect the matching MT5 demo account first.')
+                            raise ValueError('Connect the matching MT5 account first.')
                         if training_status['status'] in ('queued','running') or restart_required or update_lock.locked():
                             raise ValueError('Wait for training or restart.')
                         conflict=instant_conflict()
@@ -2390,10 +2496,13 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError(guard['reason'])
                         permissions=market_permissions(body.get('batches'),time.time())
                         save_instant_settings(account,options)
-                        instant_demo_arm.update(account=account,at=time.time(),permissions=permissions,adaptive=adaptive,zones=zones,persistent=True,**options)
+                        instant_demo_arm.update(account=account,at=time.time(),permissions=permissions,adaptive=adaptive,zones=zones,persistent=not real,**options)
+                        if real:
+                            instant_demo_arm['real']=real
+                            scalper_sessions['Instant']=real
                         save_batches()
                         signal_journal.arm(instant_demo.identity(account),options['profile'],instant_demo_arm['at'],zones=zones)
-                        instant_demo_status.update(message='Demo requested; checking matching hedging account and new signals.',stop_reason=None,stopped_at=None,last_entry_wait=None,last_entry_wait_at=None)
+                        instant_demo_status.update(message='Checking matching hedging account and new signals.',stop_reason=None,stopped_at=None,last_entry_wait=None,last_entry_wait_at=None)
                     self.reply(200,instant_status())
                 return
             if self.path in ('/api/member-control','/api/member-permit'):
@@ -2434,9 +2543,9 @@ class Handler(BaseHTTPRequestHandler):
                     variant=body.get('variant')
                     if variant is None:
                         demo_arm.clear()
-                        snapshot['demo_status']='Demo entries off.'
+                        snapshot['demo_status']='Entries off.'
                     else:
-                        if state.get('live') and not state.get('hub_demo'):raise ValueError('Use Main Demo in Engine Hub.')
+                        if state.get('live') and not state.get('hub_demo'):raise ValueError('Turn off Main broker order mode first.')
                         access=scalp_access()
                         if not access.get('enabled') or access.get('account')!=body.get('account'):
                             raise ValueError('Enable Scalp for the connected account first.')
@@ -2444,10 +2553,16 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError('Select a strategy and wait for training or restart.')
                         a=snapshot['account']
                         account=(a['account'],a['server'])
-                        try:broker.check_demo(account)
-                        except Exception as exc:raise ValueError(str(exc))
+                        real=review_scalper('Scalp',body,a)
+                        if not real:
+                            try:broker.check_demo(account)
+                            except Exception as exc:raise ValueError(str(exc))
                         if update_lock.locked():raise ValueError('Update in progress.')
+                        demo_arm.clear()
                         demo_arm.update(account=account,variant=variant,at=time.time())
+                        if real:
+                            demo_arm['real']=real
+                            scalper_sessions['Scalp']=real
                         snapshot['demo_status']='Waiting for a new completed minute.'
                     self.reply(200,{'variant':demo_arm.get('variant')})
                 return
@@ -2487,6 +2602,8 @@ class Handler(BaseHTTPRequestHandler):
                 with lock:
                     changes={}
                     current=snapshot.get('account') or {}
+                    if (demo_arm.get('real') or instant_demo_arm.get('real')) and set(body).intersection(SCALPER_LIMITS):
+                        raise ValueError('Stop live scalpers before changing account limits.')
                     validate_main_request(body,state,current,time.monotonic()-snapshot.get('main_checked_at',-100))
                     if 'expected_main' in body:
                         expected = [current.get('server'), current.get('account'), current.get('account_type'), state['live']]
@@ -2495,7 +2612,7 @@ class Handler(BaseHTTPRequestHandler):
                     if state.get('hub_demo') and state.get('live') and body.get('live') is True:
                         raise ValueError('Stop Main Demo in Engine Hub before switching execution mode.')
                     if (instant_demo_arm or demo_arm) and (body.get('live') is True or (body.get('armed') is True and body.get('live',state['live']) is True)):
-                        raise ValueError('Disarm Instant MT5 demo first and stop Scalp, or use Main Demo in Engine Hub.')
+                        raise ValueError('Stop Instant and Scalp before enabling Main broker mode.')
                     if 'appearance' in body:
                         if body['appearance'] not in ('ambient','classic'):raise ValueError('Choose Ambient or Classic.')
                         changes['appearance']=body['appearance']
@@ -2553,7 +2670,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/strategies':
                 with lock:
                     demo_arm.clear()
-                    if instant_demo_arm:stop_instant('Strategy changed; Instant demo disarmed.')
+                    if instant_demo_arm:stop_instant('Strategy changed; Instant disarmed.')
                     state['armed']=False
                     state['live']=False
                     write_state()
@@ -2564,7 +2681,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/strategies/rollback':
                 with lock:
                     demo_arm.clear()
-                    if instant_demo_arm:stop_instant('Strategy changed; Instant demo disarmed.')
+                    if instant_demo_arm:stop_instant('Strategy changed; Instant disarmed.')
                     state['armed']=False
                     state['live']=False
                     write_state()
@@ -2575,7 +2692,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/strategies/activate':
                 with lock:
                     demo_arm.clear()
-                    if instant_demo_arm:stop_instant('Strategy changed; Instant demo disarmed.')
+                    if instant_demo_arm:stop_instant('Strategy changed; Instant disarmed.')
                     state['armed']=False
                     state['live']=False
                     write_state()
@@ -2597,6 +2714,7 @@ def load_market(symbol):
     STATE_FILE=market_dir/'state.json'
     LOG_FILE=market_dir/'events.jsonl'
     state=DEFAULT|json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else DEFAULT.copy()
+    scalper_sessions.clear()
     real_session.clear()
     state.update(armed=False,live=False,hub_demo=None)
     state['paper_positions']=list(state.get('paper_positions') or [])
