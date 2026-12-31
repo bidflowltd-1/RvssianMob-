@@ -4,7 +4,7 @@ Run the setup EXE once for your Windows account. It installs Aurum, a private Py
 
 ## Always-on PC
 
-1. Close any previous Aurum host. Run setup and choose **Host on this PC**. Use **Check for conflicts** if an old session still owns port 8765 or 8790.
+1. Close any previous Aurum host. Run setup and choose **Host on this PC**. Use **Check for conflicts** if an old session still owns port 8765 or 8790. The conflict check names the process and PID holding each port.
 2. If your broker's MT5 is already installed, open it and sign in. Otherwise **Install MT5** offers the MetaQuotes installer. Vendor setup, Windows approval and account sign-in are separate. Use **Select MT5 terminal** if you have multiple terminals.
 3. Choose **Start host**. With no terminal open, Aurum waits. Check the engine version, broker, last four digits and quote status before using the trading dashboard. Main and Scalp start disarmed. Unused Instant Demo approvals resume on the same verified demo account after a new signal. Choose Stop entries to cancel them. Use **Copy dashboard token** to sign in. Keep this token private.
 4. **Member dashboard** is local with demo billing. Pair a local member using the code under MT5 connection with both engines disarmed. Pairing does not authorise live orders.
