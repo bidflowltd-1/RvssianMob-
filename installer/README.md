@@ -34,7 +34,7 @@ Windows Installed apps removes managed desktop releases and shortcuts. It retain
 
 ## Developer verification
 
-From a clean checkout on Windows x64, use Python 3.12 with MetaTrader5 and NumPy installed, Git and the .NET Framework 4.x compiler. Run the build script from the same revision as the application.
+From a clean checkout on Windows x64, use Python 3.12 with MetaTrader5, NumPy and tzdata installed, Git and the .NET Framework 4.x compiler. The packaged runtime includes tzdata so news-calendar ZoneInfo lookups work offline on Windows. Run the build script from the same revision as the application.
 
     python installer/build_installer.py --repo . --out dist/Aurum-Desktop-1.1-x64.exe
 

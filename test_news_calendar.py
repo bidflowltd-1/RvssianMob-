@@ -1,11 +1,14 @@
 """News blackout windows, fail-safe behaviour and causal timestamps."""
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from news_calendar import (DEFAULT_CALENDAR, NewsCalendar, classify_family,
+from news_calendar import (DEFAULT_CALENDAR, ET, NewsCalendar, classify_family,
                            failsafe_windows, load_csv, parse_stamp)
 
 
@@ -61,6 +64,30 @@ class BlackoutWindowTests(unittest.TestCase):
             time=ts('2025-01-29 19:00'), name='FOMC rate decision', family='fomc',
             impact='high', currency='USD', source='test')])
         self.assertFalse(later.in_blackout(ts('2025-01-15 13:50')))
+
+
+class EasternTimezoneTests(unittest.TestCase):
+    def test_news_calendar_loads_america_new_york(self):
+        self.assertEqual(str(ET), 'America/New_York')
+        winter = datetime(2025, 1, 15, 13, 30, tzinfo=timezone.utc).astimezone(ET)
+        summer = datetime(2025, 6, 11, 12, 30, tzinfo=timezone.utc).astimezone(ET)
+        self.assertEqual((winter.hour, winter.minute, winter.utcoffset().total_seconds()), (8, 30, -5 * 3600))
+        self.assertEqual((summer.hour, summer.minute, summer.utcoffset().total_seconds()), (8, 30, -4 * 3600))
+
+    def test_eastern_zone_loads_from_tzdata_when_system_database_is_absent(self):
+        try:
+            import tzdata  # noqa: F401
+        except ImportError:
+            self.skipTest('tzdata is not installed')
+        env = os.environ.copy()
+        env['PYTHONTZPATH'] = ''
+        subprocess.check_call(
+            [sys.executable, '-c',
+             'from news_calendar import ET; from datetime import datetime, timezone; '
+             'assert str(ET)=="America/New_York"; '
+             'local=datetime(2025,1,15,13,30,tzinfo=timezone.utc).astimezone(ET); '
+             'assert (local.hour, local.minute)==(8, 30)'],
+            cwd=Path(__file__).resolve().parent, env=env)
 
 
 class FailSafeTests(unittest.TestCase):
