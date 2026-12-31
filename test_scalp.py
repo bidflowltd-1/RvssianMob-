@@ -20,6 +20,7 @@ class ScalpTests(unittest.TestCase):
         rows.extend([{'closed': day, 'net_r': -99},{'closed': day-21*DAY,'net_r': -99}])
         result=daily_review({'fib-balanced': rows, 'fib-deep': []},day)
         self.assertEqual(result['preferred'],'fib-balanced')
+        self.assertEqual(result['allowed'],['fib-balanced'])
         self.assertEqual(result['variants']['fib-balanced']['net_r'],12)
 
     def test_m1_replay_charges_spread_and_checks_stop_first(self):

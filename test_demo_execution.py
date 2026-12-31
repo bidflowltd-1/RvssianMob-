@@ -48,6 +48,11 @@ class DemoChecks(unittest.TestCase):
         self.report['review']['preferred']=None
         self.attempt()
         self.assertFalse(self.m.sent)
+    def test_compression_overlay_can_enter_when_daily_preferred_is_empty(self):
+        self.report['review']=dict(preferred=None,allowed=['compression-retest'])
+        self.report['signals']={'compression-retest':self.plan}
+        self.attempt()
+        self.assertEqual(len(self.m.sent),1)
     def test_stale_and_spread(self):
         self.m.tick.time=3599
         with self.assertRaises(RuntimeError):self.attempt()

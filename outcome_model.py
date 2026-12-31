@@ -1,6 +1,6 @@
 """Learn target-before-stop probabilities only after trade outcomes mature."""
 from math import exp, log, sqrt
-from patterns import PatternMemory,candle_shape,required_rate
+from patterns import MIN_MATCHES, PatternMemory,candle_shape,required_rate
 
 MAX_HOLD = 24
 EXTRA_COST_R = .02
@@ -154,10 +154,15 @@ def learn_setups(candles, setups, lookback, retest=False, symbol=None):
         # noisier probability. Fall back to the causal baseline instead.
         decision_probability = probability if model_quality else baseline
         probability_floor = baseline
+        # A thin similar-pattern sample is incomplete evidence, not a veto.
+        # Once 20 independent matches exist, the original rate and net-return
+        # checks still decide. History, recent costs and baseline probability
+        # remain hard gates either way.
+        pattern_ready = bool(pattern['qualified'] or pattern.get('matches', 0) < MIN_MATCHES)
         checks = dict(history=resolved>=MIN_RESOLVED and stats['scored']>=MIN_SCORED_FORECASTS,
                       model_quality=model_quality,
                       costs=stats['expectancy_r'] is not None and stats['expectancy_r']>0,
-                      probability=decision_probability>=probability_floor,patterns=pattern['qualified'])
+                      probability=decision_probability>=probability_floor,patterns=pattern_ready)
         blocking = ('history','costs','probability','patterns')
         blocked_by=next((key for key in blocking if not checks[key]),None)
         reason = 'Target-before-stop model qualifies this setup.'
@@ -167,8 +172,10 @@ def learn_setups(candles, setups, lookback, retest=False, symbol=None):
             reason = 'Recent raw setups have non-positive average return after assumed costs.'
         elif decision_probability < probability_floor:
             reason = 'Target-before-stop probability is below the recent baseline.'
-        elif not pattern['qualified']:
+        elif not pattern_ready:
             reason = pattern['reason']
+        elif not pattern['qualified']:
+            reason = 'Similar-pattern evidence is still thin; history, costs and baseline probability qualify this setup.'
         elif not model_quality:
             reason = 'Target-before-stop baseline qualifies this setup; the online model has not beaten that baseline.'
         forecasts.append(dict(probability=probability, baseline=baseline, resolved=resolved,

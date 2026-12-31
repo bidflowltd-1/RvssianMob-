@@ -1,7 +1,7 @@
 """Optional, session-only demo execution of existing admitted M1 signals."""
 import time
 from broker import ScalpQuoteWait
-from scalp import STRATEGIES, COMPRESSION, DAILY_LIMIT
+from scalp import STRATEGIES, COMPRESSION, DAILY_LIMIT, allowed_variants
 
 MAGIC=526042
 OPTIONS=(*STRATEGIES,COMPRESSION,'daily')
@@ -15,14 +15,15 @@ def route(broker,account,feed,variant,armed_at,state,save,log):
     analysis=feed.get('scalp') or {}
     markets=analysis.get('markets',{})
     if not markets:return analysis.get('status') or 'Waiting for matching candle analysis.'
-    if variant=='daily' and not any((r.get('review') or {}).get('preferred') for r in markets.values()):
+    if variant=='daily' and not any(allowed_variants((r.get('review') or {})) for r in markets.values()):
         return 'Daily review has no qualified strategy yet. Check each market below.'
     reason=None
     last=state.get('scalp_last_market',{}).get(identity)
     for symbol in (SYMBOLS[::-1] if last==SYMBOLS[0] else SYMBOLS):
         report=markets.get(symbol) or {}
-        key=(report.get('review') or {}).get('preferred') if variant=='daily' else variant
-        plan=report.get('signals',{}).get(key)
+        keys=allowed_variants(report.get('review')) if variant=='daily' else [variant]
+        key=next((name for name in keys if report.get('signals',{}).get(name)), None)
+        plan=report.get('signals',{}).get(key) if key else None
         if not plan or plan.get('symbol')!=symbol:continue
         if plan.get('time',0)+60<=armed_at:
             reason=f'{symbol} · Setup predates arming. Waiting for the next M1 close.'
@@ -47,7 +48,11 @@ def run(adapter,account,feed,variant,armed_at,state,save,log):
     if (feed.get('account'),feed.get('server'))!=account or feed.get('stale') or not -2<=time.time()-feed.get('sampled_at',0)<=3:
         return 'Waiting for a fresh feed from the selected account.'
     report=feed.get('scalp') or {}
-    key=(report.get('review') or {}).get('preferred') if variant=='daily' else variant
+    if variant=='daily':
+        keys=allowed_variants(report.get('review'))
+        key=next((name for name in keys if report.get('signals',{}).get(name)), keys[0] if keys else None)
+    else:
+        key=variant
     if not key:return 'Daily review has no qualified strategy.'
     plan=report.get('signals',{}).get(key)
     if not plan or key not in OPTIONS[:-1] or not 1<=report.get('daily_count',0)<=DAILY_LIMIT:

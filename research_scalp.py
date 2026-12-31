@@ -5,7 +5,7 @@ from pathlib import Path
 
 from personal_strategy import summary
 from research_retests import load_market
-from scalp import DAY, COMPRESSION, STRATEGIES, daily_review, replay
+from scalp import DAY, COMPRESSION, STRATEGIES, allowed_variants, daily_review, replay
 
 
 if __name__=='__main__':
@@ -17,9 +17,9 @@ if __name__=='__main__':
     stress=replay(bars,.05)
     day=bars[0].time//DAY*DAY
     end=bars[-1].time//DAY*DAY
-    choices={d:daily_review(ledger,d)['preferred'] for d in range(day,end+DAY,DAY)}
+    choices={d:allowed_variants(daily_review(ledger,d)) for d in range(day,end+DAY,DAY)}
     selected=[trade for key,rows in ledger.items() for trade in rows
-              if trade['entry']//DAY*DAY>=day+20*DAY and choices[trade['entry']//DAY*DAY]==key]
+              if trade['entry']//DAY*DAY>=day+20*DAY and key in choices[trade['entry']//DAY*DAY]]
     selected.sort(key=lambda row:row['entry'])
     trades=[]
     for trade in selected:

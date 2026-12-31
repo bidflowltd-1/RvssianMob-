@@ -2198,7 +2198,8 @@ function renderScalpSignal(){
     const report=data?.markets?.[symbol];
     const review=report?.review;
     if(synced&&review)reviews.push([symbol,review]);
-    const key=scalpVariant.value==='daily'?review?.preferred:scalpVariant.value;
+    const dailyKeys=scalpVariant.value==='daily'?(review?.allowed|| (review?.preferred?[review.preferred]:[])):[scalpVariant.value];
+    const key=dailyKeys.find(name=>report?.signals?.[name])||dailyKeys[0]||null;
     const candidate=report?.signals?.[key];
     const plan=candidate?.symbol===symbol?candidate:null;
     let message;
@@ -2236,7 +2237,7 @@ function renderScalpSignal(){
   host.replaceChildren();
   for(const [symbol,review] of displayed){
     const rows=Object.entries(review.variants).map(([id,r])=>[scalpNames[id],r.trades,
-      r.win_rate==null?'—':(r.win_rate*100).toFixed(1)+'%',r.net_r.toFixed(2),r.meets_target?'Qualifies':'Observe']);
+      r.win_rate==null?'—':(r.win_rate*100).toFixed(1)+'%',r.net_r.toFixed(2),(r.meets_target||(review.allowed||[]).includes(id))?'Qualifies':'Observe']);
     tradeTable(host,symbol+' · Daily review · '+stamp(review.as_of)+' · '+Math.min(20,Math.max(0,review.history_days||0)).toFixed(1)+' of 20 days covered',['Strategy','Trades','Win rate','Net R','Status'],rows);
     const sessions=document.createElement('details');
     const title=document.createElement('summary');
