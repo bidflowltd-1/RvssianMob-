@@ -160,7 +160,7 @@ class WebAppTests(unittest.TestCase):
             return adapter.execute(1,1,.25,1,1,526041,dry_run=False,expected_account=pair)
         with patch.multiple(server,state=state,instant_demo_arm={'account':pair},demo_arm={}),patch.object(server,'write_state'):
             mt.account.trade_mode=2
-            with self.assertRaisesRegex(RuntimeError,'matching MT5 demo'):submit()
+            with self.assertRaisesRegex(RuntimeError,'no real-money approval'):submit()
             self.assertFalse(mt.sent)
             mt.account.trade_mode=0
             mt.history_deals_get=lambda *args,**kwargs:[]

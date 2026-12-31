@@ -76,3 +76,52 @@ class MainAuthorityTests(unittest.TestCase):
             self.assertFalse(broker.status()['trade_allowed'])
             del t.tradeapi_disabled
             self.assertFalse(broker.status()['trade_allowed'])
+
+    def test_mt5_structured_rates(self):
+        import numpy as np
+        from broker import typical_conditions_from_bars
+        from live_brain import candles_from_mt5
+        bars = np.array([(1, 100, 101, 99, 100, 500, 4, 0)] * 3,
+                        dtype=[('time','i8'),('open','f8'),('high','f8'),('low','f8'),
+                               ('close','f8'),('tick_volume','i8'),('spread','i4'),('real_volume','i8')])
+        terminal = SimpleNamespace(TIMEFRAME_M15=15, copy_rates_from_pos=lambda *args: bars,
+                                   symbol_info=lambda symbol: SimpleNamespace(point=.01))
+        self.assertEqual(typical_conditions_from_bars(bars), (2, 4))
+        candles = candles_from_mt5(SimpleNamespace(symbol='XAUUSDm', mt5=terminal))
+        self.assertEqual(len(candles), 3)
+        self.assertAlmostEqual(candles[0].spread, .04)
+
+    def test_gold_calendar_blocks(self):
+        adapter = SimpleNamespace(symbol='XAUUSDm', status=lambda: self.account)
+        with patch.object(server, 'real_session', {'identity':server.real_identity(self.account)}), \
+                patch.object(server, 'NEWS_BLACKOUT_ENABLED', True), patch('live_brain.calendar') as calendar:
+            calendar.return_value.in_blackout.return_value = True
+            with self.assertRaisesRegex(RuntimeError, 'news calendar'):
+                server.hub_gate(adapter, (42,'Server'), 526041, 'check')
+            calendar.return_value.refresh_live.side_effect = RuntimeError('Calendar failed')
+            with self.assertRaisesRegex(RuntimeError, 'Calendar failed'):
+                server.hub_gate(adapter, (42,'Server'), 526041, 'limit', 1)
+
+    def test_main_settings_handler(self):
+        import time
+        replies = []
+        h = SimpleNamespace(path='/api/settings', require_session=lambda: True, headers={},
+                            reply=lambda code, data: replies.append((code, data)))
+        def post(body, expected):
+            h.json_body = lambda: body
+            server.Handler.do_POST(h)
+            self.assertEqual(replies[-1][0], expected, replies[-1])
+        snapshot = dict(connection='connected', account=self.account, bars=500, main_checked_at=time.monotonic())
+        with patch.multiple(server, state=self.settings | {'live':False}, snapshot=snapshot,
+                            real_session={}, training_status={'status':'idle'}, member_lease={},
+                            instant_demo_arm={}, demo_arm={}), patch.object(server,'write_state'), \
+                patch.object(server,'log'), patch.object(server.mobile_controls,'desktop',return_value=True):
+            post({'live':True,'armed':True}, 400)
+            post({'live':True,'expected_main':['Server',42,'real',False]}, 200)
+            self.assertFalse(server.real_authority(self.account))
+            post({'armed':True}, 400)
+            post(self.body, 200)
+            self.assertTrue(server.real_authority(self.account, True))
+            post({'armed':False}, 200)
+            self.assertFalse(server.real_authority(self.account, True))
+            self.assertTrue(server.real_authority(self.account))

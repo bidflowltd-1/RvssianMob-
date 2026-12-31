@@ -146,6 +146,16 @@ def validate_main_request(body,settings,a,age):
 def hub_gate(adapter,account,magic,stage,result=None):
     if not account:raise RuntimeError('Missing execution account.')
     key=instant_demo.identity(account)
+    if stage in ('limit','check') and adapter.symbol=='XAUUSDm' and NEWS_BLACKOUT_ENABLED and real_session.get('identity'):
+        status=adapter.status()
+        if status.get('account_type')=='real':
+            from live_brain import calendar
+            news=calendar(DATA/'news_calendar_cache.json')
+            now=time.time()
+            if stage=='limit':
+                news.refresh_live(now)
+            if news.in_blackout(time.time()):
+                raise RuntimeError('Gold entry blocked by the news calendar.')
     if stage=='limit':
         return min(result,instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else result
     if stage in ('received','unsent'):
@@ -1701,17 +1711,22 @@ def worker(symbol,stop=None):
                                     from analyzer import Candle
                                     def _bars(raw, point):
                                         rows=[]
-                                        for bar in raw or []:
+                                        for bar in (() if raw is None else raw):
                                             rows.append(Candle(int(bar['time']), float(bar['open']), float(bar['high']),
                                                                float(bar['low']), float(bar['close']),
                                                                float(bar['spread'])*point))
                                         return rows
-                                    hourly=_bars(hourly_raw, 0.001)
-                                    four=_bars(four_raw, 0.001)
+                                    point=adapter.mt5.symbol_info(market).point
+                                    hourly=_bars(hourly_raw, point)
+                                    four=_bars(four_raw, point)
                                 brain=brain_snapshot(DATA,candles,hourly,four)
                                 snapshot['brain']=brain
                             except Exception as exc:
                                 snapshot['brain']={'error':str(exc)}
+                            if (market=='XAUUSDm' and current_status.get('account_type')=='real'
+                                    and execution_settings['live'] and execution_settings['armed']
+                                    and (not brain or 'blocks_entries' not in (brain.get('news') or {}))):
+                                raise RuntimeError('Gold entry blocked. News and strategy checks are unavailable.')
                             result=run_pattern(adapter,market_reports.get(market),account,strategy['rules'],
                                                execution_settings,write_state,
                                                lambda kind,detail:log(kind,{'strategy_id':strategy['id'],**detail}),

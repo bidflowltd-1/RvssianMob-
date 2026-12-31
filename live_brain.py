@@ -108,11 +108,14 @@ def _fit_shadow(candles, hourly, four_hourly):
 
 def candles_from_mt5(adapter, count=800):
     bars = adapter.mt5.copy_rates_from_pos(adapter.symbol, adapter.mt5.TIMEFRAME_M15, 1, count)
-    if not bars:
+    if bars is None or len(bars)==0:
         return []
+    info = adapter.mt5.symbol_info(adapter.symbol)
+    if not info or not info.point > 0:
+        raise RuntimeError('Cannot confirm broker point size.')
     rows = []
     for bar in bars:
         rows.append(Candle(int(bar['time']), float(bar['open']), float(bar['high']),
                            float(bar['low']), float(bar['close']),
-                           float(bar['spread']) * 0.001 if adapter.symbol == 'XAUUSDm' else float(bar['spread']) * 0.01))
+                           float(bar['spread']) * info.point))
     return rows

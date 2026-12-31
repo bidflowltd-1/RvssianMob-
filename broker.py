@@ -46,6 +46,9 @@ def _fresh_quote(tick):
 def _bar_value(bar, key, index):
     if isinstance(bar, dict):
         return bar.get(key)
+    if getattr(getattr(bar,'dtype',None),'names',None):
+        # MT5 stores tick_volume before spread. Convert NumPy scalars to Python.
+        return bar[key].item() if key in bar.dtype.names else None
     try:
         return bar[index]
     except Exception:
@@ -55,7 +58,7 @@ def typical_conditions_from_bars(bars):
     """Median true range and spread from already closed candles."""
     ranges, spreads = [], []
     previous_close = None
-    for bar in bars or []:
+    for bar in (() if bars is None else bars):
         high, low, close, spread = (_bar_value(bar, 'high', 2), _bar_value(bar, 'low', 3),
                                     _bar_value(bar, 'close', 4), _bar_value(bar, 'spread', 5))
         if not all(_finite(v) for v in (high, low, close)) or high < low:
