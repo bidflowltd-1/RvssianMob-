@@ -113,6 +113,7 @@ class ResearchCopyTests(unittest.TestCase):
         self.assertIn('id="lastDecision"', html)
         self.assertNotIn('<details><summary>Latest decision</summary>', html)
         self.assertIn('id="overviewRisk"', html)
+        self.assertIn('id="brainStatus"', html)
         self.assertIn('thin similar-pattern sample does not veto', html)
         self.assertIn('id="entryScores"', html)
 

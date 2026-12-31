@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from core import Bar
 from training import closed_rates,H1_HISTORY
 from math import ceil, isfinite, isclose
+from pathlib import Path
+import json
 import time
 
 SUPPORTED_SYMBOLS = {'XAUUSDm': 'XAU', 'BTCUSDm': 'BTC'}
@@ -693,6 +695,107 @@ class MT5Broker:
                 raise RuntimeError(f'Timed exit rejected: {result}')
             results.append(dict(position=int(position.ticket),order=int(result.order),deal=int(result.deal),
                                 retcode=int(result.retcode),request=request,reason=f'{count} completed M{period//60} candles elapsed.'))
+        return results
+
+    def manage_pattern_exits(self, magic, expected_account, state_path, news_flatten=False, calendar=None):
+        """Tighten broker stops, take optional partials, and flatten into news if configured.
+
+        Runs after disarm and after restart. Broker-held stops remain the hard risk limit.
+        """
+        from upgrade_defaults import EXIT_MANAGEMENT_ENABLED, EXIT_VARIANT, NEWS_TIGHTEN
+        if self.symbol != 'XAUUSDm' or not (EXIT_MANAGEMENT_ENABLED or news_flatten or NEWS_TIGHTEN):
+            return []
+        m = self.mt5
+        status = self.status()
+        if (status['account'], status['server']) != expected_account or not status['trade_allowed']:
+            raise RuntimeError('Account or trading permissions changed before exit management.')
+        positions = m.positions_get(symbol=self.symbol)
+        if positions is None:
+            raise RuntimeError('Cannot verify open positions for exit management.')
+        owned = [p for p in positions if p.magic == magic and str(p.comment).startswith('Aurum pattern')]
+        if not owned:
+            return []
+        path = Path(state_path)
+        stored = {}
+        if path.exists():
+            try:
+                stored = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, json.JSONDecodeError):
+                stored = {}
+        from breakout_exits import apply_quote, new_state, persistable, variant_config
+        results = []
+        changed = False
+        tick = m.symbol_info_tick(self.symbol)
+        if not _fresh_quote(tick):
+            raise RuntimeError('Exit management is waiting for a fresh quote.')
+        flatten = bool(news_flatten and calendar and calendar.in_blackout(time.time()))
+        tighten_news = bool(NEWS_TIGHTEN and calendar and calendar.in_blackout(time.time()))
+        for position in owned:
+            key = str(int(position.ticket))
+            side = 1 if position.type == m.ORDER_TYPE_BUY else -1
+            state = stored.get(key)
+            if not state:
+                atr = abs(float(position.price_open) - float(position.sl or position.price_open)) or 1.0
+                state = persistable(new_state(position.price_open, position.sl or position.price_open,
+                                              position.tp or position.price_open, side, atr,
+                                              position.volume, EXIT_VARIANT if EXIT_MANAGEMENT_ENABLED else 'baseline'))
+            if flatten:
+                close_side = m.ORDER_TYPE_SELL if side == 1 else m.ORDER_TYPE_BUY
+                request = dict(action=m.TRADE_ACTION_DEAL, position=int(position.ticket), symbol=self.symbol,
+                               volume=float(position.volume), type=close_side,
+                               price=float(tick.bid if side == 1 else tick.ask),
+                               deviation=20, magic=magic, comment='Aurum pattern news')
+                info = m.symbol_info(self.symbol)
+                request['type_filling'] = select_filling(m, info, allow_return=True)
+                result = m.order_send(request)
+                if result is None or result.retcode not in (m.TRADE_RETCODE_DONE, m.TRADE_RETCODE_DONE_PARTIAL, m.TRADE_RETCODE_PLACED):
+                    raise RuntimeError(f'News flatten rejected: {result}')
+                stored.pop(key, None)
+                changed = True
+                results.append(dict(position=int(position.ticket), reason='news_flatten', request=request))
+                continue
+            config = variant_config(state.get('variant') or 'baseline')
+            if tighten_news and state.get('stop') is not None:
+                # Optional tighten: pull the stop halfway toward entry while the window is active.
+                entry = state['entry']
+                state['stop'] = (state['stop'] + entry) / 2.0
+            state, actions = apply_quote(state, tick.bid, tick.ask, config)
+            stored[key] = persistable(state)
+            changed = True
+            for action in actions:
+                if action['type'] == 'modify_stop' or (tighten_news and action['type'] != 'close'):
+                    request = dict(action=getattr(m, 'TRADE_ACTION_SLTP', 6), position=int(position.ticket),
+                                   symbol=self.symbol, sl=float(state['stop']), tp=float(position.tp or 0.0),
+                                   magic=magic)
+                    check = m.order_check(request)
+                    if check is None or check.retcode not in (0, m.TRADE_RETCODE_DONE):
+                        continue
+                    result = m.order_send(request)
+                    if result is None or result.retcode not in (m.TRADE_RETCODE_DONE, m.TRADE_RETCODE_DONE_PARTIAL, m.TRADE_RETCODE_PLACED):
+                        raise RuntimeError(f'Stop modification rejected: {result}')
+                    results.append(dict(position=int(position.ticket), reason='tighten_stop', sl=state['stop']))
+                elif action['type'] == 'partial':
+                    close_side = m.ORDER_TYPE_SELL if side == 1 else m.ORDER_TYPE_BUY
+                    request = dict(action=m.TRADE_ACTION_DEAL, position=int(position.ticket), symbol=self.symbol,
+                                   volume=float(action['volume']), type=close_side,
+                                   price=float(tick.bid if side == 1 else tick.ask),
+                                   deviation=20, magic=magic, comment='Aurum pattern partial')
+                    info = m.symbol_info(self.symbol)
+                    request['type_filling'] = select_filling(m, info, allow_return=True)
+                    result = m.order_send(request)
+                    if result is None or result.retcode not in (m.TRADE_RETCODE_DONE, m.TRADE_RETCODE_DONE_PARTIAL, m.TRADE_RETCODE_PLACED):
+                        raise RuntimeError(f'Partial close rejected: {result}')
+                    results.append(dict(position=int(position.ticket), reason='partial', volume=action['volume']))
+        live_keys = {str(int(p.ticket)) for p in owned}
+        for key in list(stored):
+            if key not in live_keys:
+                stored.pop(key, None)
+                changed = True
+        if changed:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix('.tmp')
+            temporary.write_text(json.dumps(stored), encoding='utf-8')
+            temporary.replace(path)
         return results
 
 class ScalpQuoteWait(RuntimeError):

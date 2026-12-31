@@ -30,6 +30,8 @@ from training import train_hourly,closed_rates,main_history_rates,main_history_h
 from account_trades import trade_snapshot, label_live_positions
 from live_feed import LiveFeed
 from execution import choose_pattern,run_pattern,manage_paper_positions,record_paper_fill,risk_kwargs
+from live_brain import candles_from_mt5, snapshot as brain_snapshot
+from upgrade_defaults import NEWS_BLACKOUT_ENABLED, NEWS_FLATTEN
 from market_clock import read_candle_clock
 from trade_feedback import entry_feedback,sync_feedback
 from outcome_model import MIN_TARGET_PROBABILITY,training_readiness
@@ -1610,7 +1612,19 @@ def worker(symbol,stop=None):
                         broker.check_demo(account)
                     for market in SUPPORTED_SYMBOLS:
                         try:
-                            for result in broker.for_symbol(market).close_expired_patterns(state['magic'],account):
+                            adapter=broker.for_symbol(market)
+                            for result in adapter.close_expired_patterns(state['magic'],account):
+                                log('exit',{'symbol':market,'engine':'patterns',**result})
+                            news=None
+                            try:
+                                from live_brain import calendar as live_calendar
+                                news=live_calendar(DATA/'news_calendar_cache.json')
+                            except Exception:
+                                news=None
+                            for result in adapter.manage_pattern_exits(
+                                    state['magic'],account,DATA/'pattern_exit_state.json',
+                                    news_flatten=bool(NEWS_BLACKOUT_ENABLED and NEWS_FLATTEN),
+                                    calendar=news):
                                 log('exit',{'symbol':market,'engine':'patterns',**result})
                         except Exception as exc:
                             if pattern_logs.get('exit-'+market)!=str(exc):
@@ -1629,10 +1643,32 @@ def worker(symbol,stop=None):
                             if not state['armed'] and not state['live'] and paired_controls(current_status).get('main'):
                                 state.setdefault('pattern_attempts',{})
                                 execution_settings=dict(state,armed=True,live=False)
+                            brain=None
+                            try:
+                                candles=hourly=four=None
+                                if market=='XAUUSDm':
+                                    candles=candles_from_mt5(adapter)
+                                    hourly_raw=adapter.mt5.copy_rates_from_pos(market,adapter.mt5.TIMEFRAME_H1,1,80)
+                                    four_raw=adapter.mt5.copy_rates_from_pos(market,adapter.mt5.TIMEFRAME_H4,1,40)
+                                    from analyzer import Candle
+                                    def _bars(raw, point):
+                                        rows=[]
+                                        for bar in raw or []:
+                                            rows.append(Candle(int(bar['time']), float(bar['open']), float(bar['high']),
+                                                               float(bar['low']), float(bar['close']),
+                                                               float(bar['spread'])*point))
+                                        return rows
+                                    hourly=_bars(hourly_raw, 0.001)
+                                    four=_bars(four_raw, 0.001)
+                                brain=brain_snapshot(DATA,candles,hourly,four)
+                                snapshot['brain']=brain
+                            except Exception as exc:
+                                snapshot['brain']={'error':str(exc)}
                             result=run_pattern(adapter,market_reports.get(market),account,strategy['rules'],
                                                execution_settings,write_state,
                                                lambda kind,detail:log(kind,{'strategy_id':strategy['id'],**detail}),
-                                               feedback=snapshot.get('feedback'),revision=strategy['id'])
+                                               feedback=snapshot.get('feedback'),revision=strategy['id'],
+                                               brain=brain)
                             result['strategy_id']=strategy['id']
                             decisions.append(result)
                         except Exception as exc:

@@ -21,7 +21,7 @@ h1{font-size:30px;line-height:1.2;letter-spacing:-1px;font-weight:650}
 h2{font-size:18px;line-height:1.4;letter-spacing:-.35px;margin-bottom:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 h3{font-size:16px;margin:18px 0 8px}h4{margin:14px 0 6px}
 p,small,.event>div,#learningScores,#scalpSignal{color:var(--muted);line-height:1.6}
-p{margin:8px 0}small,.training-note,#tradeStatus,#engineSummary,#lastDecision,#overviewRisk{font-size:13px}
+p{margin:8px 0}small,.training-note,#tradeStatus,#engineSummary,#lastDecision,#overviewRisk,#brainStatus{font-size:13px}
 a{color:var(--gold);text-decoration:none;font-weight:550}a:hover{text-decoration:underline}
 .ico{width:19px;height:19px;flex:none;vertical-align:middle}h2 .ico,.eyebrow .ico{color:var(--gold)}
 button,input,select{color:var(--ink);background:var(--surface-inset);border:1px solid var(--line);border-radius:9px;min-height:41px;font:inherit;padding:9px 13px;max-width:100%}
@@ -477,6 +477,7 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
           <p id="tradeStatus"></p>
           <p id="lastDecision">Waiting for a confirmed structure event</p>
           <p id="overviewRisk">Waiting for remaining daily risk.</p>
+          <p id="brainStatus">News calendar, gold regime and model prediction will appear here.</p>
         </article>
         <article id="companion"><h2><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg> Aurum Scalp</h2><div id="scalpSlot"></div><p id="demoSummary"></p><a class="jump" href="#scalp">Scalp controls <svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></article>
         <article id="portfolio"><h2><svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg> Account activity</h2><p id="botPositionSummary">Waiting for MT5 positions.</p><a href="#accountTrades" class="jump">View trades <svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></article>

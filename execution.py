@@ -65,13 +65,28 @@ def choose_pattern(report,account,now=None,include_retests=False,feedback=None,r
     return chosen,chosen['signal']['why']
 
 
-def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None,feedback=None,revision=None):
+def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None,feedback=None,revision=None,brain=None):
     symbol=adapter.symbol
     chosen,reason=choose_pattern(report,account,now,rules.get('include_retests',False),feedback,revision,symbol,rules.get("motif_guards",{}).get(symbol),enabled_setups_for(rules,symbol))
     detail=dict(symbol=symbol,engine='patterns',bar=(report or {}).get('last'),
                 reason=reason,strategy_name=chosen['name'] if chosen else 'Pattern execution',
                 timeframe='M15',armed=settings['armed'],account=account[0],server=account[1],
                 execution_mode='broker' if settings['live'] else 'paper')
+    if brain:
+        detail['brain']=dict(regime=(brain.get('regime') or {}).get('label'),
+                             news=(brain.get('news') or {}).get('message'),
+                             prediction=(brain.get('model') or {}).get('prediction_net_r'),
+                             regime_mode=(brain.get('model') or {}).get('mode'))
+        blocked=None
+        try:
+            from live_brain import entry_block_reason
+            blocked=entry_block_reason(brain,symbol)
+        except Exception:
+            blocked=None
+        if blocked:
+            detail['reason']=blocked
+            detail['blocked']=True
+            return detail
     if not chosen or not settings['armed']:
         return detail
     signal=chosen['signal']
@@ -106,11 +121,23 @@ def run_pattern(adapter,report,account,rules,settings,save_state,record,now=None
         detail.update(result)
         if result.get('mode')=='paper':
             request=result['request']
-            settings.setdefault('paper_positions',[]).append(dict(
+            paper=dict(
                 symbol=symbol,direction=signal['direction'],volume=request['volume'],
                 entry=request['price'],sl=request['sl'],tp=request['tp'],
                 time=int(signal['time']),magic=settings['magic'],comment=request.get('comment','Aurum pattern'),
-                account=account[0],server=account[1],risk_budget=result.get('risk_budget')))
+                account=account[0],server=account[1],risk_budget=result.get('risk_budget'))
+            try:
+                from upgrade_defaults import EXIT_MANAGEMENT_ENABLED, EXIT_VARIANT
+                if EXIT_MANAGEMENT_ENABLED and symbol=='XAUUSDm':
+                    from breakout_exits import new_state, persistable
+                    paper['exit_state']=persistable(new_state(
+                        request['price'], request['sl'], request['tp'], signal['direction'],
+                        signal.get('atr') or abs(request['price']-request['sl']),
+                        request['volume'], EXIT_VARIANT))
+                    paper['initial_sl']=request['sl']
+            except Exception:
+                pass
+            settings.setdefault('paper_positions',[]).append(paper)
             save_state()
         record('order',detail)
     except Exception as exc:
@@ -161,10 +188,37 @@ def manage_paper_positions(broker,settings,account,save_state,record,now=None):
                 continue
             exit_price=tick.bid if direction==1 else tick.ask
             reason=None
+            try:
+                from upgrade_defaults import EXIT_MANAGEMENT_ENABLED, NEWS_BLACKOUT_ENABLED, NEWS_FLATTEN
+                if NEWS_BLACKOUT_ENABLED and NEWS_FLATTEN and str(position.get('comment','')).startswith('Aurum pattern'):
+                    from live_brain import calendar as live_calendar
+                    news=live_calendar(None)
+                    if news.in_blackout(now):
+                        reason='Paper news flatten.'
+                if (not reason and EXIT_MANAGEMENT_ENABLED and position.get('exit_state')
+                        and str(position.get('comment','')).startswith('Aurum pattern')):
+                    from breakout_exits import apply_quote, persistable, variant_config
+                    state, actions = apply_quote(position['exit_state'], tick.bid, tick.ask,
+                                                 variant_config(position['exit_state'].get('variant')))
+                    position['exit_state']=persistable(state)
+                    position['sl']=state['stop']
+                    changed=True
+                    for action in actions:
+                        if action['type']=='partial' and position['volume']>action['volume']:
+                            closed.append(dict(position,volume=action['volume'],exit=action['price'],
+                                               reason='Paper partial take-profit.',mode='paper'))
+                            record('exit',dict(symbol=symbol,engine='patterns',mode='paper',
+                                               reason='Paper partial take-profit.',paper=position,price=action['price']))
+                            position['volume']=round(position['volume']-action['volume'],8)
+                        elif action['type']=='close':
+                            reason={'stop':'Paper stop-loss.','target':'Paper take-profit.'}.get(action['reason'],'Paper exit.')
+                            exit_price=action['price']
+            except Exception:
+                pass
             if direction*(exit_price-position['sl'])<=0:
-                reason='Paper stop-loss.'
+                reason=reason or 'Paper stop-loss.'
             elif direction*(position['tp']-exit_price)<=0:
-                reason='Paper take-profit.'
+                reason=reason or 'Paper take-profit.'
             elif str(position.get('comment','')).startswith('Aurum pattern'):
                 bars=adapter.mt5.copy_rates_from_pos(symbol,adapter.mt5.TIMEFRAME_M15,1,24)
                 opened=int(position.get('time') or 0)

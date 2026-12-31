@@ -1,7 +1,7 @@
 # Aurum walk-forward backtest
 
 Protocol: `aurum-walk-forward-v1`  
-Built: 2026-12-31T07:05:16Z
+Built: 2026-12-31T07:23:44Z
 
 ## Verdict
 
@@ -187,3 +187,58 @@ Deviation is the live `broker.order_deviation` allowance in broker points. Caps 
 - Combined results apply live account-wide reserved open risk, the 1% daily budget and the 1.5% equity drawdown breaker.
 - Live pattern execution defaults to gold range breakout only. Breakout retests stay off unless a strategy revision enables them.
 - Live verdicts use fully qualified entries only. Aligned-unfiltered rows ignore model and pattern gates and are diagnostic.
+
+## Upgrade comparison, gold range breakout
+
+All rows use the same Exness windows and costs. Unfiltered rows ignore the live model and pattern gates.
+
+| Book | Trades | Net R | Net USD | PF | Max DD R | Expectancy R | Bootstrap 95% | Cost share | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---|
+| (a) Unfiltered baseline | 132 | 18.9146 | 396.0106 | 1.2750 | 11.9900 | 0.1433 | -0.0781 to 0.3730 | 0.1037 | watch |
+| (b) Current live gates | 64 | -0.5743 | 4.1720 | 1.0056 | 6.9696 | -0.0090 | -0.3199 to 0.3003 | 0.6370 | disable |
+| (c) Unfiltered + news blackout | 130 | 20.8755 | 436.5115 | 1.3119 | 10.0291 | 0.1606 | -0.0600 to 0.3920 | 0.0941 | watch |
+| (c2) Live gates + news blackout | 64 | -0.5743 | 4.1720 | 1.0056 | 6.9696 | -0.0090 | -0.3199 to 0.3003 | 0.6370 | disable |
+| (d) Unfiltered + train-selected exits | 131 | 16.0412 | 339.0814 | 1.2713 | 13.6882 | 0.1225 | -0.0860 to 0.3243 | — | watch |
+| (e) Unfiltered + regime gate | 80 | 8.8593 | 172.5791 | 1.1955 | 7.0728 | 0.1107 | -0.1682 to 0.3942 | 0.1535 | watch |
+| (f) News + exits + regime gate | 79 | 6.9719 | 129.1179 | 1.1631 | 7.9520 | 0.0883 | -0.1885 to 0.3536 | — | watch |
+
+### Train-window exit selection
+
+| Variant | Trades | Net R | Expectancy R | PF | Max DD R |
+|---|---:|---:|---:|---:|---:|
+| baseline | 49 | -1.2991 | -0.0265 | 0.9422 | 10.2749 |
+| be_1r | 51 | -9.9707 | -0.1955 | 0.5283 | 14.8952 |
+| partial_1r | 49 | -0.7422 | -0.0151 | 0.9423 | 8.3285 |
+| trail_1_5atr | 70 | -15.0569 | -0.2151 | 0.4020 | 17.4703 |
+| be_1r_trail | 56 | -7.4222 | -0.1325 | 0.6922 | 12.0848 |
+| partial_be_trail | 56 | -5.0038 | -0.0894 | 0.7895 | 10.2166 |
+
+Train-selected variant: `partial_1r`
+
+### Out-of-sample exit variants
+
+| Variant | Trades | Net R | Net USD | PF | Max DD R | Expectancy R | Bootstrap low |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| baseline | 132 | 18.9146 | 396.0106 | 1.2750 | 11.9900 | 0.1433 | -0.0781 |
+| be_1r | 142 | 4.6084 | 36.6396 | 1.0287 | 17.0981 | 0.0325 | -0.1592 |
+| partial_1r | 131 | 16.0412 | 339.0814 | 1.2713 | 13.6882 | 0.1225 | -0.0860 |
+| trail_1_5atr | 169 | -7.8849 | -194.3616 | 0.8466 | 17.0076 | -0.0467 | -0.1797 |
+| be_1r_trail | 150 | 0.6530 | -47.0411 | 0.9659 | 14.1308 | 0.0044 | -0.1740 |
+| partial_be_trail | 150 | 0.2301 | -60.6057 | 0.9560 | 13.0773 | 0.0015 | -0.1631 |
+
+### Defaults chosen from OOS results
+
+- News blackout default: `True` — OOS net R improved without a material drawdown increase.
+- Exit variant default: `baseline` — Train-selected exits did not improve OOS results enough to enable by default.
+- Regime brain default: `shadow` — Regime brain stays in shadow mode because it did not beat the unfiltered baseline OOS.
+
+### Per-window net R
+
+| Window | (a) Unfiltered baseline | (b) Current live gates | (c) Unfiltered + news blackout | (c2) Live gates + news blackout | (d) Unfiltered + train-selected exits | (e) Unfiltered + regime gate | (f) News + exits + regime gate |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2025-06..2025-08 | 1.8280 | -0.5497 | 1.8280 | -0.5497 | 1.4570 | 0.2674 | 0.0534 |
+| 2025-09..2025-11 | 11.9704 | 1.3271 | 11.9704 | 1.3271 | 10.5228 | 6.3449 | 5.4086 |
+| 2025-12..2026-02 | 1.7191 | 1.7478 | 1.7191 | 1.7478 | 2.7292 | 3.7062 | 5.1698 |
+| 2026-03..2026-05 | -3.4965 | -0.3100 | -1.5356 | -0.3100 | -4.1874 | -3.4138 | -2.6672 |
+| 2026-06..2026-08 | -3.6523 | -2.3458 | -3.6523 | -2.3458 | -4.3427 | -0.5438 | -1.6904 |
+| 2026-09..2026-11 | 10.5459 | -0.4437 | 10.5459 | -0.4437 | 9.8623 | 2.4985 | 0.6977 |

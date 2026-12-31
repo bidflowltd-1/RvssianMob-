@@ -1728,6 +1728,19 @@ function trainingBlocksEntries(training){
 function waitReason(r){
   return r.decision?.reason||(r.connection==='connected'?'Waiting for a confirmed structure event':(r.last_error||'Waiting for the trading host'));
 }
+function renderBrainStatus(r){
+  const brain=r.brain||{};
+  const news=brain.news||{};
+  const regime=brain.regime||{};
+  const model=brain.model||{};
+  const prediction=Number.isFinite(model.prediction_net_r)?model.prediction_net_r.toFixed(3)+' R':'not trained';
+  setText('brainStatus',[
+    news.message||'News calendar waiting.',
+    news.enabled?(news.active?'Blackout is blocking new gold entries.':'News blackout is armed.'):'News blackout is off.',
+    'Regime '+(regime.label||'unknown')+(regime.session?' · '+regime.session:''),
+    'Model '+(model.mode||'shadow')+' · predicted net '+prediction+(model.shadow?' · shadow only':'')
+  ].join(' · '));
+}
 function renderOverviewRisk(r){
   const risk=r.overview_risk;
   if(!risk){setText('overviewRisk','Waiting for remaining daily risk.');return;}
@@ -1755,6 +1768,7 @@ async function pollLiveControls(){
     $('mode').dataset.mode=!s.armed?'Disarmed':s.live?'Live':'Paper';
     setText('lastDecision',waitReason(r));
     renderOverviewRisk(r);
+    renderBrainStatus(r);
     setText('demoSummary',r.demo_variant?'Demo entries armed · '+(scalpNames[r.demo_variant]||'Daily review'):'Demo entries off');
     if(trainingBlocksEntries(r.training))setText('demoSummary',(r.demo_variant?'Demo entries stay armed for open Scalp positions. ':'')+'New entries wait until training finishes.');
     if($('demoState'))$('demoState').textContent=(r.demo_variant?'Demo on. ':'Demo off. ')+(r.demo_status||'Uses the selected strategy and existing risk limits.');
@@ -1863,6 +1877,7 @@ async function refresh(background=false){
   if(patterns)setText('bar',r.execution_bar?'Last M15 · '+stamp(r.execution_bar):'Waiting for current M15 analysis');
   setText('lastDecision',waitReason(r));
   renderOverviewRisk(r);
+  renderBrainStatus(r);
   const access=r.scalp;
   scalpEnabled=Boolean(access?.enabled);
   const db=$('demoScalp');
