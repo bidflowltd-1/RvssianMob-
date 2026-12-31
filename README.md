@@ -11,7 +11,7 @@ The Aurum v0.33.1 desktop preview is available as `AurumSetup.exe`. Ask the Auru
 
 ### Main account checks
 
-Connecting a real account does not grant trade authority. Verify the server, login, currency and contract symbols. Main checks history availability, account permissions, Expert Trading and the MT5 Python API. A fresh account snapshot is required within 15 seconds of selecting broker mode and again when confirming Main. Paper mode, practice-only engines and the presence of live quotes do not grant real-order approval.
+Connecting a real account does not grant trade authority. Verify the server, login, currency and contract symbols. Main checks history availability, account permissions, Expert Trading and the MT5 Python API. Real Main gold entries also require a live or cached calendar within its six-hour freshness window and outside the news blackout. A fresh account snapshot is required within 15 seconds of selecting broker mode and again when confirming Main. Paper mode, practice-only engines and the presence of live quotes do not grant real-order approval.
 
 Review the saved limits in the confirmation. Arming real Main also allows automatic management of existing matching Main pattern positions. Stopping entries does **not** close positions or end that exit management. Restarting Aurum, changing accounts, losing trade permissions or disconnecting ends the approval. Monitor any remaining positions directly in MT5. The account-specific exit files do not import prior unscoped exit history.
 

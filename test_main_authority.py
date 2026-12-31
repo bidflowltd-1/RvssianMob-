@@ -95,7 +95,17 @@ class MainAuthorityTests(unittest.TestCase):
         adapter = SimpleNamespace(symbol='XAUUSDm', status=lambda: self.account)
         with patch.object(server, 'real_session', {'identity':server.real_identity(self.account)}), \
                 patch.object(server, 'NEWS_BLACKOUT_ENABLED', True), patch('live_brain.calendar') as calendar:
-            calendar.return_value.in_blackout.return_value = True
+            import time
+            news = calendar.return_value
+            news.available = True
+            news.source = 'stale-cache'
+            news.fetched_at = time.time() - 86400
+            news.in_blackout.return_value = False
+            with self.assertRaisesRegex(RuntimeError, 'current news calendar'):
+                server.hub_gate(adapter, (42,'Server'), 526041, 'check')
+            news.source = 'cache:test'
+            news.fetched_at = time.time()
+            news.in_blackout.return_value = True
             with self.assertRaisesRegex(RuntimeError, 'news calendar'):
                 server.hub_gate(adapter, (42,'Server'), 526041, 'check')
             calendar.return_value.refresh_live.side_effect = RuntimeError('Calendar failed')

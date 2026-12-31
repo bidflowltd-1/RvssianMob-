@@ -275,6 +275,9 @@ class ExecutionTests(unittest.TestCase):
                  patch.object(server,'refresh_account_trades'),patch.object(server,'inspect',return_value=([],{})),\
                  patch.object(server.PriorityCycle,'idle',side_effect=lambda seconds:stop.set()),\
                  patch.object(server.time,'sleep',side_effect=AssertionError('Unexpected worker failure')):
+                calendar.return_value.source='cache:test'
+                calendar.return_value.available=True
+                calendar.return_value.fetched_at=time.time()
                 calendar.return_value.in_blackout.return_value=False
                 server.worker('XAUUSDm',stop=stop)
             self.assertEqual({r['symbol'] for r in self.mt5.sent},{'XAUUSDm','BTCUSDm'})

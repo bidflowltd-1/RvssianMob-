@@ -154,7 +154,12 @@ def hub_gate(adapter,account,magic,stage,result=None):
             now=time.time()
             if stage=='limit':
                 news.refresh_live(now)
-            if news.in_blackout(time.time()):
+            from news_calendar import CACHE_MAX_AGE
+            now=time.time()
+            if (not news.available or not news.source.startswith(('live+', 'cache:'))
+                    or not news.fetched_at or not 0<=now-float(news.fetched_at)<CACHE_MAX_AGE):
+                raise RuntimeError('Gold entry blocked. A current news calendar is required.')
+            if news.in_blackout(now):
                 raise RuntimeError('Gold entry blocked by the news calendar.')
     if stage=='limit':
         return min(result,instant_demo_arm.get('daily_risk_percent',instant_demo.DEFAULT_DAILY_RISK_PERCENT)) if instant_demo_arm else result
