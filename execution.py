@@ -33,9 +33,10 @@ def choose_pattern(report,account,now=None,include_retests=False,feedback=None,r
                 reasons.append(strategy['name'] + ': approved chart filter blocked entry (' + (motif or 'missing chart context') + ').')
                 continue
         assessment=signal.get('assessment') or {}
-        pattern=assessment.get('pattern') or {}
+        # assessment.qualified already includes the adaptive pattern gate.
+        # A thin match sample can qualify even when pattern.qualified is false.
         if (signal.get('direction') not in (-1,1) or not assessment.get('qualified')
-                or not pattern.get('qualified') or signal.get('side') not in ('BUY','SELL')):
+                or signal.get('side') not in ('BUY','SELL')):
             reasons.append(strategy['name']+': '+signal.get('why','Setup does not qualify.'))
             continue
         if signal.get('time')!=bar or not isfinite(signal.get('atr',0)) or signal.get('atr',0)<=0:

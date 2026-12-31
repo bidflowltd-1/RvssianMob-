@@ -16,6 +16,9 @@ STRATEGIES = {'fib-balanced': ('Balanced Fib', .50, .786),
               'fib-deep': ('Deep Fib', .618, .786)}
 COMPRESSION = 'compression-retest'
 DAILY_LIMIT = 5
+# Compression setups are rare, so the 12-trade / 57% daily rule almost never
+# selects them. Allow the variant when its own recent sample is profitable.
+COMPRESSION_MIN_TRADES = 4
 
 
 @dataclass(frozen=True)
@@ -206,4 +209,20 @@ def daily_review(ledger, day, opportunities=None):
                 [(r['entry'],r['net_r']) for r in sample])
     qualified = [key for key, review in reviews.items() if review['meets_target']]
     preferred = max(qualified,key=lambda key:reviews[key]['mean_r']) if qualified else None
-    return dict(as_of=day, preferred=preferred, variants=reviews)
+    allowed = [preferred] if preferred else []
+    compression = reviews.get(COMPRESSION) or {}
+    if (compression.get('trades', 0) >= COMPRESSION_MIN_TRADES and compression.get('net_r', 0) > 0
+            and COMPRESSION not in allowed):
+        allowed.append(COMPRESSION)
+        reviews[COMPRESSION] = dict(compression, overlay=True)
+    return dict(as_of=day, preferred=preferred, allowed=allowed, variants=reviews)
+
+
+def allowed_variants(review):
+    """Daily-review variants that may submit. Falls back to the old preferred key."""
+    review = review or {}
+    allowed = review.get('allowed')
+    if isinstance(allowed, list):
+        return [key for key in allowed if key]
+    preferred = review.get('preferred')
+    return [preferred] if preferred else []
