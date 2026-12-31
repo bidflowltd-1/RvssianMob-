@@ -69,6 +69,14 @@ class Phone(unittest.TestCase):
             stop.assert_not_called()
             self.assertEqual(server.instant_demo_arm,{'approved':5})
 
+    def test_unauthorized_post_returns_401_and_keeps_the_response_readable(self):
+        h=dict(self.h)
+        del h['X-Admin-Token']
+        for _ in range(25):
+            self.assertEqual(self.request(data={'enabled':True},headers=h)[0],401)
+            self.assertEqual(self.request(data={'enabled':True},headers={**h,'Host':'wrong'})[0],401)
+        self.flow.control.assert_not_called()
+
     def test_private_session_expiry_and_token_rotation(self):
         h=self.remember()
         h['X-Aurum-Session']='phone'

@@ -1709,10 +1709,21 @@ class Handler(BaseHTTPRequestHandler):
                 and mobile_controls.phone_session(self,TOKEN))
     def require_session(self):
         if self.authorized():return True
+        # HTTP/1.0 closes after the reply. Windows resets the socket if POST
+        # bytes are still unread, which hides the 401/503 from the client.
+        if self.command=='POST':self.discard_request_body()
         if getattr(self,'owner_lookup_delayed',False):
             self.reply(503,{'error':'Waiting for private phone identity. Retry shortly.'})
         else:self.reply(401,{'error':'Enter the admin token.'})
         return False
+    def discard_request_body(self):
+        try:length=int(self.headers.get('Content-Length','0'))
+        except ValueError:return
+        remaining=min(max(length,0),65536)
+        while remaining:
+            chunk=self.rfile.read(remaining)
+            if not chunk:break
+            remaining-=len(chunk)
     def json_body(self):
         length=int(self.headers.get('Content-Length','0'))
         if length>16384:raise ValueError('Request too large.')
