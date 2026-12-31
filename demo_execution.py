@@ -63,7 +63,8 @@ def run(adapter,account,feed,variant,armed_at,state,save,log):
     if seen.get(identifier,-1)>=plan['time']:return 'Already attempted this minute.'
     if adapter.symbol not in SYMBOLS or plan.get('symbol','XAUUSDm')!=adapter.symbol:
         raise RuntimeError('Scalp signal and broker symbol do not match.')
-    if adapter.occupied():return 'Waiting for existing market exposure to clear.'
+    occupied=adapter.occupied(account) if getattr(adapter,'demo_cap',None) else adapter.occupied()
+    if occupied:return 'Waiting for existing market exposure to clear.'
     def reserve(request):
         seen[identifier]=plan['time']
         state.setdefault('scalp_last_market',{})[identifier]=adapter.symbol

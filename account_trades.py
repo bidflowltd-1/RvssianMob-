@@ -5,7 +5,7 @@ from math import isfinite
 from types import SimpleNamespace
 from demo_execution import MAGIC as SCALP_MAGIC
 from instant_demo import MAGIC as INSTANT_MAGIC, identity
-from broker import hedging_demo,manual_entry_pending
+from broker import demo_deal_totals, hedging_demo,manual_entry_pending
 
 SYMBOLS = ('XAUUSDm','BTCUSDm')
 ORDER_TYPES = {0:'Buy',1:'Sell',2:'Buy limit',3:'Sell limit',4:'Buy stop',
@@ -99,7 +99,13 @@ def daily_realized_snapshot(deals, now, before, after, magic):
             else:
                 other+=value
         if all(map(isfinite,(net,manual,instant,other))):
-            return dict(captured_at=stamp,balance=balance,net=net,manual=manual,instant=instant,other=other)
+            row=dict(captured_at=stamp,balance=balance,net=net,manual=manual,instant=instant,other=other)
+            try:
+                _,bots,_=demo_deal_totals(deals,start,stamp)
+                row['owners']=[bots.get(key,0.) for key in (magic,SCALP_MAGIC,INSTANT_MAGIC,0)]
+            except (AttributeError,TypeError,ValueError,RuntimeError,OverflowError):
+                pass  # Keep the account guard available if ownership is incomplete.
+            return row
     except (TypeError,ValueError,AttributeError,OverflowError):
         return None
 
@@ -153,7 +159,7 @@ def trade_snapshot(mt5, magic, ledger=None, *, compute=None):
         current=mt5.account_info()
         if not current or (current.login,current.server)!=(after.login,after.server):
             raise RuntimeError('MT5 account changed during review. Waiting for a fresh snapshot.')
-    return dict(**stats,daily_realized=daily_realized_snapshot(deals,now,before,after,magic),
+    return dict(**stats,hedging_demo=hedging_demo(mt5,after),daily_realized=daily_realized_snapshot(deals,now,before,after,magic),
                 positions_updated_at=captured,updated_at=time(),account=int(after.login),
                 server=after.server,currency=after.currency,positions=open_positions,orders=pending_orders,
                 total_positions=len(positions),total_orders=len(orders),history_from=int(start.timestamp()),

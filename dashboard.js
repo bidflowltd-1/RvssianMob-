@@ -2368,7 +2368,8 @@ function drawSizeResult(id,r,o,historical=null){
   setText(id+'Risk',r.volume==null?(old?'Historical planned group stop loss: '+sizingMoney(old.estimated_stop_loss,old.currency)+' · Not a current approval.':'Stop-loss estimate unavailable without a fresh broker sample.'):
     'Planned group stop loss: '+sizingMoney(r.estimated_stop_loss,r.currency)+
     (Number.isFinite(r.requested_stop_loss)?' · Requested-size stop loss: '+sizingMoney(r.requested_stop_loss,r.currency):'')+
-    ' · Group risk budget: '+sizingMoney(r.group_risk_budget,r.currency)+' · Remaining daily budget: '+sizingMoney(r.daily_remaining,r.currency));
+    ' · Group risk budget: '+sizingMoney(r.group_risk_budget,r.currency)+' · Remaining daily budget: '+sizingMoney(r.daily_remaining,r.currency)+
+    (r.budget_scope?' · Instant remaining '+sizingMoney(r.bot_remaining,r.currency)+' · Account remaining '+sizingMoney(r.account_remaining,r.currency):''));
 }
 function sizingIdentity(o){
   return JSON.stringify([o,instantData?.demo?.account_daily_limit]);
@@ -2600,7 +2601,8 @@ function drawInstantMode(){
   }
   const btn=$('instantDemo');
   const daily=ready?demo.daily_guard:null;
-  setText('instantDailyLedger',daily?
+  setText('instantDailyLedger',daily?.unverified?daily.reason:daily?.account_cap?
+    `Instant today · Net ${daily.instant.toFixed(2)} · ${daily.remaining.toFixed(2)} of ${daily.allowance.toFixed(2)} ${daily.currency} left · Account safety ${daily.account_cap}% · ${daily.account_remaining.toFixed(2)} left including manual trades · Before open risk · UTC`:daily?
     `Account today (${daily.currency}, UTC) · Manual ${daily.manual.toFixed(2)} · Instant ${daily.instant.toFixed(2)} · Other ${daily.other.toFixed(2)} · Net ${daily.net.toFixed(2)} · ${daily.remaining.toFixed(2)} remaining before open risk · Saved limit ${daily.allowance.toFixed(2)} (${daily.percent}%)`:'');
   const armBlock=instantPending?'Request in progress.':live?'Live execution locked.':
     demo.receipt_blocked?(demo.receipt_reason||'Waiting for broker receipt verification.'):
@@ -3269,6 +3271,7 @@ const hubNames=['Main','Scalp','Instant'];
 const hubSources=['Aurum Main','Aurum Scalp','Aurum Instant Scalp'];
 hub.innerHTML='<article class="hub-top"><div class="aurum-bot compact" data-bot-host="hub"></div><div><strong id="hubAccount">Connecting to MT5…</strong><p id="hubGate" role="status">Checking account exposure</p></div><button class="hub-alert" id="hubStop">Stop all entries</button></article>'+
   '<div class="hub-stack">'+hubNames.map((name,i)=>'<article style="--accent:'+['#ecc477','#67d8c3','#9aabff'][i]+'"><div class="hub-line"><h2>Aurum '+name+'</h2><span class="hub-state" id="hs'+i+'">Checking</span></div><small id="hm'+i+'"></small><div class="hub-metric"><span id="hp'+i+'">—</span><b id="hn'+i+'">—</b></div><small id="hw'+i+'"></small><div id="hf'+i+'"></div><p id="hr'+i+'"></p><div class="hub-actions"><button id="hb'+i+'" disabled>Arm demo</button><a href="#'+['trading','scalp','instant'][i]+'">Controls →</a></div></article>').join('')+'</div>'+
+  '<article id="hubRiskPanel" hidden><h3>Demo risk budgets <small>UTC day</small></h3><p id="hubRiskSummary"></p><div class="section-toolbar"><label>Account safety limit<select id="hubCap"><option value="0">Original shared budgets</option><option value="1">Separate bots · 1% account stop</option><option value="3">Separate bots · 3% account stop</option><option value="5">Separate bots · 5% account stop</option></select></label><button id="saveHubCap" disabled>Save demo budgets</button></div><small>Each bot uses its own result. Main and Scalp use the standard daily percentage separately. Instant uses its saved daily percentage. The account stop includes manual trades and replaces the shared daily percentage in separate mode. Equity, margin, drawdown and order checks still apply. Disarm all engines and wait for no positions or orders to edit.</small></article>'+
   '<div class="hub-bottom"><article><div class="hub-line"><h2>Combined results</h2><strong id="hubNet">—</strong></div><small id="hubWindow"></small><canvas class="hub-chart" id="hubChart" height="180" width="640"></canvas><p id="hubLimits"></p></article><article><h2>Execution activity</h2><div class="hub-activity" id="hubEvents"></div></article></div><p id="hubNotice" role="status"></p>';
 let hubState=null,hubBusy=false,hubLoading=false,hubVersion=0;
 function hubResults(h){
@@ -3321,14 +3324,48 @@ function hubResults(h){
   }
   if(!list.children.length)list.textContent=h.updated?'No recent engine executions.':'Waiting for MT5 history.';
 }
+function showDemoRisk(h,local,on){
+  const panel=$('hubRiskPanel'),r=h.demo_risk;
+  if(!panel)return;
+  panel.hidden=!h.demo||!r;
+  if(panel.hidden){panel.dataset.key='';setText('hubRiskSummary','');return}
+  const select=$('hubCap'),key=JSON.stringify([h.account,r.cap]);
+  if(panel.dataset.key!==key){panel.dataset.key=key;select.value=String(r.cap||0)}
+  const locked=!local||!r.owners||hubBusy||on.some(Boolean)||h.pending||h.positions?.length||h.orders?.length;
+  select.disabled=$('saveHubCap').disabled=!!locked;
+  if(!r.owners){setText('hubRiskSummary','Waiting for verified MT5 ownership and daily history.');return}
+  const cash=n=>n.toFixed(2)+' '+h.currency;
+  const left=(pct,net)=>cash(Math.max(0,r.opening*pct/100+net));
+  const instant=h.instant.demo_budget||Math.min(r.standard,h.instant.daily_risk_percent??0.5);
+  const lines=hubNames.map((name,i)=>{
+    if(i===2&&h.instant.locked)return 'Instant · Premium locked';
+    const pct=i===2?instant:r.standard;
+    return name+' '+cash(r.owners[i])+(r.cap?' · '+left(pct,r.owners[i])+' left ('+pct+'%)':'');
+  });
+  lines.push('Manual '+cash(r.owners[3]),'Account net '+cash(r.net));
+  setText('hubRiskSummary',(r.cap?'Separate budgets · Account safety '+r.cap+'% · '+left(r.cap,r.net)+' left before open risk':'Shared daily results')+' — '+lines.join(' | '));
+}
+hub.querySelector('#saveHubCap').onclick=async()=>{
+  const h=hubState,select=$('hubCap');
+  if(hubBusy||!h?.demo_risk||select.disabled)return;
+  const cap=Number(select.value)||null;
+  if(!confirm('Demo '+h.account+' · '+(cap?'Use separate bot budgets with a shared '+cap+'% account safety stop? This replaces the existing shared daily percentage and may allow more loss.':'Return to the original shared daily budgets?')+' Today’s results still count. No bot will be armed.'))return;
+  hubBusy=true;hubVersion++;select.disabled=$('saveHubCap').disabled=true;
+  try{
+    await api('demo-risk',{account:h.account,previous:h.demo_risk.cap,cap,confirm:'DEMO-'+(cap||0)});
+    setText('hubNotice','Demo budgets saved. All engines remain disarmed.');
+  }catch(err){setText('hubNotice',err.message)}
+  finally{hubBusy=false;pollHub()}
+};
 function drawHub(h,research){
   const d=h.instant,local=(['127.0.0.1','localhost'].includes(location.hostname)||globalThis.aurumPrivateControls===true);
   const on=[h.main||h.broker,!!h.scalp,d.armed];
+  showDemoRisk(h,local,on);
   const busy=h.pending||d.receipt_blocked||d.legacy_pending;
   const exposed=h.positions?.length||h.orders?.some(o=>o.blocks_aurum!==false);
   setText('hubAccount',!h.connected?'MT5 disconnected':(h.demo?'MT5 Demo':'MT5 broker')+' · '+h.account+' · '+on.filter(Boolean).length+' active');
   setText('hubGate',!local?'Arming requires the host’s private HTTPS link and matching Tailscale sign-in.':!h.updated?'Waiting for current broker inventory':busy?'Entry hold · '+(h.pending||'Instant')+' awaiting broker reconciliation':exposed?'Gold / Bitcoin · '+h.positions.length+' positions · '+h.orders.length+' pending · Instant checks each market':h.orders?.length?'Manual pending orders are independent · one Instant batch per market':'Gold and Bitcoin clear · one Instant batch per market');
-  setText('hubLimits','Main & Scalp · '+h.risk+'% risk per entry. Account · '+h.daily+'% standard daily limit. Instant · '+(d.demo_budget?d.demo_budget+'% elevated daily budget · ':'')+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—')+' daily attempts.');
+  setText('hubLimits',h.demo_risk?.cap?'Separate demo budgets · Account safety '+h.demo_risk.cap+'% · Main and Scalp risk per entry '+h.risk+'% · Instant attempts '+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—'):'Main & Scalp · '+h.risk+'% risk per entry. Account · '+h.daily+'% standard daily limit. Instant · '+(d.demo_budget?d.demo_budget+'% elevated daily budget · ':'')+(d.budget?.positions_today??'—')+' / '+(d.budget?.day_limit??'—')+' daily attempts.');
   const reasons=[h.main_reason||'Waiting for strategy data.',h.scalp?h.scalp_reason||'Waiting for the next M1 signal.':h.access?.enabled?'Ready for the selected M1 strategy.':'Enable Scalp in Controls first.',d.conflict||d.message||'Waiting for broker data.'];
   const labels=[(h.symbols||[]).join(' · ')||'Active strategy','XAUUSDm · BTCUSDm · '+(h.scalp||scalpVariant.value),(d.profile==='superficial'?'Superficial Mode · ':'')+'Gold × '+d.count+' · Bitcoin × '+(d.btc_count??d.count)+' per group'];
   for(let i=0;i<3;i++){
@@ -3350,7 +3387,7 @@ function drawHub(h,research){
     if(i===2&&!on[i]&&d.daily_guard?.blocked){
       const g=d.daily_guard;
       el.textContent='Daily limit reached';el.className='hub-state wait';
-      setText('hr2',g.reason+` Manual ${g.manual.toFixed(2)} · Instant ${g.instant.toFixed(2)} · Other ${g.other.toFixed(2)}`);
+      setText('hr2',g.unverified?g.reason:g.reason+` Manual ${g.manual.toFixed(2)} · Instant ${g.instant.toFixed(2)} · Other ${g.other.toFixed(2)}`);
       b.disabled=true;
       continue;
     }
@@ -3381,7 +3418,7 @@ async function pollHub(){
     const r=h.instant.locked?null:h;
     if(version!==hubVersion||auth!==token)return;
     hubState=h;drawHub(h,r);
-  }catch(err){hubState=null;setText('hubGate','Status unavailable · '+err.message);for(let i=0;i<3;i++)$('hb'+i).disabled=true;}
+  }catch(err){hubState=null;$('saveHubCap').disabled=$('hubCap').disabled=true;setText('hubRiskSummary','Waiting for current demo history.');setText('hubGate','Status unavailable · '+err.message);for(let i=0;i<3;i++)$('hb'+i).disabled=true;}
   finally{hubLoading=false}
 }
 async function hubControl(i){

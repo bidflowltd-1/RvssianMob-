@@ -25,3 +25,21 @@ for (const id of ['hb0','hb1','hb2','hubStop']) {
 assert.ok(source.slice(end).includes('elements:[hub]'));
 assert.ok(source.slice(end).includes('appearancePanel,'));
 console.log('Detached Engine Hub startup passed');
+
+const panel=nodes.get('hubRiskPanel');
+panel.dataset={};
+context.$=id=>nodes.get(id);
+context.setText=(id,v)=>nodes.get(id).textContent=v;
+const h={demo:true,account:'demo:1',currency:'USD',instant:{daily_risk_percent:0.5},
+  demo_risk:{cap:3,opening:1000,net:-12,standard:1,owners:[0,0,-2,-10]}};
+context.showDemoRisk(h,true,[false,false,false]);
+assert.match(nodes.get('hubRiskSummary').textContent,/18.00 USD left/);
+assert.match(nodes.get('hubRiskSummary').textContent,/Instant -2.00 USD · 3.00 USD left/);
+assert.equal(nodes.get('saveHubCap').disabled,false);
+nodes.get('hubCap').value='1';
+context.showDemoRisk(h,true,[false,true,false]);
+assert.equal(nodes.get('hubCap').value,'1');
+assert.equal(nodes.get('saveHubCap').disabled,true);
+context.showDemoRisk({...h,demo:false},true,[]);
+assert.equal(panel.hidden,true);
+assert.equal(nodes.get('hubRiskSummary').textContent,'');
