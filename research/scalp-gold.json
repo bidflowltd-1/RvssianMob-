@@ -1,101 +1,128 @@
 {
   "source": "Exness XAUUSDm tick archives",
   "archives": [
+    "Exness_XAUUSDm_2024_12.zip",
+    "Exness_XAUUSDm_2025_01.zip",
+    "Exness_XAUUSDm_2025_02.zip",
+    "Exness_XAUUSDm_2025_03.zip",
+    "Exness_XAUUSDm_2025_04.zip",
+    "Exness_XAUUSDm_2025_05.zip",
+    "Exness_XAUUSDm_2025_06.zip",
+    "Exness_XAUUSDm_2025_07.zip",
+    "Exness_XAUUSDm_2025_08.zip",
+    "Exness_XAUUSDm_2025_09.zip",
+    "Exness_XAUUSDm_2025_10.zip",
+    "Exness_XAUUSDm_2025_11.zip",
+    "Exness_XAUUSDm_2025_12.zip",
+    "Exness_XAUUSDm_2026_01.zip",
+    "Exness_XAUUSDm_2026_02.zip",
+    "Exness_XAUUSDm_2026_03.zip",
+    "Exness_XAUUSDm_2026_04.zip",
+    "Exness_XAUUSDm_2026_05.zip",
+    "Exness_XAUUSDm_2026_06.zip",
+    "Exness_XAUUSDm_2026_07.zip",
+    "Exness_XAUUSDm_2026_08.zip",
+    "Exness_XAUUSDm_2026_09.zip",
+    "Exness_XAUUSDm_2026_10.zip",
     "Exness_XAUUSDm_2026_11.zip"
   ],
-  "first": 1793574060,
+  "first": 1733094300,
   "last": 1796083140,
-  "ticks": 8400900,
+  "ticks": 168433375,
   "excluded": 0,
-  "candles": 28711,
+  "candles": 705276,
   "base": {
     "fib-balanced": {
-      "trades": 65,
-      "wins": 23,
-      "win_rate": 0.35384615384615387,
+      "trades": 1704,
+      "wins": 624,
+      "win_rate": 0.36619718309859156,
       "interval": [
-        0.24875289260022027,
-        0.47525119794967974
+        0.34364719328160087,
+        0.389349122067551
       ],
-      "net_r": -1.8501738332202255,
-      "mean_r": -0.0284642128187727,
-      "max_drawdown_r": 9.346256641918318
+      "net_r": -202.51003965514352,
+      "mean_r": -0.11884391998541285,
+      "max_drawdown_r": 208.21580043208647
     },
     "fib-deep": {
-      "trades": 40,
-      "wins": 17,
-      "win_rate": 0.425,
+      "trades": 951,
+      "wins": 331,
+      "win_rate": 0.3480546792849632,
       "interval": [
-        0.28509168524815875,
-        0.5780519956394001
+        0.3184450145871756,
+        0.37888698267812987
       ],
-      "net_r": 9.184599552481986,
-      "mean_r": 0.22961498881204964,
-      "max_drawdown_r": 4.33866285915711
+      "net_r": -145.0143948918745,
+      "mean_r": -0.15248621965496792,
+      "max_drawdown_r": 160.20710057234962
     },
     "compression-retest": {
-      "trades": 6,
-      "wins": 1,
-      "win_rate": 0.16666666666666666,
+      "trades": 105,
+      "wins": 40,
+      "win_rate": 0.38095238095238093,
       "interval": [
-        0.03005258587173032,
-        0.563509436563646
+        0.293823651390926,
+        0.4764847600987984
       ],
-      "net_r": -3.6755235073552885,
-      "mean_r": -0.6125872512258814,
-      "max_drawdown_r": 5.1
+      "net_r": -16.665367356460894,
+      "mean_r": -0.15871778434724662,
+      "max_drawdown_r": 20.680998961721638
     }
   },
   "stress": {
     "fib-balanced": {
-      "trades": 65,
-      "wins": 23,
-      "win_rate": 0.35384615384615387,
+      "trades": 1704,
+      "wins": 613,
+      "win_rate": 0.3597417840375587,
       "interval": [
-        0.24875289260022027,
-        0.47525119794967974
+        0.33729336123704506,
+        0.3828211973964956
       ],
-      "net_r": -3.800173833220221,
-      "mean_r": -0.05846421281877263,
-      "max_drawdown_r": 10.156256641918317
+      "net_r": -253.63003965514443,
+      "mean_r": -0.1488439199854134,
+      "max_drawdown_r": 258.1358004320874
     },
     "fib-deep": {
-      "trades": 40,
-      "wins": 17,
-      "win_rate": 0.425,
+      "trades": 951,
+      "wins": 327,
+      "win_rate": 0.3438485804416404,
       "interval": [
-        0.28509168524815875,
-        0.5780519956394001
+        0.31434187336487107,
+        0.3746117708835571
       ],
-      "net_r": 7.9845995524819875,
-      "mean_r": 0.1996149888120497,
-      "max_drawdown_r": 4.51866285915711
+      "net_r": -173.54439489187544,
+      "mean_r": -0.18248621965496892,
+      "max_drawdown_r": 187.29710057235053
     },
     "compression-retest": {
-      "trades": 6,
-      "wins": 1,
-      "win_rate": 0.16666666666666666,
+      "trades": 105,
+      "wins": 39,
+      "win_rate": 0.37142857142857144,
       "interval": [
-        0.03005258587173032,
-        0.563509436563646
+        0.2850766535616367,
+        0.4668564308472657
       ],
-      "net_r": -3.8555235073552887,
-      "mean_r": -0.6425872512258815,
-      "max_drawdown_r": 5.25
+      "net_r": -19.815367356460925,
+      "mean_r": -0.1887177843472469,
+      "max_drawdown_r": 21.67099896172165
     }
   },
   "daily_selector": {
-    "trades": 0,
-    "wins": 0,
-    "win_rate": null,
-    "interval": null,
-    "net_r": 0.0,
-    "mean_r": null,
-    "max_drawdown_r": 0.0
+    "trades": 37,
+    "wins": 17,
+    "win_rate": 0.4594594594594595,
+    "interval": [
+      0.31038327828457724,
+      0.6161622047523264
+    ],
+    "net_r": 2.614687715773749,
+    "mean_r": 0.07066723556145268,
+    "max_drawdown_r": 10.308418394604585
   },
   "daily_review": {
     "as_of": 1796083200,
     "preferred": null,
+    "allowed": [],
     "variants": {
       "fib-balanced": {
         "trades": 42,
@@ -138,91 +165,91 @@
       }
     }
   },
+  "costs": "Recorded spread plus 0.02R per trade. Stress row uses 0.05R.",
+  "rules": "Fibonacci daily review stays 12 trades / 57% / positive net R. Compression-retest overlays at 4 trades and positive net R. Daily signal cap stays 5.",
   "earlier": {
     "source": "Exness XAUUSDm tick archives",
     "archives": [
-      "Exness_XAUUSDm_2025_09.zip",
-      "Exness_XAUUSDm_2025_10.zip",
-      "Exness_XAUUSDm_2025_11.zip"
+      "Exness_XAUUSDm_2026_11.zip"
     ],
-    "first": 1756684800,
-    "last": 1764359040,
-    "ticks": 25830720,
+    "first": 1793574060,
+    "last": 1796083140,
+    "ticks": 8400900,
     "excluded": 0,
-    "candles": 88841,
+    "candles": 28711,
     "base": {
       "fib-balanced": {
-        "trades": 240,
-        "wins": 87,
-        "win_rate": 0.3625,
+        "trades": 65,
+        "wins": 23,
+        "win_rate": 0.35384615384615387,
         "interval": [
-          0.30428862453168165,
-          0.4250438601633006
+          0.24875289260022027,
+          0.47525119794967974
         ],
-        "net_r": -33.50320736069995,
-        "mean_r": -0.1395966973362498,
-        "max_drawdown_r": 35.077344902975895
+        "net_r": -1.8501738332202255,
+        "mean_r": -0.0284642128187727,
+        "max_drawdown_r": 9.346256641918318
       },
       "fib-deep": {
-        "trades": 134,
-        "wins": 47,
-        "win_rate": 0.35074626865671643,
+        "trades": 40,
+        "wins": 17,
+        "win_rate": 0.425,
         "interval": [
-          0.2751320108027539,
-          0.4346798311955979
+          0.28509168524815875,
+          0.5780519956394001
         ],
-        "net_r": -22.206201016874836,
-        "mean_r": -0.16571791803637936,
-        "max_drawdown_r": 25.462353133136013
+        "net_r": 9.184599552481986,
+        "mean_r": 0.22961498881204964,
+        "max_drawdown_r": 4.33866285915711
       },
       "compression-retest": {
-        "trades": 16,
-        "wins": 10,
-        "win_rate": 0.625,
+        "trades": 6,
+        "wins": 1,
+        "win_rate": 0.16666666666666666,
         "interval": [
-          0.3864064709793481,
-          0.815190174452472
+          0.03005258587173032,
+          0.563509436563646
         ],
-        "net_r": 7.956040672149776,
-        "mean_r": 0.497252542009361,
+        "net_r": -3.6755235073552885,
+        "mean_r": -0.6125872512258814,
         "max_drawdown_r": 5.1
       }
     },
     "stress": {
       "fib-balanced": {
-        "trades": 240,
-        "wins": 87,
-        "win_rate": 0.3625,
+        "trades": 65,
+        "wins": 23,
+        "win_rate": 0.35384615384615387,
         "interval": [
-          0.30428862453168165,
-          0.4250438601633006
+          0.24875289260022027,
+          0.47525119794967974
         ],
-        "net_r": -40.70320736069997,
-        "mean_r": -0.16959669733624988,
-        "max_drawdown_r": 42.24734490297591
+        "net_r": -3.800173833220221,
+        "mean_r": -0.05846421281877263,
+        "max_drawdown_r": 10.156256641918317
       },
       "fib-deep": {
-        "trades": 134,
-        "wins": 47,
-        "win_rate": 0.35074626865671643,
+        "trades": 40,
+        "wins": 17,
+        "win_rate": 0.425,
         "interval": [
-          0.2751320108027539,
-          0.4346798311955979
+          0.28509168524815875,
+          0.5780519956394001
         ],
-        "net_r": -26.22620101687489,
-        "mean_r": -0.19571791803637978,
-        "max_drawdown_r": 29.18235313313607
+        "net_r": 7.9845995524819875,
+        "mean_r": 0.1996149888120497,
+        "max_drawdown_r": 4.51866285915711
       },
       "compression-retest": {
-        "trades": 16,
-        "wins": 10,
-        "win_rate": 0.625,
+        "trades": 6,
+        "wins": 1,
+        "win_rate": 0.16666666666666666,
         "interval": [
-          0.3864064709793481,
-          0.815190174452472
+          0.03005258587173032,
+          0.563509436563646
         ],
-        "net_r": 7.476040672149775,
-        "mean_r": 0.46725254200936095,
+        "net_r": -3.8555235073552887,
+        "mean_r": -0.6425872512258815,
         "max_drawdown_r": 5.25
       }
     },
@@ -236,46 +263,46 @@
       "max_drawdown_r": 0.0
     },
     "daily_review": {
-      "as_of": 1764374400,
+      "as_of": 1796083200,
       "preferred": null,
       "variants": {
         "fib-balanced": {
-          "trades": 58,
-          "wins": 21,
-          "win_rate": 0.3620689655172414,
+          "trades": 42,
+          "wins": 15,
+          "win_rate": 0.35714285714285715,
           "interval": [
-            0.25054734348500335,
-            0.4907271384171466
+            0.22988992501626865,
+            0.5083391071292063
           ],
-          "net_r": -5.872843888074312,
-          "mean_r": -0.10125592910472953,
-          "max_drawdown_r": 17.188439952517953,
+          "net_r": -0.024081638655719217,
+          "mean_r": -0.0005733723489456956,
+          "max_drawdown_r": 5.763807570302042,
           "meets_target": false
         },
         "fib-deep": {
-          "trades": 34,
-          "wins": 10,
-          "win_rate": 0.29411764705882354,
+          "trades": 26,
+          "wins": 11,
+          "win_rate": 0.4230769230769231,
           "interval": [
-            0.16834452609931952,
-            0.4616922588146376
+            0.255441899027294,
+            0.6105170307888017
           ],
-          "net_r": -8.467949060003871,
-          "mean_r": -0.2490573252942315,
-          "max_drawdown_r": 12.895416788775009,
+          "net_r": 6.126706265298276,
+          "mean_r": 0.2356425486653183,
+          "max_drawdown_r": 3.5286884491486474,
           "meets_target": false
         },
         "compression-retest": {
-          "trades": 3,
-          "wins": 2,
-          "win_rate": 0.6666666666666666,
+          "trades": 4,
+          "wins": 1,
+          "win_rate": 0.25,
           "interval": [
-            0.2076549551264879,
-            0.9385096847238394
+            0.045586062644636216,
+            0.6993639475573634
           ],
-          "net_r": 2.0306500251495514,
-          "mean_r": 0.6768833417165171,
-          "max_drawdown_r": 1.02,
+          "net_r": -1.6355235073552887,
+          "mean_r": -0.4088808768388222,
+          "max_drawdown_r": 3.06,
           "meets_target": false
         }
       }

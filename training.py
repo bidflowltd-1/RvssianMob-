@@ -177,12 +177,12 @@ def main_history_has_older(mt5,symbol,frames,expected,checkpoint=None):
     return False
 
 
-def train_hourly(mt5, symbol, folder):
+def train_hourly(mt5, symbol, folder, checkpoint=None):
     if not mt5.symbol_select(symbol, True):
         raise RuntimeError(f'{symbol} is unavailable in this MT5 account.')
     a=mt5.account_info()
     if not a:raise RuntimeError('MT5 account is unavailable for Main training.')
-    rows,coverage = main_history_rates(mt5,symbol,mt5.TIMEFRAME_H1,H1_HISTORY,expected=(a.login,a.server))
+    rows,coverage = main_history_rates(mt5,symbol,mt5.TIMEFRAME_H1,H1_HISTORY,checkpoint=checkpoint,expected=(a.login,a.server))
     bars = [Bar(int(r['time']), float(r['open']), float(r['high']), float(r['low']), float(r['close']))
             for r in rows]
     if len(bars) < 200:
