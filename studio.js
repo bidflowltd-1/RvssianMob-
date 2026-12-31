@@ -261,7 +261,7 @@ globalThis.AurumStudio=(()=>{
         <div class="card" id="csCard">
           <strong id="csState">No active watch</strong>
           <p id="csReason"></p><p id="csPlan"></p><p id="csResult" role="status"></p>
-          <div class="row"><button class="primary" hidden id="csApprove">Review demo</button><button hidden id="csCancel">Stop</button></div>
+          <div class="row"><button class="primary" hidden id="csApprove">Review order</button><button hidden id="csCancel">Stop</button></div>
         </div>
         <p class="error" id="csError" role="status"></p>
         <small id="csSaved">Drawings save in this browser for this MT5 account. Watches reset when the host restarts.</small>
@@ -475,7 +475,7 @@ globalThis.AurumStudio=(()=>{
           ' · TP '+price(r.price+dir*.39*r.distance)+' · 90s max plan. Prices can change.';
       }
       say('Plan',plan);
-      say('Result',r?.message||(!demo?'Watching requires a paired MT5 demo account.':!ready?'Waiting for fresh broker quotes.':
+      say('Result',r?.message||(!demo?'Watches require a paired practice account. Real-money orders are unavailable.':!ready?'Waiting for fresh broker quotes.':
         position(d)?'Drawing only. Start a watch to receive an alert. Every demo order requires approval.':'Set a stop distance and watch. No order without your approval.'));
       el('Approve').hidden=!alert;el('Approve').disabled=!ready||!demo||!(sec>0)||request;
       el('Cancel').hidden=!r;el('Cancel').disabled=request||!!replay||reference;
@@ -815,7 +815,7 @@ globalThis.AurumStudio=(()=>{
         el('Date').min=new Date(bars[0][0]*1000).toISOString().slice(0,16);
         el('Date').max=new Date(bars.at(-1)[0]*1000).toISOString().slice(0,16);
         el('Seek').max=bars.length;
-        say('Source','Archived MT5 candles · '+time(bars[0][0])+' to '+time(bars.at(-1)[0])+' UTC · missing or incomplete intervals skipped. Demo actions disabled.');
+        say('Source','Archived MT5 candles · '+time(bars[0][0])+' to '+time(bars.at(-1)[0])+' UTC · missing or incomplete intervals skipped. Order controls disabled.');
         pick();
       }catch(e){
         if(replay===session){leaveReplay(true);say('Error',e.name==='AbortError'?'History timed out. Retry replay.':e.message)}

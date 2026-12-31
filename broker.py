@@ -435,7 +435,14 @@ class MT5Broker:
             raise TerminalOffline('MT5 terminal is disconnected.')
         if not account or not terminal or not symbol:raise RuntimeError('MT5 account, terminal or symbol info unavailable.')
         verify_current(account,terminal)
+        mode = getattr(account, 'trade_mode', None)
+        account_type = {
+            getattr(m, 'ACCOUNT_TRADE_MODE_DEMO', 0): 'demo',
+            getattr(m, 'ACCOUNT_TRADE_MODE_CONTEST', 1): 'contest',
+            getattr(m, 'ACCOUNT_TRADE_MODE_REAL', 2): 'real',
+        }.get(mode, 'unknown') if type(mode) is int else 'unknown'
         return dict(account=int(account.login),server=account.server,currency=account.currency,
+                    account_type=account_type,
                     is_demo=getattr(account,'trade_mode',None)==getattr(m,'ACCOUNT_TRADE_MODE_DEMO',0),
                     equity=float(account.equity),balance=float(account.balance),
                     connected=bool(terminal.connected),trade_allowed=bool(terminal.trade_allowed and account.trade_allowed),

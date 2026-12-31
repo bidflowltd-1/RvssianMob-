@@ -654,7 +654,7 @@ def instant_modes(research):
                 except (sqlite3.Error,ValueError,TypeError):pass
     return dict(research,demo=demo,history_training=history,adaptive_exit_review=adaptive_review,decisions=decisions,holds=holds,
                 history_warning=archive.problem if archive else None,
-                live={'available':False,'reason':'MT5 Live is locked until demo execution is validated and live safeguards are implemented.'})
+                live={'available':False,'reason':'Instant Scalp cannot send real-money orders.'})
 
 def instant_fill_events():
     # Read a bounded local tail; no account records leave the host.
@@ -1244,9 +1244,9 @@ def refresh_market_reports(mt5, force=False, checkpoint=None, compute=None):
                                        or previous.get('compression_trial',{}).get('retry'))
                 if mode != getattr(mt5,'ACCOUNT_TRADE_MODE_DEMO',0):
                     if mode == getattr(mt5,'ACCOUNT_TRADE_MODE_REAL',2):
-                        status = 'MT5 is connected to a real account. Switch to your Exness demo account to start the paper trial.'
+                        status = 'MT5 is connected to a real account. This paper trial is unavailable on this account.'
                     elif mode == getattr(mt5,'ACCOUNT_TRADE_MODE_CONTEST',1):
-                        status = 'MT5 is connected to a contest account. Switch to your Exness demo account to start the paper trial.'
+                        status = 'MT5 is connected to a contest account. This paper trial is unavailable on this account.'
                     else:
                         status = 'MT5 is connected. Aurum is waiting for MT5 to confirm the account type.'
                     report['compression_trial'] = {'status': status}
@@ -2048,7 +2048,7 @@ class Handler(BaseHTTPRequestHandler):
                 entitled=premium()
                 self.reply(200,dict(account=key,markets=meters if entitled else {},connected=bool(a.get('connected') and snapshot.get('connection')=='connected'),
                     demo_risk=demo_risk_report((a.get('account'),a.get('server')),metrics if fresh else None) if a.get('is_demo') else None,
-                    demo=bool(a.get('is_demo')),allowed=bool(a.get('trade_allowed')),currency=a.get('currency'),
+                    account_type=a.get('account_type','unknown'),demo=bool(a.get('is_demo')),allowed=bool(a.get('trade_allowed')),currency=a.get('currency'),
                     main=bool(state['armed']),broker=bool(state['live']),main_demo=bool(state.get('hub_demo')==key and state['live']),
                     main_reason=(snapshot.get('decision') or {}).get('reason'),symbols=snapshot.get('execution_symbols'),
                     scalp=demo_arm.get('variant'),scalp_reason=snapshot.get('demo_status'),access=scalp_access(),
@@ -2411,10 +2411,15 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(202,training_status)
                 return
             if self.path=='/api/settings':
-                if set(body)-{'armed','live','risk_percent','daily_limit','max_lots','appearance',
+                if set(body)-{'armed','live','expected_main','risk_percent','daily_limit','max_lots','appearance',
                               'equity_drawdown_limit','equity_drawdown_disarm'}:raise ValueError('Unknown setting.')
                 with lock:
                     changes={}
+                    if 'expected_main' in body:
+                        current = snapshot.get('account') or {}
+                        expected = [current.get('server'), current.get('account'), current.get('account_type'), state['live']]
+                        if body['expected_main'] != expected:
+                            raise ValueError('Account or order mode changed. Refresh and review Main again.')
                     if state.get('hub_demo') and state.get('live') and body.get('live') is True:
                         raise ValueError('Stop Main Demo in Engine Hub before switching execution mode.')
                     if (instant_demo_arm or demo_arm) and (body.get('live') is True or (body.get('armed') is True and body.get('live',state['live']) is True)):
