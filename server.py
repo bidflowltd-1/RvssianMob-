@@ -1732,6 +1732,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers();self.wfile.write(body);return
         if path=='/studio.js':return self.dashboard_asset('studio.js','text/javascript')
         if path=='/studio.css':return self.dashboard_asset('studio.css','text/css')
+        if path=='/aurum-bot.js':return self.dashboard_asset('aurum-bot.js','text/javascript')
         if path=='/dashboard.js':return self.dashboard_asset('dashboard.js','text/javascript')
         if path=='/':return self.dashboard_asset('dashboard.html','text/html')
         if not self.require_session():return

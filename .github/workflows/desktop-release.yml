@@ -25,6 +25,7 @@ jobs:
         with:
           node-version: '22'
       - run: node --check dashboard.js
+      - run: node --check aurum-bot.js
       - run: |
           Get-ChildItem test_*.cjs | ForEach-Object {
             node $_.FullName
