@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Net.Sockets;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
@@ -175,10 +176,50 @@ class Centre : Form {
             catch(SocketException){return true;}
         }
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct TcpOwnerRow {
+        public uint state,localAddr,localPort,remoteAddr,remotePort,owningPid;
+    }
+    [DllImport("iphlpapi.dll",SetLastError=true)]
+    static extern uint GetExtendedTcpTable(IntPtr table,ref int size,bool order,int family,int tableClass,int reserved);
+    static int PortOwner(int port) {
+        int size=0;
+        GetExtendedTcpTable(IntPtr.Zero,ref size,true,2,3,0);
+        if(size<=0)return 0;
+        IntPtr table=Marshal.AllocHGlobal(size);
+        try {
+            if(GetExtendedTcpTable(table,ref size,true,2,3,0)!=0)return 0;
+            int count=Marshal.ReadInt32(table);
+            int rowSize=Marshal.SizeOf(typeof(TcpOwnerRow));
+            for(int i=0;i<count;i++) {
+                var row=(TcpOwnerRow)Marshal.PtrToStructure(IntPtr.Add(table,4+i*rowSize),typeof(TcpOwnerRow));
+                int local=(int)(((row.localPort&0xFF)<<8)|((row.localPort>>8)&0xFF));
+                if(local==port)return (int)row.owningPid;
+            }
+        } finally { Marshal.FreeHGlobal(table); }
+        return 0;
+    }
+    static string PortHolder(int port,bool includePath) {
+        int pid=PortOwner(port);
+        if(pid<=0)return "In use - close the previous app";
+        try {
+            using(var process=Process.GetProcessById(pid)) {
+                string path="";
+                if(includePath)try{if(process.MainModule!=null)path=process.MainModule.FileName;}catch(Exception){}
+                return "In use by "+process.ProcessName+" (PID "+pid+")"+(path.Length>0?" · "+path:"")+". Close that process, then start again.";
+            }
+        } catch(Exception) {
+            return "In use by PID "+pid+". Close that process, then start again.";
+        }
+    }
+    string PortStatus(int port) {
+        if(!Busy(port))return "Available";
+        return ready?"Aurum running":PortHolder(port,true);
+    }
     void Conflicts(){
         var legacy=Aurum.OldStarts();
         string message="Older startup shortcuts: "+legacy.Length+"\n";
-        foreach(int p in new[]{8765,8790})message+="Port "+p+": "+(Busy(p)?(ready?"Aurum running":"In use - close the previous app"):"Available")+"\n";
+        foreach(int p in new[]{8765,8790})message+="Port "+p+": "+PortStatus(p)+"\n";
         message+="MT5 processes: "+Process.GetProcessesByName("terminal64").Length+"\nData: "+Platform.DataFor(previous.Checked);
         if(legacy.Length>0) {
             if(MessageBox.Show(message+"\n\nMove old Aurum startup shortcuts to a backup folder? Sign out and back in to clear older workers.","Startup check",MessageBoxButtons.YesNo)==DialogResult.Yes)Aurum.Park();
@@ -188,7 +229,9 @@ class Centre : Form {
         if(worker!=null || remoteMode || preparing || installing || selecting)return;
         waiting=false;
         if(Aurum.OldStarts().Length>0 || Busy(8765)||Busy(8790)) {
-            health.Text="Another launch may be active";detail.Text="Check for conflicts. Close any old session before starting this one.";UpdateControls();return;
+            health.Text="Another launch may be active";
+            detail.Text=Busy(8765)?"Port 8765: "+PortHolder(8765,false):Busy(8790)?"Port 8790: "+PortHolder(8790,false):"Check for conflicts. Close any old session before starting this one.";
+            UpdateControls();return;
         }
         var scan=TerminalSelection.Scan(selected);
         var paths=scan.Matches;
