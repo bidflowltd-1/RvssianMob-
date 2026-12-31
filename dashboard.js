@@ -1800,7 +1800,16 @@ function connectedType(r){
 function renderMainControls(r,s){
   const type=connectedType(r),label=mt5Label(type);
   const ready=r.connection==='connected' && r.account?.connected && r.bars>0;
-  const brokerReady=ready && r.account.trade_allowed && ['real','demo','contest'].includes(type);
+  const real=type==='real',a=r.account;
+  const brokerReady=ready && a.trade_allowed && ['real','demo','contest'].includes(type) && (!real||r.main_fresh);
+  $('realChecks').hidden=$('realExits').hidden=!real;
+  if(real){
+    const checks=[['Account',r.main_fresh],['History',r.bars>0],['Algo Trading',a.terminal_trade_allowed],
+      ['Broker orders',a.account_trade_allowed],['Expert trading',a.expert_allowed],['Python API',a.api_disabled===false]];
+    setText('realChecks',checks.map(([name,ok])=>name+(ok?' ✓':' · check')).join('   |   '));
+    setText('realExits',r.real_exits?'Main can manage matching pattern positions even after entries stop. Restart, disconnect or lost permissions end this approval.':
+      'Automatic Main exits are inactive. Check any open positions in MT5.');
+  }
   setText('account',r.account?.connected&&r.connection==='connected'?
     label+' · '+r.account.server+' · '+r.account.account:r.last_error||'Waiting for terminal');
   setText('mode',!s.armed?(r.member_paper_main?'Member paper':'Disarmed'):s.live?label:'Paper');
@@ -2171,10 +2180,22 @@ $('arm').onclick=async()=>{
   const a=botRuntime?.account;
   if(!a||!botSettings||$('arm').disabled)return;
   const expected_main=[a.server,a.account,a.account_type,botSettings.live];
-  if(botSettings.live&&!confirm('Arm Main on '+mt5Label(connectedType(botRuntime))+' · '+botRuntime.account.server+' · '+botRuntime.account.account+'? Eligible signals can send orders automatically.'))return;
-  try{await api('settings',{armed:true,expected_main});notice('Bot armed.');await refresh()}catch(err){notice(err.message)}};
-$('stop').onclick=async()=>{try{await api('hub-main',{armed:false});notice('Main disarmed. Scalp and Instant controls unchanged.');await refresh()}catch(err){notice(err.message)}};
-$('live').onchange=async e=>{try{await api('settings',{live:e.target.checked});notice(e.target.checked?'MT5 order mode selected. Check Main status.':'Paper mode enabled.');await refresh()}catch(err){notice(err.message);await refresh()}};
+  const request={armed:true,expected_main};
+  if(botSettings.live){
+    if(riskDraftDirty||riskSavePending){notice('Save risk settings before arming.');return;}
+    const s=botSettings;
+    let review='Arm Main on '+mt5Label(connectedType(botRuntime))+' · '+a.server+' · '+a.account+'? Eligible signals can send orders automatically.';
+    if(a.account_type==='real'){
+      request.real_review=[a.currency,s.risk_percent,s.daily_limit,s.max_lots,s.equity_drawdown_limit,s.equity_drawdown_disarm];
+      review+='\n\n'+a.currency+' · Risk per entry '+s.risk_percent+'% · Daily limit '+s.daily_limit+'% · Maximum lots '+s.max_lots+
+        '\nEquity drawdown limit '+s.equity_drawdown_limit+'% · Automatic disarm '+(s.equity_drawdown_disarm?'on':'off')+
+        '\n\nAllow automatic exits for matching Main pattern positions, including existing ones. Stopping entries leaves this management active until restart, account change, lost permissions or disconnect.';
+    }
+    if(!confirm(review))return;
+  }
+  try{await api('settings',request);notice('Bot armed.');await refresh()}catch(err){notice(err.message)}};
+$('stop').onclick=async()=>{try{await api('hub-main',{armed:false});notice('Main entries stopped. Check MT5 for open positions. Scalp and Instant controls unchanged.');await refresh()}catch(err){notice(err.message)}};
+$('live').onchange=async e=>{const live=e.target.checked,a=botRuntime?.account;try{await api('settings',live?{live,expected_main:[a.server,a.account,a.account_type,botSettings.live]}:{live});notice(live?'MT5 order mode selected. Check Main status.':'Paper mode enabled.');await refresh()}catch(err){notice(err.message);await refresh()}};
 for(const id of ['risk','daily','lots','drawdown'])$(id)?.addEventListener('input',()=>{riskDraftDirty=true;riskDraftRevision++;});
 $('drawdownDisarm')?.addEventListener('change',()=>{riskDraftDirty=true;riskDraftRevision++;});
 $('save').onclick=async()=>{

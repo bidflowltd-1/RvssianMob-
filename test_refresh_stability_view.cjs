@@ -51,6 +51,8 @@ const formEnv={$:formGet,document:{createElement(tag){return {...formNode(),tag}
  setText(id,text){formGet(id).textContent=text},expectedAccount:{account:42,server:'Demo'},
  liveData:{premium_tools:true},feedFresh:()=>controlReady,quoteFresh:()=>controlReady,liveClock:()=>1000,marketState:()=>controlReady?'live':'delayed',
  premiumControlReady:()=>controlReady,clearTimeout(){},setTimeout(){return 1},stamp:String};
+formEnv.botRuntime={connection:'connected',account:{connected:true,account_type:'demo',account:42,server:'Demo'}};
+vm.runInNewContext(code.slice(code.indexOf('function mt5Label('),code.indexOf('async function pollLiveControls(')),formEnv);
 vm.runInNewContext(code.slice(code.indexOf('let instantPending='),code.indexOf("instantPanel.querySelector('#instantMode').onchange")),formEnv);
 formGet('instantMode').value='demo';
 const current={model:'test',status:'Ready',markets:{},demo:{account:'Demo:42',armed:false,count:3,max_lot:.1,group_lots:1,sizing:'fixed',day_limit:120,

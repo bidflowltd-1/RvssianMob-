@@ -9,6 +9,12 @@ The Aurum v0.33.1 desktop preview is available as `AurumSetup.exe`. Ask the Auru
 3. Click **Open dashboard**. On the first visit, use **Copy dashboard token** in the launcher and paste it into the private dashboard at `http://127.0.0.1:8765`. Keep this token private.
 4. Verify the MT5 account type, server, login and symbols in Overview. A live connection can still be in paper mode or disarmed. Main can send real-money orders when broker mode is selected and Main is armed. Engine Hub arming, Scalp, Instant Scalp and Chart Studio order approvals remain restricted to practice accounts. The installer starts with the bots disarmed.
 
+### Main account checks
+
+Connecting a real account does not grant trade authority. Verify the server, login, currency and contract symbols. Main checks history availability, account permissions, Expert Trading and the MT5 Python API. A fresh account snapshot is required within 15 seconds of selecting broker mode and again when confirming Main. Paper mode, practice-only engines and the presence of live quotes do not grant real-order approval.
+
+Review the saved limits in the confirmation. Arming real Main also allows automatic management of existing matching Main pattern positions. Stopping entries does **not** close positions or end that exit management. Restarting Aurum, changing accounts, losing trade permissions or disconnecting ends the approval. Monitor any remaining positions directly in MT5. The account-specific exit files do not import prior unscoped exit history.
+
 Keep Windows and MT5 running for automated trading. Use one Aurum instance per trading PC. When moving from a source checkout to the installer, disarm and stop the old instance before opening the installed dashboard. The desktop edition keeps its settings and logs in `%LOCALAPPDATA%\Aurum\data` and uses a newer installer for updates.
 
 The [public member portal](https://aurum-member-portal.onrender.com/) works in a browser. Tailscale is optional for opening the private trading dashboard from a phone or another device. Members do not need to join the operator's Tailscale network.
