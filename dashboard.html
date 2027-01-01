@@ -495,7 +495,7 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
               <p>Tighten an over-budget stop only if it can stay beyond a confirmed swing. Otherwise skip the setup. Lot size and target stay unchanged.</p>
               <label>Shared daily loss limit (USD)<input id="usdDaily" type="number" min="0.01" step="0.01" placeholder="Enter a daily limit"></label>
               <p>One Main or Scalp trade counts as a batch. Instant counts all positions in one market group. The daily limit includes floating losses and open stop risk. Resets at 00:00 UTC.</p>
-              <p>These limits block new entries. They do not close positions. Slippage, gaps and fees can increase losses.</p>
+              <p>These limits block new entries. They do not close positions. Slippage, gaps and fees can increase losses. Saved build 184 amounts stay in these fields until you edit and save them.</p>
             </div>
           </div>
           <div id="percentFields">
@@ -505,6 +505,7 @@ html{scrollbar-gutter:stable;scroll-padding-top:16px}
           </div>
           <label class="check"><input id="drawdownDisarm" type="checkbox">Disarm Main at the equity loss limit</label>
           <label>Maximum lots<input id="lots" type="number" min=".01" max="100" step=".01"></label>
+          <p class="training-note">Fixed-lot accounts use the saved lots and USD limits above. Percentage budgets, the open-risk cap and the equity drawdown breaker do not block a fixed-lot order. Edit the saved USD amounts here and save. Every order still carries a broker stop-loss, and MT5 margin checks still apply.</p>
           <button id="save" class="primary">Save limits</button>
         </article>
       </div>

@@ -21,7 +21,9 @@ class OrderRiskChecks(unittest.TestCase):
 
     def submit(self,**options):
         settings=dict(direction=1,atr=1,risk_percent=.25,daily_limit=1,max_lots=2,
-                      magic=526041,dry_run=False,expected_account=self.account)
+                      magic=526041,dry_run=False,expected_account=self.account,
+                      sizing_mode='percent',enforce_percent_risk=True,
+                      enforce_account_open_risk_cap=True,enforce_equity_drawdown_breaker=True)
         return self.broker.execute(**dict(settings,**options))
 
     def mutate_during_check(self,change):
@@ -176,7 +178,7 @@ class InstantRiskChecks(unittest.TestCase):
         self.account=ACCOUNT
         self.signal=dict(symbol=self.adapter.symbol,account=identity(ACCOUNT),stamp=NOW,
                          direction=1,price=self.mt.tick.ask,distance=1.)
-        self.state={}
+        self.state={'enforce_percent_risk':True}
         self.save=Mock()
 
     def submit(self,**settings):

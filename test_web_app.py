@@ -136,6 +136,7 @@ class WebAppTests(unittest.TestCase):
             self.assertIsNone(server.size_preview((124,'Other'),options)['XAUUSDm']['volume'])
             # The same fresh broker cache supports a draft risk change without writing or trading.
             risk_options=dict(count=10,max_lot=.1,group_lots=.1,sizing='fixed',auto_group=True)
+            server.state['enforce_percent_risk']=True
             base=server.size_preview(ACCOUNT,risk_options)['XAUUSDm']
             higher=server.size_preview(ACCOUNT,dict(risk_options,group_risk_percent=.5))['XAUUSDm']
             self.assertLess(base['volume'],higher['volume'])

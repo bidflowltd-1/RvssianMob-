@@ -46,6 +46,7 @@ from instant_intelligence import SignalJournal, PriorityCycle
 from instant_scalp import choose_candidate, PROFILES, Observer as InstantObserver
 signal_journal=SignalJournal()
 host_started_at=time.time()
+adaptive_scalp=None
 instant_demo_arm={}
 instant_demo_status={'armed':False,'message':'Entries off.','open':0,'stop_reason':None,'stopped_at':None,'last_entry_wait':None,'last_entry_wait_at':None}
 demo_arm={}
@@ -435,7 +436,9 @@ def size_preview(account,options):
         inputs=item.get('inputs') if -1<=now-item.get('stamp',0)<=4 else None
         market=dict(options,count=market_count(options,symbol))
         for name in ('btc_count','gold_pause','btc_pause'):market.pop(name,None)
-        result[symbol]=instant_demo.size_result(inputs,symbol=symbol,policy=fixed_usd(state,snapshot.get("account") or {}),**market,account_daily_limit=state.get('daily_limit',100))
+        result[symbol]=instant_demo.size_result(inputs,symbol=symbol,policy=fixed_usd(state,snapshot.get("account") or {}),**market,account_daily_limit=state.get('daily_limit',100),
+                                                enforce_percent_risk=bool(state.get('enforce_percent_risk')),
+                                                fixed_lot=state.get('fixed_lot',0.01))
     return result
 
 def instant_risk_settings(body,preferences=None):
@@ -727,7 +730,7 @@ def instant_status():
                       triangle_status=selected.get('triangle_status') if report['armed'] else None)
         day_limit=instant_demo.configured_day_limit(state,account)
         report.update(group_lots=selected.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),
-                      sizing=selected.get('sizing','auto'),auto_group=selected.get('auto_group',False),account=instant_demo.identity(account))
+                      sizing=selected.get('sizing','fixed'),auto_group=selected.get('auto_group',False),account=instant_demo.identity(account))
         report.update(instant_risk_settings({},selected),demo_presets=[3,5],max_risk_percent=instant_demo.MAX_DEMO_RISK_PERCENT,
                       account_daily_limit=state.get('daily_limit',100))
         report.update(day_limit=day_limit,max_day_limit=instant_demo.MAX_DAILY_ATTEMPTS,
@@ -1041,8 +1044,9 @@ def process_instant(account):
                     except RuntimeError as exc:raise instant_demo.EntryWait(str(exc)) from exc
                 message=instant_demo.run(market,account,candidate,
                     armed,market_count(instant_demo_arm,symbol),state,save_attempt,log,profile=profile,
-                    independent=True,adaptive=instant_demo_arm.get('adaptive',False),zone_plan=zones,entry_allowed=lambda:premium(account),max_lot=instant_demo_arm.get('max_lot'),
-                    group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','auto'),
+                    independent=True,adaptive=instant_demo_arm.get('adaptive',False),zone_plan=zones,entry_allowed=lambda:premium(account),
+                    max_lot=instant_demo_arm.get('max_lot') or (state.get('fixed_lot',0.01) if instant_demo_arm.get('sizing','fixed')=='fixed' else None),
+                    group_lots=instant_demo_arm.get('group_lots',instant_demo.DEFAULT_GROUP_LOTS),sizing=instant_demo_arm.get('sizing','fixed'),
                     auto_group=instant_demo_arm.get('auto_group',False),**instant_risk_settings({},instant_demo_arm))
             except instant_demo.EntryWait as exc:
                 message='Waiting for a new signal: '+str(exc)[:180]
@@ -1121,7 +1125,11 @@ STATE_FILE=DATA/'state.json'
 LOG_FILE=DATA/'events.jsonl'
 DEFAULT={'armed':False,'live':False,'risk_percent':0.25,'daily_limit':1.0,
          'max_lots':1.0,'magic':526041,'last_bar':None,'last_account':None,
-         'equity_drawdown_limit':DEFAULT_EQUITY_DRAWDOWN_LIMIT,'equity_drawdown_disarm':False}
+         'equity_drawdown_limit':DEFAULT_EQUITY_DRAWDOWN_LIMIT,'equity_drawdown_disarm':False,
+         'sizing_mode':'fixed','fixed_lot':0.01,'batch_size':4,
+         'max_loss_per_day_usd':None,'max_loss_per_batch_usd':None,
+         'enforce_percent_risk':False,'enforce_account_open_risk_cap':False,
+         'enforce_equity_drawdown_breaker':False}
 lock=threading.RLock()
 state=DEFAULT.copy()
 strategy_book=None
@@ -2287,7 +2295,9 @@ class Handler(BaseHTTPRequestHandler):
                 if parse_qs(urlparse(self.path).query).get('view')==['dashboard']:
                     # Keep the order ledger and unrelated account settings off the dashboard poll.
                     fields=('appearance','armed','daily_limit','hub_demo','live','max_lots','risk_percent',
-                            'equity_drawdown_limit','equity_drawdown_disarm')
+                            'equity_drawdown_limit','equity_drawdown_disarm','sizing_mode','fixed_lot','batch_size',
+                            'max_loss_per_day_usd','max_loss_per_batch_usd','enforce_percent_risk',
+                            'enforce_account_open_risk_cap','enforce_equity_drawdown_breaker')
                     settings={k:state[k] for k in fields if k in state}
                     account=snapshot.get('account') or {}
                     key=instant_demo.identity((account.get('account'),account.get('server')))
@@ -2299,7 +2309,8 @@ class Handler(BaseHTTPRequestHandler):
                               main_fresh=0<=time.monotonic()-snapshot.get('main_checked_at',-100)<=15,uno_paper=uno_paper_status(),scalp=scalp_access(),demo_variant=demo_arm.get('variant'),
                               member_paper_main=bool(paired_controls(snapshot.get('account')).get('main')),
                               training={'status':training_status.get('status'),'message':training_status.get('message')},
-                              overview_risk=overview_risk_report()),'settings':settings})
+                              overview_risk=overview_risk_report(),
+                              adaptive_scalp=adaptive_scalp.snapshot() if adaptive_scalp else None),'settings':settings})
                 return
             if path=='/api/training':self.reply(200,training_status);return
             if path=='/api/learning-scores':
@@ -2887,6 +2898,17 @@ def main():
         from native_worker import NativeWorker
         uno_process=None
         live_feed.start()
+        global adaptive_scalp
+        try:
+            from scalp_live import AdaptiveScalpRuntime
+            from live_brain import calendar as live_calendar
+            adaptive_scalp=AdaptiveScalpRuntime(
+                DATA, live_feed=live_feed, news_calendar=live_calendar(DATA/'news_calendar_cache.json'),
+                authority=lambda status: scalper_sessions.get('Scalp')==real_identity(status),
+                broker_factory=lambda symbol: broker.for_symbol(symbol) if broker else (_ for _ in ()).throw(RuntimeError('MT5 broker is not ready.')))
+            adaptive_scalp.start()
+        except Exception:
+            adaptive_scalp=None
         try:
             from prospective import Observer
             prospective_observer=Observer(DATA/'prospective-v1.sqlite',live_feed)
@@ -2922,5 +2944,6 @@ def main():
             if instant_observer is not None:instant_observer.close()
             signal_journal.archive.close()
             if prospective_observer is not None:prospective_observer.close()
+            if adaptive_scalp is not None:adaptive_scalp.close()
             live_feed.close()
 if __name__=='__main__':main()

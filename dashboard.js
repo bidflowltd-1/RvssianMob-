@@ -2007,6 +2007,7 @@ async function refresh(background=false){
     finally{db.disabled=false}
   };
   if(location.hash==='#scalp'){renderScalpSignal();renderScalpResearch();}
+  if(location.hash==='#instant'||location.hash==='#scalp')renderAdaptiveScalp();
   const scalpStatus=r.demo_variant?mt5Label(connectedType(r))+' entries armed for Gold and Bitcoin':access?.status||(!access?.account?'Connect MT5 to see Scalp access.':!access.premium?'Premium membership required.':
     access.enabled?'Enabled · Gold and Bitcoin paper signals':'Off');
   for(const id of ['scalpOverview','scalpDetail']){
@@ -2380,6 +2381,7 @@ scalpPanel.insertAdjacentHTML('beforeend',`
     <details><summary>How Scalp decides to enter</summary><p>Both the 3-minute and 5-minute swing trends must agree. Fibonacci entries need a recent 5-minute swing, a pullback into the selected band, a 2-minute candle in the trend direction and a 1-minute close beyond the previous high or low. There must be room for at least 1.25 times the initial risk. Compression uses a breakout and first retest instead.</p>
     <p>Only setups confirmed after arming can enter. The entry window lasts one minute. Price must remain in the zone and spread must be at most 10% of the stop distance. A session with at least eight historical trades and a negative net result is filtered out. The engine checks shared exposure and account limits before submission.</p></details>
   </div>
+  <section id="adaptiveScalpPanel"><h3>Adaptive scalp engine</h3><p id="adaptiveScalpStatus" role="status">Waiting for adaptive scalp status.</p><div id="adaptiveScalpBooks"></div></section>
   <p id="scalpAttempt"></p>
   <button type="button" id="demoScalp" disabled>Checking account…</button>
   <p id="demoState" role="status"></p>
@@ -2429,7 +2431,23 @@ function drawScalpChecks(id,symbol,report,key,valid,plan){
     key&&key!=='compression-retest'&&Number.isFinite(t?.level)?'M1 break threshold · '+(t.side===1?'above ':'below ')+fmt(t.level):'');
   setText(id+'Time',t?.closed?'Last M1 close · '+stamp(t.closed):'');
 }
+function renderAdaptiveScalp(){
+  const host=$('adaptiveScalpBooks');
+  const status=$('adaptiveScalpStatus');
+  if(!host||!status)return;
+  const report=typeof botRuntime==='undefined'?null:botRuntime?.adaptive_scalp;
+  if(!report){status.textContent='Adaptive scalp runtime is not reporting yet.';return;}
+  status.textContent=(report.running?'Running':'Stopped')+' · '+(report.message||'')+' · last decision-to-send '+(report.last_send_ms==null?'—':report.last_send_ms.toFixed(1)+' ms');
+  host.replaceChildren();
+  for(const book of report.books||[]){
+    const p=document.createElement('p');
+    const live=book.live?'live on':'live off';
+    p.textContent=`${book.mode} · ${book.symbol} · ${live} · trades/hour ${book.trade_rate_per_hour??0} · expectancy ${book.rolling_expectancy==null?'—':book.rolling_expectancy.toFixed(2)} · spread ${book.average_spread==null?'—':book.average_spread.toFixed(3)} · latency ${book.average_latency_ms==null?'—':book.average_latency_ms.toFixed(1)+' ms'} · edge ${book.model_edge==null?'—':Number(book.model_edge).toFixed(4)} · ${book.last_decision?.reason||'Waiting'}`;
+    host.append(p);
+  }
+}
 function renderScalpSignal(){
+  renderAdaptiveScalp();
   if(!$('scalpSignal'))return;
   const data=feedFresh()?liveData?.scalp:null;
   const reviews=[],risks=[];

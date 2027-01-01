@@ -450,16 +450,17 @@ class Tests(unittest.TestCase):
     def test_requested_size_and_group_budget(self):
         from instant_demo import size_result
         inputs=dict(minimum=.01,step=.01,maximum=1,risk=100,remaining=500,loss_per_lot=100)
-        self.assertEqual(size_result(inputs,10,.1)['volume'],.01)
-        self.assertEqual(size_result(inputs,5,.1)['volume'],.02)
-        self.assertEqual(size_result(inputs,5,.05,.25,'fixed')['volume'],.05)
-        self.assertEqual(size_result(inputs,5,.055,.5,'fixed')['volume'],.05)
-        self.assertEqual(size_result(inputs,2,.25,.5,'fixed')['volume'],.25)
-        self.assertEqual(size_result(inputs,2,None,.5,'auto')['volume'],.10)
-        self.assertEqual(size_result(dict(inputs,risk=4),2,.25,.5,'fixed')['volume'],.02)
-        self.assertEqual(size_result(dict(inputs,risk=6),5,.05,.25,'fixed')['volume'],.01)
-        self.assertEqual(size_result(dict(inputs,remaining=2),5,.05,.25,'fixed')['volume'],0)
-        self.assertIsNone(size_result(None,5,.05,.25,'fixed')['volume'])
+        sized=size_result
+        self.assertEqual(sized(inputs,10,.1)['volume'],.01)
+        self.assertEqual(sized(inputs,5,.1)['volume'],.02)
+        self.assertEqual(sized(inputs,5,.05,.25,'fixed')['volume'],.05)
+        self.assertEqual(sized(inputs,5,.055,.5,'fixed')['volume'],.05)
+        self.assertEqual(sized(inputs,2,.25,.5,'fixed')['volume'],.25)
+        self.assertEqual(sized(inputs,2,None,.5,'auto')['volume'],.10)
+        self.assertEqual(sized(dict(inputs,risk=4),2,.25,.5,'fixed')['volume'],.02)
+        self.assertEqual(sized(dict(inputs,risk=6),5,.05,.25,'fixed')['volume'],.01)
+        self.assertEqual(sized(dict(inputs,remaining=2),5,.05,.25,'fixed')['volume'],0)
+        self.assertIsNone(sized(None,5,.05,.25,'fixed')['volume'])
         for cap in (0,1.1,True,float('nan')):
             with self.assertRaises(ValueError):size_result(inputs,3,.05,cap,'fixed')
         with self.assertRaises(ValueError):size_result(inputs,3,None,.25,'fixed')
@@ -523,6 +524,7 @@ class Tests(unittest.TestCase):
         self.assertTrue(all(r['magic']==MAGIC for r in self.m.sent))
 
     def test_daily_budget_still_blocks_new_demo_orders(self):
+        self.state['enforce_percent_risk']=True
         self.a.day_net=lambda:-2000.
         with self.assertRaisesRegex(RuntimeError,'Daily demo loss budget exhausted'):
             run(self.a,ACCOUNT,self.c,NOW-1,10,self.state,self.save,self.log,max_lot=.1,
@@ -604,11 +606,13 @@ class Tests(unittest.TestCase):
             with self.subTest(change=change):
                 p=self.protected_manual()
                 vars(p).update(change)
+                self.state['enforce_percent_risk']=True
                 self.m.positions=[p]
                 self.assertIn(why,self.independent())
                 self.assertFalse(self.m.sent)
 
     def test_protected_manual_does_not_override_realized_guard(self):
+        self.state['enforce_percent_risk']=True
         self.m.positions=[self.protected_manual()]
         self.a.day_net=lambda:-900.
         with self.assertRaisesRegex(RuntimeError,'loss budget exhausted'):self.independent()
@@ -626,6 +630,7 @@ class Tests(unittest.TestCase):
         p.type,p.sl=1,2002.
         self.m.positions=[p]
         self.a.day_totals=lambda:(0.,{})
+        self.state['enforce_percent_risk']=True
         self.assertIn('Submitted',run(self.a,ACCOUNT,self.c,NOW-1,1,self.state,self.save,self.log,
                                       independent=True,gold_share=50))
         sized=self.state['instant_demo_ledger'][identity(ACCOUNT)]['groups'][0]['sized']
@@ -676,8 +681,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(self.m.sent),1)
     def test_limited_minimum_lot(self):
         self.m.a.equity=5.
+        self.state['enforce_percent_risk']=True
         self.assertIn('minimum lot',self.run_group())
         self.assertFalse(self.m.sent)
+        self.state['enforce_percent_risk']=False
+        self.assertIn('Submitted',self.run_group())
+        self.assertEqual(self.m.sent[0]['volume'],.01)
     def test_rate_reserves_entire_group(self):
         self.state={'instant_demo_ledger':{identity(ACCOUNT):{'groups':[dict(time=NOW-10,stamp=NOW-10,count=10,status='complete')],'exits':{},'last_flat':0}}}
         self.assertIn('limit',self.run_group())

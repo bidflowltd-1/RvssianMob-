@@ -24,7 +24,7 @@ class BatchTests(unittest.TestCase):
         self.adapter.for_symbol=lambda s:self.adapter
         self.arm=dict(account=ACCOUNT,at=NOW-1,count=2,profile='standard')
         self.arm['permissions']=server.market_permissions(dict(XAUUSDm=1,BTCUSDm=1),NOW-1)
-        self.state=dict(server.DEFAULT,instant_demo_ledger={})
+        self.state=dict(server.DEFAULT,instant_demo_ledger={},enforce_percent_risk=True)
         self.observer=Mock()
         self.journal=SignalJournal()
         self.snapshot=dict(connection='connected',account=dict(account=ACCOUNT[0],server=ACCOUNT[1],

@@ -154,8 +154,19 @@ class ExecutionTests(unittest.TestCase):
 
     def test_unaffordable_minimum_lot_is_blocked(self):
         self.settings['risk_percent']=.001
+        self.settings['sizing_mode']='percent'
+        self.settings['enforce_percent_risk']=True
         self.assertTrue(self.run()['blocked'])
         self.assertFalse(self.mt5.sent)
+
+    def test_fixed_lot_allows_the_same_small_percent_budget(self):
+        self.settings['risk_percent']=.001
+        self.settings['sizing_mode']='fixed'
+        self.settings['fixed_lot']=.01
+        detail=self.run()
+        self.assertFalse(detail.get('blocked'))
+        self.assertEqual(self.mt5.sent[0]['volume'],.01)
+        self.assertGreater(self.mt5.sent[0]['sl'],0)
 
     def test_failed_intent_persistence_prevents_order(self):
         def failed_save():

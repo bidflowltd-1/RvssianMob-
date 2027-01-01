@@ -9,6 +9,12 @@ The Aurum v0.33.1 desktop preview is available as `AurumSetup.exe`. Ask the Auru
 3. Click **Open dashboard**. On the first visit, use **Copy dashboard token** in the launcher and paste it into the private dashboard at `http://127.0.0.1:8765`. Keep this token private.
 4. Verify the MT5 account type, server, login and symbols in Overview. A live connection can still be in paper mode or disarmed. Main can send real-money orders when broker mode is selected and Main is armed. Use each scalper’s Controls page for real trading. Engine Hub quick arming and Chart Studio approvals remain practice-only. The installer starts with the bots disarmed.
 
+### Fixed lots and saved USD limits
+
+Main, Scalp and Instant share one sizing system. On a real USD account, **Settings → Risk limits → Real order sizing** stores lots, batch loss and daily loss in `fixed_usd_accounts`. Amounts saved in Aurum Desktop build 184 stay in those fields and remain editable. Percentage budgets, the open-risk cap and the equity drawdown breaker do not block a fixed-lot order. Only the USD limits you saved apply. If no fixed-lot profile is saved, entries still use 0.01 lot and skip balance-based blocks so a small account can trade. Every order still has a broker stop-loss, and MT5 margin checks still apply.
+
+The adaptive scalp engine is documented in [SCALP_ENGINE.md](SCALP_ENGINE.md). Gold `scalp` live defaults on and still needs the existing REAL Scalp approval. Adaptive `instant_scalp` live defaults off unless the tick walk-forward shows a net edge after costs.
+
 ### Real Scalp and Instant Scalp
 
 Main, Scalp and Instant can stay armed together on one verified real account. Approve each separately in any order. Main and Scalp wait for open Gold or Bitcoin exposure and unresolved orders to clear. Instant can still run one protected group per market. Open the engine’s Controls page, check the selected MT5 server and login, strategy, sizing and limits, then type **REAL Scalp** or **REAL Instant** when prompted. Both engines can be armed separately. Existing access and exposure checks still apply. Instant needs a hedging account. Gold entries require a current news calendar outside the blackout. Instant group risk cannot exceed the account risk percentage. Elevated demo budgets are unavailable.

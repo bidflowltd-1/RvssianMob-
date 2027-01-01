@@ -40,7 +40,9 @@ class AccountRiskTests(unittest.TestCase):
 
     def submit(self, **options):
         settings = dict(direction=1, atr=1, risk_percent=.25, daily_limit=1, max_lots=2,
-                        magic=526041, dry_run=False, expected_account=self.account)
+                        magic=526041, dry_run=False, expected_account=self.account,
+                        sizing_mode='percent', enforce_percent_risk=True,
+                        enforce_account_open_risk_cap=True, enforce_equity_drawdown_breaker=True)
         return self.adapter.execute(**dict(settings, **options))
 
     def gold_position(self, volume=.9, sl=99.0):
@@ -197,7 +199,9 @@ class TimedExitManagementTests(unittest.TestCase):
                                   'pattern': {'qualified': True, 'matches': 20, 'target_rate': .75}})
         report = dict(account=123, server='Exness-test', last=at, context={'H1': 1, 'H4': 1},
                       strategies=[dict(name='Range breakout', signal=signal)])
-        settings = dict(armed=True, live=False, risk_percent=.25, daily_limit=1, max_lots=1, magic=526041)
+        settings = dict(armed=True, live=False, risk_percent=.25, daily_limit=1, max_lots=1, magic=526041,
+                        sizing_mode='percent', enforce_percent_risk=True,
+                        enforce_account_open_risk_cap=True, enforce_equity_drawdown_breaker=True)
         detail = run_pattern(self.adapter, report, self.account,
                              {**DEFAULT_RULES, 'engine': 'patterns', 'symbols': ['XAUUSDm']},
                              settings, lambda: None, lambda *args: None)
